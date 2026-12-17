@@ -37,7 +37,7 @@ from ....generated.samples import (
     WeightVersionIn,
 )
 from ....generated.samples.capture import MAX_REFUSAL_CHARS, CaptureField
-from ....generated.samples.part import FIELD_OWNERS, find_foreign_fields
+from ....generated.samples.part import FIELD_OWNERS, find_foreign_fields, holds_reread_content
 from ....generated.samples.samples import MAX_EXTRAS_BYTES
 from ....generated.samples.task import MAX_TASK_DESCRIPTION_CHARS, MAX_TASK_NAME_CHARS
 from ....generated.samples.turns import MAX_TOOL_DESCRIPTION_CHARS, MAX_TOOL_NAME_CHARS, MAX_TOOLS, MAX_TOOLS_BYTES
@@ -250,9 +250,10 @@ MAX_LOG_BYTES = 1024 * 1024
 MAX_ERROR_MESSAGE_CHARS = 1024
 
 #: Task fields a generator sample may carry; the SDK lifts them into one `tasks` item per task.
-TASK_FIELDS = ("prompt", "label", "dataset", "reward_max", "name", "description")
-#: The task's readable label (`integrations/task_label/`): alone on a part it never starts a task delivery.
-TASK_LABEL_FIELDS = ("name", "description")
+TASK_FIELDS = ("prompt", "label", "dataset", "reward_max", "name", "description", "family")
+#: The task's readable label (`integrations/task_label/`) and its family: alone on a part they never start a task
+#: delivery.
+TASK_LABEL_FIELDS = ("name", "description", "family")
 
 
 def clean_task_name(value: Any) -> str | None:
@@ -272,7 +273,7 @@ def clean_task_description(value: Any) -> str | None:
 
 #: Each label field's cleaner: run on the text as sent (NULs already escaped), so a bad label never fails its task's
 #: `TaskIn` check, which would drop the task and its prompt for the rest of the process.
-TASK_LABEL_CLEANERS = {"name": clean_task_name, "description": clean_task_description}
+TASK_LABEL_CLEANERS = {"name": clean_task_name, "description": clean_task_description, "family": clean_task_name}
 
 #: SDK-only input names, never sent as such: the full log, the per-token arrays.
 LOG_INPUTS = ("log_text",)
@@ -638,12 +639,64 @@ _WARNED_LOCK = threading.Lock()
 #: (its reread owned turns only), so they go only to a server declaring `REREAD_TASK_FEATURE` (D33).
 REREAD_TASK_FIELDS = ("task_key", "scenario", "episode_key")
 REREAD_TASK_FEATURE = "samples_reread_task"
+#: A task's `family` (episodes task-first C7): an older server drops it, so it goes only to one declaring this.
+TASK_FAMILY_FEATURE = "samples_task_family"
+
+
+#: A rollout's training pass and producer time (episodes C1/C11): only to a server declaring `DATA_EPOCH_FEATURE`.
+DATA_EPOCH_FIELDS = ("data_epoch", "timestamp")
+DATA_EPOCH_FEATURE = "samples_data_epoch"
+_BATCH_HEADER = frozenset({"producer", "write_epoch", "session_id", "samples"})  # a batch's fields that are not items
 
 
 def gate_samples(client: Any, body: dict) -> dict:
-    """The samples batch's send-time gate (`OP_HANDLERS["samples_gate"]`): `gate_reread_task`, then
-    `gate_turn_capture`."""
-    return gate_turn_capture(client, gate_reread_task(client, body))
+    """The samples batch's send-time gate (`OP_HANDLERS["samples_gate"]`): `gate_reread_task`, `gate_task_family`,
+    `gate_data_epoch`, then `gate_turn_capture`, without the reread parts they emptied (`drop_emptied_rereads`)."""
+    gated = gate_turn_capture(client, gate_data_epoch(client, gate_task_family(client, gate_reread_task(client, body))))
+    return drop_emptied_rereads(body, gated)
+
+
+def gate_task_family(client: Any, body: dict) -> dict:
+    """At SEND time: a body whose tasks name their `family` only to a server declaring `samples_task_family`; else it
+    comes off a copy (the rest of each task goes). A body without one never asks; a failed ask raises a transient
+    error, as `gate_reread_task`'s (the task is sent once, so a stripped family is lost for good)."""
+    tasks = body.get(BatchList.TASKS)
+    if (not isinstance(tasks, list) or not any(isinstance(task, Mapping) and "family" in task for task in tasks)
+            or _is_declared(client, TASK_FAMILY_FEATURE)):  # fmt: skip
+        return body
+    return {**body, BatchList.TASKS: [{name: value for name, value in task.items() if name != "family"}
+                                      if isinstance(task, Mapping) else task for task in tasks]}  # fmt: skip
+
+
+def drop_emptied_rereads(sent: dict, gated: dict) -> dict:
+    """``gated`` without the reread parts its gates emptied: a `{key, role}` reread would hide an earlier one's turns
+    and task. A batch left with no item waits (a transient error), never sent empty (a 422)."""
+    parts, sent_parts = gated.get("samples"), sent.get("samples")
+    if gated is sent or not isinstance(parts, list) or not isinstance(sent_parts, list):
+        return gated
+    samples = [part for part, original in zip(parts, sent_parts, strict=True) if part == original
+               or not (isinstance(part, Mapping) and part.get("role") == "reread" and part.get("data_epoch") is None
+                       and not holds_reread_content(part))]  # fmt: skip
+    if len(samples) == len(parts):
+        return gated
+    if not samples and all(value in (None, []) for name, value in gated.items() if name not in _BATCH_HEADER):
+        raise errors.TransportError("these reread parts wait for a Probe server that stores what they hold")
+    return {**gated, "samples": samples}
+
+
+def gate_data_epoch(client: Any, body: dict) -> dict:
+    """At SEND time: `DATA_EPOCH_FIELDS` only to a server declaring them, else off a copy. A body without them never
+    asks; a failed ask raises a transient error, as `gate_reread_task`'s does (stripped, they would be lost)."""
+    samples = body.get("samples")
+    if (not isinstance(samples, list) or not any(map(_has_data_epoch, samples))
+            or _is_declared(client, DATA_EPOCH_FEATURE)):  # fmt: skip
+        return body
+    return {**body, "samples": [{name: value for name, value in part.items() if name not in DATA_EPOCH_FIELDS}
+                                if _has_data_epoch(part) else part for part in samples]}
+
+
+def _has_data_epoch(part: Any) -> bool:
+    return isinstance(part, Mapping) and any(name in part for name in DATA_EPOCH_FIELDS)
 
 
 def gate_reread_task(client: Any, body: dict) -> dict:
@@ -652,7 +705,7 @@ def gate_reread_task(client: Any, body: dict) -> dict:
     raises a transient error: the batch stays queued with its fields until Probe answers (outbox T9.21, O9), never
     sent without them to a server that stores them."""
     samples = body.get("samples")
-    if not isinstance(samples, list) or not any(map(_has_reread_task, samples)) or _is_reread_task_stored(client):
+    if not isinstance(samples, list) or not any(map(_has_reread_task, samples)) or _is_declared(client, REREAD_TASK_FEATURE):
         return body
     return {**body, "samples": [{name: value for name, value in part.items() if name not in REREAD_TASK_FIELDS}
                                 if _has_reread_task(part) else part for part in samples]}
@@ -662,21 +715,20 @@ def _has_reread_task(part: Any) -> bool:
     return isinstance(part, Mapping) and part.get("role") == "reread" and any(name in part for name in REREAD_TASK_FIELDS)
 
 
-def _is_reread_task_stored(client: Any) -> bool:
-    """Whether ``client``'s server declares `samples_reread_task`: its feature cache, else this process's answer for
-    its server, else asked once (`GET /v1/server/features`). A failed ask raises (`errors.RosError`), never
-    remembered."""
+def _is_declared(client: Any, feature: str) -> bool:
+    """Whether ``client``'s server declares ``feature``: its feature cache, else this process's answer for its server,
+    else asked once (`GET /v1/server/features`). A failed ask raises (`errors.RosError`), never remembered."""
     features = getattr(client, "_server_features_cache", None)
     if isinstance(features, frozenset):
-        return REREAD_TASK_FEATURE in features
+        return feature in features
     base = _get_base_url(client)
     known = _FEATURES_KNOWN.get(base)
     if known is not None and time.monotonic() < known[1]:
-        return REREAD_TASK_FEATURE in known[0]
+        return feature in known[0]
     try:
-        answer = bool(client.supports_feature(REREAD_TASK_FEATURE))
+        answer = bool(client.supports_feature(feature))
     except errors.RosError:
-        raise  # the batch waits for the answer: sent stripped, the reread's task is lost for good
+        raise  # the batch waits for the answer: sent stripped, what it strips is lost for good
     except Exception as exc:  # noqa: BLE001 -- an unreadable answer is no answer: transient, never a raise into log()
         raise errors.TransportError(f"Probe's server features could not be read ({type(exc).__name__})") from exc
     features = getattr(client, "_server_features_cache", None)

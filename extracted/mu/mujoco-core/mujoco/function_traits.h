@@ -112,7 +112,7 @@ struct mj_containsFileVFS {
 
 struct mj_deleteVFS {
   static constexpr char name[] = "mj_deleteVFS";
-  static constexpr char doc[] = "Delete all files from VFS and deallocates VFS internal memory.";
+  static constexpr char doc[] = "Delete all files from VFS and deallocate VFS internal memory.";
   using type = void (mjVFS *);
   static constexpr auto param_names = std::make_tuple("vfs");
 
@@ -244,7 +244,7 @@ struct mj_compile {
 
 struct mj_copyBack {
   static constexpr char name[] = "mj_copyBack";
-  static constexpr char doc[] = "Copy the values which were changed in a model to the spec it was compiled from; return 1 on success.";
+  static constexpr char doc[] = "Copy the values changed in a model back to the spec it was compiled from; return 1 on success.";
   using type = int (mjSpec *, const mjModel *);
   static constexpr auto param_names = std::make_tuple("s", "m");
 
@@ -310,7 +310,7 @@ struct mj_freeLastXML {
 
 struct mj_saveXMLString {
   static constexpr char name[] = "mj_saveXMLString";
-  static constexpr char doc[] = "Save spec to XML string; return 0 on success, -1 on failure. If length of the output buffer is too small; return the required size.";
+  static constexpr char doc[] = "Save spec to XML string; return 0 on success, -1 on failure. If length of the output buffer is too small, return the required size.";
   using type = int (const mjSpec *, char *, int, char *, int);
   static constexpr auto param_names = std::make_tuple("s", "xml", "xml_sz", "error", "error_sz");
 
@@ -618,7 +618,7 @@ struct mj_markStack {
 
 struct mj_freeStack {
   static constexpr char name[] = "mj_freeStack";
-  static constexpr char doc[] = "Free the current mjData stack frame. All pointers returned by mj_stackAlloc since the last call to mj_markStack must no longer be used afterwards.";
+  static constexpr char doc[] = "Free the current mjData stack frame. All pointers returned by mj_stackAlloc* since the last call to mj_markStack must no longer be used afterwards.";
   using type = void (mjData *);
   static constexpr auto param_names = std::make_tuple("d");
 
@@ -750,7 +750,7 @@ struct mjs_activatePlugin {
 
 struct mjs_setDeepCopy {
   static constexpr char name[] = "mjs_setDeepCopy";
-  static constexpr char doc[] = "Turn deep copy on or off attach; return 0 on success.";
+  static constexpr char doc[] = "Turn deep copy on or off during attach; return 0 on success.";
   using type = int (mjSpec *, int);
   static constexpr auto param_names = std::make_tuple("s", "deepcopy");
 
@@ -992,7 +992,7 @@ struct mj_invConstraint {
 
 struct mj_compareFwdInv {
   static constexpr char name[] = "mj_compareFwdInv";
-  static constexpr char doc[] = "Compare forward and inverse dynamics, save results in fwdinv.";
+  static constexpr char doc[] = "Compare forward and inverse dynamics, save results in solver_fwdinv.";
   using type = void (const mjModel *, mjData *);
   static constexpr auto param_names = std::make_tuple("m", "d");
 
@@ -1135,7 +1135,7 @@ struct mj_flex {
 
 struct mj_tendon {
   static constexpr char name[] = "mj_tendon";
-  static constexpr char doc[] = "Compute tendon lengths, velocities and moment arms.";
+  static constexpr char doc[] = "Compute tendon lengths and moment arms.";
   using type = void (const mjModel *, mjData *);
   static constexpr auto param_names = std::make_tuple("m", "d");
 
@@ -1179,7 +1179,7 @@ struct mj_makeM {
 
 struct mj_factorM {
   static constexpr char name[] = "mj_factorM";
-  static constexpr char doc[] = "Compute sparse L'*D*L factorizaton of inertia matrix.";
+  static constexpr char doc[] = "Compute sparse L'*D*L factorization of inertia matrix.";
   using type = void (const mjModel *, mjData *);
   static constexpr auto param_names = std::make_tuple("m", "d");
 
@@ -1190,7 +1190,7 @@ struct mj_factorM {
 
 struct mj_solveM {
   static constexpr char name[] = "mj_solveM";
-  static constexpr char doc[] = "Solve linear system M * x = y using factorization:  x = inv(L'*D*L)*y";
+  static constexpr char doc[] = "Solve linear system M * x = y using factorization:  x = inv(L'*D*L)*y.";
   using type = void (const mjModel *, mjData *, mjtNum *, const mjtNum *, int);
   static constexpr auto param_names = std::make_tuple("m", "d", "x", "y", "n");
 
@@ -1201,7 +1201,7 @@ struct mj_solveM {
 
 struct mj_solveM2 {
   static constexpr char name[] = "mj_solveM2";
-  static constexpr char doc[] = "Half of linear solve:  x = sqrt(inv(D))*inv(L')*y";
+  static constexpr char doc[] = "Half of linear solve:  x = sqrt(inv(D))*inv(L')*y.";
   using type = void (const mjModel *, mjData *, mjtNum *, const mjtNum *, const mjtNum *, int);
   static constexpr auto param_names = std::make_tuple("m", "d", "x", "y", "sqrtInvD", "n");
 
@@ -1311,7 +1311,7 @@ struct mj_island {
 
 struct mj_projectConstraint {
   static constexpr char name[] = "mj_projectConstraint";
-  static constexpr char doc[] = "Compute inverse constraint inertia efc_AR.";
+  static constexpr char doc[] = "Compute efc_Y (dual or diagexact), efc_diagA (diagexact), and inverse constraint inertia efc_AR (dual).";
   using type = void (const mjModel *, mjData *);
   static constexpr auto param_names = std::make_tuple("m", "d");
 
@@ -1333,7 +1333,7 @@ struct mj_referenceConstraint {
 
 struct mj_constraintUpdate {
   static constexpr char name[] = "mj_constraintUpdate";
-  static constexpr char doc[] = "Compute efc_state, efc_force, qfrc_constraint. If cost is not NULL, set *cost = s(jar) where jar = Jac*qacc-aref.";
+  static constexpr char doc[] = "Compute efc_state, efc_force, qfrc_constraint. If cost is not NULL, set *cost = s(jar) where jar = efc_J*qacc - efc_aref.";
   using type = void (const mjModel *, mjData *, const mjtNum *, mjtNum (*)[1]);
   static constexpr auto param_names = std::make_tuple("m", "d", "jar", "cost");
 
@@ -2103,7 +2103,7 @@ struct mjv_initPerturb {
 
 struct mjv_applyPerturbPose {
   static constexpr char name[] = "mjv_applyPerturbPose";
-  static constexpr char doc[] = "Set perturb pos,quat in d->mocap when selected body is mocap, and in d->qpos otherwise. Write d->qpos only if flg_paused and subtree root for selected body has free joint.";
+  static constexpr char doc[] = "Set perturb pos,quat in d->mocap_pos, d->mocap_quat for mocap bodies, and in d->qpos otherwise. Write d->qpos only if flg_paused and subtree root for selected body has free joint.";
   using type = void (const mjModel *, mjData *, const mjvPerturb *, int);
   static constexpr auto param_names = std::make_tuple("m", "d", "pert", "flg_paused");
 
@@ -2136,7 +2136,7 @@ struct mjv_averageCamera {
 
 struct mjv_camera2GLCamera {
   static constexpr char name[] = "mjv_camera2GLCamera";
-  static constexpr char doc[] = "Converts a mjvCamera to a mjvGLCamera.";
+  static constexpr char doc[] = "Convert an mjvCamera to an mjvGLCamera.";
   using type = mjvGLCamera (const mjModel *, const mjData *, const mjvCamera *);
   static constexpr auto param_names = std::make_tuple("model", "data", "mjv_camera");
 
@@ -2488,7 +2488,7 @@ struct mjr_drawPixels {
 
 struct mjr_blitBuffer {
   static constexpr char name[] = "mjr_blitBuffer";
-  static constexpr char doc[] = "Blit from src viewpoint in current framebuffer to dst viewport in other framebuffer. If src, dst have different size and flg_depth==0, color is interpolated with GL_LINEAR.";
+  static constexpr char doc[] = "Blit from src viewport in current framebuffer to dst viewport in other framebuffer. If src, dst have different size and flg_depth==0, color is interpolated with GL_LINEAR.";
   using type = void (mjrRect, mjrRect, int, int, const mjrContext *);
   static constexpr auto param_names = std::make_tuple("src", "dst", "flg_color", "flg_depth", "con");
 
@@ -2862,7 +2862,7 @@ struct mjs_numWarnings {
 
 struct mjs_getWarning {
   static constexpr char name[] = "mjs_getWarning";
-  static constexpr char doc[] = "Get the i-th warning message (returns nullptr if index out of bounds).";
+  static constexpr char doc[] = "Get the index-th warning message (return NULL if index is out of bounds).";
   using type = const char * (const mjSpec *, int);
   static constexpr auto param_names = std::make_tuple("spec", "index");
 
@@ -2884,7 +2884,7 @@ struct mju_zero3 {
 
 struct mju_copy3 {
   static constexpr char name[] = "mju_copy3";
-  static constexpr char doc[] = "Set res = vec.";
+  static constexpr char doc[] = "Set res = data.";
   using type = void (mjtNum (*)[3], const mjtNum (*)[3]);
   static constexpr auto param_names = std::make_tuple("res", "data");
 
@@ -3071,7 +3071,7 @@ struct mju_unit4 {
 
 struct mju_copy4 {
   static constexpr char name[] = "mju_copy4";
-  static constexpr char doc[] = "Set res = vec.";
+  static constexpr char doc[] = "Set res = data.";
   using type = void (mjtNum (*)[4], const mjtNum (*)[4]);
   static constexpr auto param_names = std::make_tuple("res", "data");
 
@@ -3709,7 +3709,7 @@ struct mju_eig3 {
 
 struct mju_boxQP {
   static constexpr char name[] = "mju_boxQP";
-  static constexpr char doc[] = "minimize 0.5*x'*H*x + x'*g  s.t. lower <= x <= upper; return rank or -1 if failed   inputs:     n           - problem dimension     H           - SPD matrix                n*n     g           - bias vector               n     lower       - lower bounds              n     upper       - upper bounds              n     res         - solution warmstart        n   return value:     nfree <= n  - rank of unconstrained subspace, -1 if failure   outputs (required):     res         - solution                  n     R           - subspace Cholesky factor  nfree*nfree    allocated: n*(n+7)   outputs (optional):     index       - set of free dimensions    nfree          allocated: n   notes:     the initial value of res is used to warmstart the solver     R must have allocatd size n*(n+7), but only nfree*nfree values are used in output     index (if given) must have allocated size n, but only nfree values are used in output     only the lower triangles of H and R and are read from and written to, respectively     the convenience function mju_boxQPmalloc allocates the required data structures";
+  static constexpr char doc[] = "Minimize 0.5*x'*H*x + x'*g  s.t. lower <= x <= upper; return rank or -1 if failed.   inputs:     n           - problem dimension     H           - SPD matrix                n*n     g           - bias vector               n     lower       - lower bounds              n     upper       - upper bounds              n     res         - solution warmstart        n   return value:     nfree <= n  - rank of unconstrained subspace, -1 if failure   outputs (required):     res         - solution                  n     R           - subspace Cholesky factor  nfree*nfree    allocated: n*(n+7)   outputs (optional):     index       - set of free dimensions    nfree          allocated: n   notes:     the initial value of res is used to warmstart the solver     R must have allocated size n*(n+7), but only nfree*nfree values are used in output     index (if given) must have allocated size n, but only nfree values are used in output     only the lower triangles of H and R are read from and written to, respectively     the convenience function mju_boxQPmalloc allocates the required data structures";
   using type = int (mjtNum *, mjtNum *, int *, const mjtNum *, const mjtNum *, int, const mjtNum *, const mjtNum *);
   static constexpr auto param_names = std::make_tuple("res", "R", "index", "H", "g", "n", "lower", "upper");
 
@@ -3720,7 +3720,7 @@ struct mju_boxQP {
 
 struct mju_boxQPmalloc {
   static constexpr char name[] = "mju_boxQPmalloc";
-  static constexpr char doc[] = "allocate heap memory for box-constrained Quadratic Program   as in mju_boxQP, index, lower, and upper are optional   free all pointers with mju_free()";
+  static constexpr char doc[] = "Allocate heap memory for box-constrained Quadratic Program.   as in mju_boxQP, index, lower, and upper are optional   free all pointers with mju_free()";
   using type = void (mjtNum * *, mjtNum * *, int * *, mjtNum * *, mjtNum * *, int, mjtNum * *, mjtNum * *);
   static constexpr auto param_names = std::make_tuple("res", "R", "index", "H", "g", "n", "lower", "upper");
 
@@ -3731,7 +3731,7 @@ struct mju_boxQPmalloc {
 
 struct mju_QP {
   static constexpr char name[] = "mju_QP";
-  static constexpr char doc[] = "minimize 0.5*x'*H*x + x'*g  s.t. lower <= x <= upper, alower <= A*x <= aupper   inputs:     n           - number of variables     m           - number of rows of A     H           - PSD matrix                n*n     g           - bias vector               n     lower       - lower bounds on x         n     upper       - upper bounds on x         n     A           - constraint matrix         m*n     alower      - lower bounds on A*x       m     aupper      - upper bounds on A*x       m     threshold   - multiplier thresholds     n+m     compliance  - constraint compliances    n+m     active      - active set warmstart      n+m   return value:     number of active constraints, or     -1: H is not PSD, -2: infeasible, -3: unbounded, -4: iteration limit   outputs (required):     res         - solution                  n   outputs (optional):     dual        - constraint multipliers    n+m     active      - constraint states         n+m   notes:     constraints are the n bounds on x followed by the m rows of A     a bound with absolute value mjMAXVAL or larger is ignored, equal bounds are an equality     a positive multiplier corresponds to an upper bound, a negative one to a lower bound     constraint states are 0: inactive, +-1: holds at upper/lower bound, +-2: yields     a constraint with positive compliance is soft: it holds while the absolute value of     its multiplier is below threshold, and is then violated by compliance*(|dual|-threshold)     nonzero values of active are used to warmstart the solver     only the lower triangle of H is read     a singular H is handled with proximal iterations, H = 0 is a linear program     work (if given) must have allocated size n*n + (n+m)*(2*n+m+13)";
+  static constexpr char doc[] = "Minimize 0.5*x'*H*x + x'*g  s.t. lower <= x <= upper, alower <= A*x <= aupper.   inputs:     n           - number of variables     m           - number of rows of A     H           - PSD matrix                n*n     g           - bias vector               n     lower       - lower bounds on x         n     upper       - upper bounds on x         n     A           - constraint matrix         m*n     alower      - lower bounds on A*x       m     aupper      - upper bounds on A*x       m     threshold   - multiplier thresholds     n+m     compliance  - constraint compliances    n+m     active      - active set warmstart      n+m   return value:     number of active constraints, or     -1: H is not PSD, -2: infeasible, -3: unbounded, -4: iteration limit   outputs (required):     res         - solution                  n   outputs (optional):     dual        - constraint multipliers    n+m     active      - constraint states         n+m   notes:     constraints are the n bounds on x followed by the m rows of A     a bound with absolute value mjMAXVAL or larger is ignored, equal bounds are an equality     a positive multiplier corresponds to an upper bound, a negative one to a lower bound     constraint states are 0: inactive, +-1: holds at upper/lower bound, +-2: yields     a constraint with positive compliance is soft: it holds while the absolute value of     its multiplier is below threshold, and is then violated by compliance*(|dual|-threshold)     nonzero values of active are used to warmstart the solver     only the lower triangle of H is read     a singular H is handled with proximal iterations, H = 0 is a linear program     work (if given) must have allocated size n*n + (n+m)*(2*n+m+13)";
   using type = int (mjtNum *, mjtNum *, int *, mjtNum *, const mjtNum *, const mjtNum *, int, const mjtNum *, const mjtNum *, const mjtNum *, const mjtNum *, const mjtNum *, int, const mjtNum *, const mjtNum *);
   static constexpr auto param_names = std::make_tuple("res", "dual", "active", "work", "H", "g", "n", "lower", "upper", "A", "alower", "aupper", "m", "threshold", "compliance");
 
@@ -4039,7 +4039,7 @@ struct mju_sigmoid {
 
 struct mjc_getSDF {
   static constexpr char name[] = "mjc_getSDF";
-  static constexpr char doc[] = "get sdf from geom id";
+  static constexpr char doc[] = "Get SDF plugin from geom id.";
   using type = const mjpPlugin * (const mjModel *, int);
   static constexpr auto param_names = std::make_tuple("m", "id");
 
@@ -4050,7 +4050,7 @@ struct mjc_getSDF {
 
 struct mjc_distance {
   static constexpr char name[] = "mjc_distance";
-  static constexpr char doc[] = "signed distance function";
+  static constexpr char doc[] = "Signed distance function.";
   using type = mjtNum (const mjModel *, const mjData *, const mjSDF *, const mjtNum (*)[3]);
   static constexpr auto param_names = std::make_tuple("m", "d", "s", "x");
 
@@ -4061,7 +4061,7 @@ struct mjc_distance {
 
 struct mjc_gradient {
   static constexpr char name[] = "mjc_gradient";
-  static constexpr char doc[] = "gradient of sdf";
+  static constexpr char doc[] = "Gradient of signed distance function.";
   using type = void (const mjModel *, const mjData *, const mjSDF *, mjtNum (*)[3], const mjtNum (*)[3]);
   static constexpr auto param_names = std::make_tuple("m", "d", "s", "gradient", "x");
 
@@ -4072,7 +4072,7 @@ struct mjc_gradient {
 
 struct mjd_transitionFD {
   static constexpr char name[] = "mjd_transitionFD";
-  static constexpr char doc[] = "Finite differenced transition matrices (control theory notation)   d(x_next) = A*dx + B*du   d(sensor) = C*dx + D*du   required output matrix dimensions:      A: (2*nv+na x 2*nv+na)      B: (2*nv+na x nu)      D: (nsensordata x 2*nv+na)      C: (nsensordata x nu)";
+  static constexpr char doc[] = "Finite differenced transition matrices (control theory notation).   d(x_next) = A*dx + B*du   d(sensor) = C*dx + D*du   required output matrix dimensions:      A: (2*nv+na x 2*nv+na)      B: (2*nv+na x nu)      C: (nsensordata x 2*nv+na)      D: (nsensordata x nu)";
   using type = void (const mjModel *, mjData *, mjtNum, mjtBool, mjtNum *, mjtNum *, mjtNum *, mjtNum *);
   static constexpr auto param_names = std::make_tuple("m", "d", "eps", "flg_centered", "A", "B", "C", "D");
 
@@ -4083,7 +4083,7 @@ struct mjd_transitionFD {
 
 struct mjd_inverseFD {
   static constexpr char name[] = "mjd_inverseFD";
-  static constexpr char doc[] = "Finite differenced Jacobians of (force, sensors) = mj_inverse(state, acceleration)   All outputs are optional. Output dimensions (transposed w.r.t Control Theory convention):     DfDq: (nv x nv)     DfDv: (nv x nv)     DfDa: (nv x nv)     DsDq: (nv x nsensordata)     DsDv: (nv x nsensordata)     DsDa: (nv x nsensordata)     DmDq: (nv x nC)   single-letter shortcuts:     inputs: q=qpos, v=qvel, a=qacc     outputs: f=qfrc_inverse, s=sensordata, m=M   notes:     optionally computes mass matrix Jacobian DmDq     flg_actuation specifies whether to subtract qfrc_actuator from qfrc_inverse";
+  static constexpr char doc[] = "Finite differenced Jacobians of (force, sensors) = mj_inverse(state, acceleration).   All outputs are optional. Output dimensions (transposed w.r.t Control Theory convention):     DfDq: (nv x nv)     DfDv: (nv x nv)     DfDa: (nv x nv)     DsDq: (nv x nsensordata)     DsDv: (nv x nsensordata)     DsDa: (nv x nsensordata)     DmDq: (nv x nC)   single-letter shortcuts:     inputs: q=qpos, v=qvel, a=qacc     outputs: f=qfrc_inverse, s=sensordata, m=M   notes:     optionally computes mass matrix Jacobian DmDq     flg_actuation specifies whether to subtract qfrc_actuator from qfrc_inverse";
   using type = void (const mjModel *, mjData *, mjtNum, mjtBool, mjtNum *, mjtNum *, mjtNum *, mjtNum *, mjtNum *, mjtNum *, mjtNum *);
   static constexpr auto param_names = std::make_tuple("m", "d", "eps", "flg_actuation", "DfDq", "DfDv", "DfDa", "DsDq", "DsDv", "DsDa", "DmDq");
 
@@ -4226,7 +4226,7 @@ struct mjp_getProviderAtSlot {
 
 struct mjp_registerDecoder {
   static constexpr char name[] = "mjp_registerDecoder";
-  static constexpr char doc[] = "Globally register a decoder. This function is thread-safe. If an identical mjpDecoder is already registered, this function does nothing. If a non-identical mjpDecoder with the same name is already registered, an mju_error is raised.";
+  static constexpr char doc[] = "Globally register a decoder. This function is thread-safe. If an identical mjpDecoder is already registered, this function does nothing. If a non-identical mjpDecoder with the same content_type or extension is already registered, an mju_error is raised.";
   using type = void (const mjpDecoder *);
   static constexpr auto param_names = std::make_tuple("decoder");
 
@@ -4259,7 +4259,7 @@ struct mjp_findDecoder {
 
 struct mjp_registerEncoder {
   static constexpr char name[] = "mjp_registerEncoder";
-  static constexpr char doc[] = "Globally register an encoder. This function is thread-safe. If an identical mjpEncoder is already registered, this function does nothing. If a non-identical mjpEncoder with the same name is already registered, an mju_error is raised.";
+  static constexpr char doc[] = "Globally register an encoder. This function is thread-safe. If an identical mjpEncoder is already registered, this function does nothing. If a non-identical mjpEncoder with the same content_type or extension is already registered, an mju_error is raised.";
   using type = void (const mjpEncoder *);
   static constexpr auto param_names = std::make_tuple("encoder");
 
@@ -4554,6 +4554,17 @@ struct mjs_addFlex {
   }
 };
 
+struct mjs_addFlexDefault {
+  static constexpr char name[] = "mjs_addFlexDefault";
+  static constexpr char doc[] = "Add flex with default class.";
+  using type = mjsFlex * (mjSpec *, const mjsDefault *);
+  static constexpr auto param_names = std::make_tuple("s", "def_");
+
+  MUJOCO_ALWAYS_INLINE static type& GetFunc() {
+    return ::mjs_addFlexDefault;
+  }
+};
+
 struct mjs_makeFlex {
   static constexpr char name[] = "mjs_makeFlex";
   static constexpr char doc[] = "Add flexcomp: create flex with auto-generated bodies/joints, return flex spec.";
@@ -4562,6 +4573,17 @@ struct mjs_makeFlex {
 
   MUJOCO_ALWAYS_INLINE static type& GetFunc() {
     return *reinterpret_cast<type*>(&::mjs_makeFlex);
+  }
+};
+
+struct mjs_makeFlexDefault {
+  static constexpr char name[] = "mjs_makeFlexDefault";
+  static constexpr char doc[] = "Add flexcomp with default class: create flex with auto-generated bodies/joints, return flex spec.";
+  using type = mjsFlex * (mjsBody *, const char *, const char *, int, const char *, const int (*)[3], const int (*)[3], const double (*)[3], const double (*)[3], double, double, double, int, int, int, int, const double (*)[3], const double (*)[4], const double (*)[3], const char *, const mjVFS *, const mjsDefault *);
+  static constexpr auto param_names = std::make_tuple("body", "name", "type", "dim", "dof", "count", "cellcount", "spacing", "scale", "radius", "mass", "inertiabox", "equality", "rigid", "flatskin", "elastic2d", "pos", "quat", "origin", "file", "vfs", "def_");
+
+  MUJOCO_ALWAYS_INLINE static type& GetFunc() {
+    return *reinterpret_cast<type*>(&::mjs_makeFlexDefault);
   }
 };
 
@@ -4765,7 +4787,7 @@ struct mjs_setToVelocity {
 
 struct mjs_setToOrientation {
   static constexpr char name[] = "mjs_setToOrientation";
-  static constexpr char doc[] = "Set actuator to orientation servo.";
+  static constexpr char doc[] = "Set actuator to orientation servo; return error if any.";
   using type = const char * (mjsActuator *, double, double (*)[1], double (*)[1], int);
   static constexpr auto param_names = std::make_tuple("actuator", "kp", "kv", "dampratio", "ctrlspec");
 
@@ -4776,7 +4798,7 @@ struct mjs_setToOrientation {
 
 struct mjs_setToPID {
   static constexpr char name[] = "mjs_setToPID";
-  static constexpr char doc[] = "Set actuator to PID controller.";
+  static constexpr char doc[] = "Set actuator to PID controller; return error if any.";
   using type = const char * (mjsActuator *, double, double (*)[1], double (*)[1], double (*)[1], double (*)[1], double (*)[1], double, int);
   static constexpr auto param_names = std::make_tuple("actuator", "kp", "kv", "dampratio", "ki", "imax", "slewmax", "inheritrange", "ctrlspec");
 
@@ -4787,7 +4809,7 @@ struct mjs_setToPID {
 
 struct mjs_setToDamper {
   static constexpr char name[] = "mjs_setToDamper";
-  static constexpr char doc[] = "Set actuator to activate damper; return error if any.";
+  static constexpr char doc[] = "Set actuator to active damper; return error if any.";
   using type = const char * (mjsActuator *, double);
   static constexpr auto param_names = std::make_tuple("actuator", "kv");
 
@@ -4809,7 +4831,7 @@ struct mjs_setToCylinder {
 
 struct mjs_setToMuscle {
   static constexpr char name[] = "mjs_setToMuscle";
-  static constexpr char doc[] = "Set actuator to muscle; return error if any.a";
+  static constexpr char doc[] = "Set actuator to muscle; return error if any.";
   using type = const char * (mjsActuator *, double (*)[2], double, double (*)[2], double, double, double, double, double, double, double);
   static constexpr auto param_names = std::make_tuple("actuator", "timeconst", "tausmooth", "range", "force", "scale", "lmin", "lmax", "vmax", "fpmax", "fvmax");
 
@@ -4908,7 +4930,7 @@ struct mjs_makeMesh {
 
 struct mjs_getSpec {
   static constexpr char name[] = "mjs_getSpec";
-  static constexpr char doc[] = "Get spec from body.";
+  static constexpr char doc[] = "Get spec from element.";
   using type = mjSpec * (const mjsElement *);
   static constexpr auto param_names = std::make_tuple("element");
 
@@ -4919,7 +4941,7 @@ struct mjs_getSpec {
 
 struct mjs_getOriginSpec {
   static constexpr char name[] = "mjs_getOriginSpec";
-  static constexpr char doc[] = "get spec that originally defined an element contrary to mjs_getSpec, this does not change after attachment";
+  static constexpr char doc[] = "Get spec that originally defined an element. Contrary to mjs_getSpec, this does not change after attachment.";
   using type = mjSpec * (const mjsElement *);
   static constexpr auto param_names = std::make_tuple("element");
 
@@ -5117,7 +5139,7 @@ struct mjs_getWrapTarget {
 
 struct mjs_getWrapSideSite {
   static constexpr char name[] = "mjs_getWrapSideSite";
-  static constexpr char doc[] = "Get wrapped element side site in tendon path if it has one, nullptr otherwise.";
+  static constexpr char doc[] = "Get wrapped element side site in tendon path if it has one, NULL otherwise.";
   using type = mjsSite * (const mjsWrap *);
   static constexpr auto param_names = std::make_tuple("wrap");
 
@@ -5128,7 +5150,7 @@ struct mjs_getWrapSideSite {
 
 struct mjs_getWrapDivisor {
   static constexpr char name[] = "mjs_getWrapDivisor";
-  static constexpr char doc[] = "Get divisor of mjsWrap wrapping a puller.";
+  static constexpr char doc[] = "Get divisor of mjsWrap wrapping a pulley.";
   using type = double (const mjsWrap *);
   static constexpr auto param_names = std::make_tuple("wrap");
 
@@ -5414,7 +5436,7 @@ struct mjs_discardVisual {
 
 struct mjs_dedupAssets {
   static constexpr char name[] = "mjs_dedupAssets";
-  static constexpr char doc[] = "Merge the textures and meshes of the spec which would compile to the same asset; return the number merged, -1 on error.";
+  static constexpr char doc[] = "Merge textures and meshes of the spec that would compile to the same asset; return the number merged, -1 on error.";
   using type = int (mjSpec *);
   static constexpr auto param_names = std::make_tuple("s");
 

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: azure-ai-agentserver-responses
-Version: 2.4.0
+Version: 2.5.0
 Summary: Python SDK for building servers implementing the Azure AI Responses protocol
 Author: Microsoft Corporation
 License-Expression: MIT
@@ -18,7 +18,7 @@ Classifier: Programming Language :: Python :: 3.14
 Requires-Python: >=3.10
 Description-Content-Type: text/markdown
 License-File: LICENSE
-Requires-Dist: azure-ai-agentserver-core<3.0.0,>=2.3.0
+Requires-Dist: azure-ai-agentserver-core<3.0.0,>=2.4.0
 Requires-Dist: azure-core<2.0.0,>=1.37.0
 Requires-Dist: isodate<1.0.0,>=0.6.1
 Requires-Dist: aiohttp<4.0.0a0,>=3.10.0
@@ -37,6 +37,15 @@ pip install azure-ai-agentserver-responses
 ```
 
 This automatically installs `azure-ai-agentserver-core` as a dependency.
+
+The snapshot task integration and public-session telemetry propagation require Core `2.4.0b2` or later. For capture,
+set `FOUNDRY_MEMORY_SNAPSHOT_ENABLED=true` to defer enabled tasks until the
+after-restore hook. Ordinary non-snapshot/local startup uses an absent value or
+`false`. Intentional resilience opt-out keeps the subsystem disabled and uses
+the non-durable path; while initialization is deferred (the variable is `true`),
+an enabled but uninitialized runtime does not silently fall back.
+See the [task snapshot design](https://github.com/Azure/azure-sdk-for-python/blob/main/sdk/agentserver/azure-ai-agentserver-core/docs/memory-snapshot-task-integration.md)
+for compatibility requirements and unresolved startup-submission options.
 
 ### Prerequisites
 

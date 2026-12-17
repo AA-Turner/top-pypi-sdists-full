@@ -20,6 +20,7 @@ import functools
 import math
 
 import jax
+from jax import ad_checkpoint
 from jax.experimental import pallas as pl
 from jax.experimental.pallas import tpu as pltpu
 import jax.numpy as jnp
@@ -28,20 +29,31 @@ from tokamax._src import jaxtyping
 from tokamax._src.ops.kda.common import (
     RCP_LN2,
     estimate_mini_batch,
+    get_max_mini_batch,
     get_tpu_limits,
+    tri_inv_xor_dnc,
 )
 from tokamax._src.ops.kda.cp_utils import (
-  ContextParallelMetadata,
-  _merge_initial_state,
-  all_gather_into_tensor,
+    ContextParallelMetadata,
+    _merge_initial_state,
+    all_gather_into_tensor,
+    cp_associative_scan_fwd,
+    cp_canonicalize_packed_segment_ids,
+    cp_shift_right,
 )
+from tokamax._src.ops.kda.pallas_mosaic_tpu_types import GdnResiduals
 from tokamax._src.ops.kda.pallas_mosaic_tpu_types import KdaResiduals
 from tokamax._src.ops.kda.utils import (
     _unalign_output,
     align_up,
+    canonicalize_packed_segment_ids,
+    causal_conv1d_silu_fwd_bt,
+    chunk_local_cumsum_vector,
+    compute_packed_chunk_metadata,
     exp2,
     get_chain_precision,
     get_interpret,
+    l2norm_fwd,
     prepare_chunk_indices,
 )
 
@@ -464,145 +476,21 @@ def _prepare_cp_initial_state(
 
 
 # =============================================================================
-# Fused intra-chunk utilities
-# =============================================================================
-
-def _solve_unit_lower_triangular_batched(A, b):
-  """Solve (I + A) x = b exactly for batched inputs.
-
-  Uses block forward substitution with block size 16 for TPU MXU
-  utilization.
-
-  Args:
-      A: (MB, N, N) strictly lower triangular matrix (float32).
-      b: (MB, N, D) right-hand side matrix (float32).
-
-  Returns:
-      x: (MB, N, D) exact solution matrix.
-  """
-  MB, N, D = b.shape
-  BS = 16
-  num_blocks = N // BS
-  A = A.astype(jnp.float32)
-  b = b.astype(jnp.float32)
-
-  blocks = [b[:, i * BS : (i + 1) * BS, :] for i in range(num_blocks)]
-
-  for i in range(num_blocks):
-    start = i * BS
-    end = (i + 1) * BS
-
-    A_ii = A[:, start:end, start:end]  # [MB, BS, BS]
-    x_block = blocks[i]  # [MB, BS, D]
-
-    rows = [x_block[:, r, :] for r in range(BS)]  # list of [MB, D]
-    for j in range(BS):
-      if j > 0:
-        vec = A_ii[:, j, :j]  # [MB, j]
-        mat = jnp.stack(rows[:j], axis=1)  # [MB, j, D]
-        # [MB, 1, j] @ [MB, j, D] → [MB, 1, D] → squeeze
-        correction = jnp.matmul(vec[:, None, :], mat).squeeze(1)
-        rows[j] = rows[j] - correction
-
-    x_block = jnp.stack(rows, axis=1)  # [MB, BS, D]
-    blocks[i] = x_block
-
-    if i < num_blocks - 1:
-      x_rest = jnp.concatenate(blocks[i + 1 :], axis=1)  # [MB, rest, D]
-      A_rest = A[:, (i + 1) * BS :, start:end]  # [MB, rest, BS]
-
-      update = jnp.matmul(
-        A_rest,
-        x_block,
-        preferred_element_type=jnp.float32,
-      )
-      x_rest = x_rest - update
-
-      remaining = num_blocks - 1 - i
-      for idx in range(remaining):
-        blocks[i + 1 + idx] = x_rest[:, idx * BS : (idx + 1) * BS, :]
-
-  return jnp.concatenate(blocks, axis=1)
-
-
-def _solve_unit_lower_triangular_neumann_batched(A, b):
-  """Solve (I + A) x = b with a blocked finite Neumann series.
-
-  The strictly lower triangular system is split into 8-token diagonal blocks.
-  Each diagonal block is inverted with a finite Neumann series, then the
-  block-off-diagonal system is inverted with Horner doubling.
-
-  Args:
-      A: (MB, N, N) strictly lower triangular matrix.
-      b: (MB, N, D) right-hand side matrix.
-
-  Returns:
-      A pair containing the solution with shape (MB, N, D) and the inverse of
-      (I + A) with shape (MB, N, N), both in float32.
-  """
-  N = A.shape[-1]
-  block_size = 8
-  num_blocks = N // block_size
-  inv_dtype = jnp.float32
-  identity = jnp.eye(N, dtype=inv_dtype)
-
-  # Batched dot: [MB, M, K] @ [MB, K, N] -> [MB, M, N].
-  def dot_batch(lhs, rhs):
-    return jax.lax.dot_general(
-        lhs,
-        rhs,
-        (((2,), (1,)), ((0,), (0,))),
-        preferred_element_type=jnp.float32,
-    )
-
-  A = A.astype(inv_dtype)
-  block_ids = jnp.arange(N, dtype=jnp.int32) // block_size
-  same_block = (block_ids[:, None] == block_ids[None, :]).astype(inv_dtype)
-  A_diag = A * same_block[None]
-  A_off_diag = A - A_diag
-
-  neg_A_diag = -A_diag
-  diag_inverse = identity[None] + neg_A_diag
-  power = neg_A_diag
-  num_diag_steps = {4: 1, 8: 2, 16: 3, 32: 4, 64: 5}[block_size]
-  for _ in range(num_diag_steps):
-    power = dot_batch(power, power)
-    diag_inverse = dot_batch(diag_inverse, identity[None] + power)
-
-  if num_blocks == 1:
-    return dot_batch(diag_inverse, b.astype(inv_dtype)), diag_inverse
-
-  # Fuse P @ [F | b] to share a matmul, where P is the block-diagonal
-  # inverse and F is the block-off-diagonal part of A.
-  off_diag_and_rhs = jnp.concatenate(
-      [A_off_diag, b.astype(inv_dtype)], axis=-1
-  )
-  merged = dot_batch(diag_inverse, off_diag_and_rhs)
-  transformed_off_diag = merged[:, :, :N]
-  transformed_rhs = merged[:, :, N:]
-
-  # (I + G)^-1 = sum(k=0..num_blocks-1) (-G)^k. The block-strictly-lower
-  # matrix G is nilpotent, so Horner doubling evaluates this finite series.
-  neg_transformed_off_diag = -transformed_off_diag
-  off_diag_inverse = identity[None] + neg_transformed_off_diag
-  power = neg_transformed_off_diag
-  log2_num_blocks = {2: 1, 4: 2, 8: 3, 16: 4, 32: 5}[num_blocks]
-  for _ in range(log2_num_blocks - 1):
-    power = dot_batch(power, power)
-    off_diag_inverse = off_diag_inverse + dot_batch(off_diag_inverse, power)
-
-  result = dot_batch(off_diag_inverse, transformed_rhs)
-  inverse = dot_batch(off_diag_inverse, diag_inverse)
-  return result, inverse
-
-
-# =============================================================================
 # Fused gate cumsum and intra-chunk solve
 # =============================================================================
 
 
 def _scalar_gate_intra(
-    q_f32, k_f32, g_cumsum, beta_f32, *, BT: int, scale: float
+    q_f32,
+    k_f32,
+    g_cumsum,
+    beta_f32,
+    *,
+    BT: int,
+    scale: float,
+    gqa_repeats: int = 1,
+    precision: jax.lax.Precision | None = None,
+    seg_tok: jax.Array | None = None,
 ):
   """Computes intra-chunk Aqk and L for a scalar gate (Gated Delta Net)."""
   gs = g_cumsum[:, :, 0]  # [MB, BT]
@@ -610,6 +498,12 @@ def _scalar_gate_intra(
   col = jax.lax.broadcasted_iota(jnp.int32, (BT, BT), dimension=1)
   causal = row >= col
   strict = row > col
+  if seg_tok is not None:
+    seg_r = jnp.broadcast_to(seg_tok[:, None], (BT, BT))
+    seg_c = jnp.broadcast_to(seg_tok[None, :], (BT, BT))
+    same_doc = (seg_r == seg_c) & (seg_r > 0)
+    causal = causal & same_doc
+    strict = strict & same_doc
 
   # Mask pairwise differences before exp2 to prevent overflow on anti-causal entries.
   diff = gs[:, :, None] - gs[:, None, :]  # [MB, BT, BT]
@@ -619,14 +513,19 @@ def _scalar_gate_intra(
       q_f32,
       k_f32,
       (((2,), (2,)), ((0,), (0,))),
+      precision=precision,
       preferred_element_type=jnp.float32,
-  )  # [MB, BT, BT]
+  )  # [MB_QK, BT, BT]
   kk = jax.lax.dot_general(
       k_f32,
       k_f32,
       (((2,), (2,)), ((0,), (0,))),
+      precision=precision,
       preferred_element_type=jnp.float32,
-  )  # [MB, BT, BT]
+  )  # [MB_QK, BT, BT]
+  if gqa_repeats > 1:
+    qk = jnp.repeat(qk, gqa_repeats, axis=0)
+    kk = jnp.repeat(kk, gqa_repeats, axis=0)
 
   zero = jnp.float32(0.0)
   Aqk = jnp.where(causal[None], qk * decay * scale, zero)
@@ -638,15 +537,20 @@ def _make_chunk_halo(
     x_r: jax.Array,
     aligned_segment_ids: jax.Array | None = None,
     halo: int = _CONV_HALO,
+    rank_halo: jax.Array | None = None,
 ) -> jax.Array:
   """Extracts the last `halo` tokens of chunk l-1 for each chunk l."""
   prev = x_r[:, :, :-1, -halo:, :]
   if aligned_segment_ids is not None:
-    H, B, NC, BT, _ = x_r.shape
+    _, B, NC, BT, _ = x_r.shape
     seg_r = aligned_segment_ids.reshape(B, NC, BT)
     same_seg = (seg_r[:, 1:, 0] == seg_r[:, :-1, -1]) & (seg_r[:, 1:, 0] >= 0)
     prev = jnp.where(same_seg[None, :, :, None, None], prev, 0)
-  return jnp.pad(prev, ((0, 0), (0, 0), (1, 0), (0, 0), (0, 0)))
+  if rank_halo is None:
+    return jnp.pad(prev, ((0, 0), (0, 0), (1, 0), (0, 0), (0, 0)))
+  return jnp.concatenate(
+      [rank_halo.astype(prev.dtype)[:, :, None, :, :], prev], axis=2
+  )
 
 
 def _apply_causal_conv1d_silu(
@@ -655,6 +559,9 @@ def _apply_causal_conv1d_silu(
     w_pad: jax.Array,
     bias: jax.Array,
     W: int,
+    *,
+    conv_lags_tok: jax.Array | None = None,
+    valid_f32: jax.Array | None = None,
 ) -> jax.Array:
   """Computes depthwise causal conv1d (W <= _CONV_HALO) + SiLU in fp32."""
   x_curr_f32 = x_curr.astype(jnp.float32)
@@ -666,9 +573,15 @@ def _apply_causal_conv1d_silu(
         [x_prev_f32[:, _CONV_HALO - lag :, :], x_curr_f32[:, :-lag, :]],
         axis=1,
     )
+    if conv_lags_tok is not None:
+      lag_f32 = ((conv_lags_tok >> lag) & 1).astype(jnp.float32)
+      x_lag = x_lag * lag_f32[None, :, None]
     acc = acc + x_lag * w_f32[:, _CONV_HALO - 1 - lag : _CONV_HALO - lag, :]
   acc = acc + bias.astype(jnp.float32)[:, None, :]
-  return jax.nn.silu(acc)
+  out = jax.nn.silu(acc)
+  if valid_f32 is not None:
+    out = out * valid_f32[None, :, None]
+  return out
 
 
 def _fused_gate_intra_kernel(
@@ -714,19 +627,25 @@ def _fused_gate_intra_kernel(
     use_gate_in_kernel: bool,
     lower_bound: float | None,
     mini_batch: int = 1,
+    gqa_repeats: int = 1,
+    native_qkv_layout: bool = False,
+    write_q_norm: bool = False,
     use_conv1d_in_kernel: bool = False,
     use_qk_l2norm: bool = False,
     return_conv_intermediates: bool = False,
     conv_kernel_size: int = 4,
+    store_akk: bool = True,
+    two_pass_bf16: bool = False,
+    has_packed_meta: bool = False,
 ):
-  """Fused Pallas kernel: gate activation + cumsum + BC=16 Aqk/L + Neumann inversion.
+  """Fused Pallas kernel: gate activation + cumsum + Aqk/L + xor_dnc inversion.
 
   When fuse_cumsum=True, g_ref contains raw gate values (not cumsum'd).
   The kernel applies gate activation (if use_gate_in_kernel) and chunk-local
   prefix sum via tril matmul before proceeding to the Aqk/L construction.
 
-  For bfloat16 inputs, uses Neumann series inversion.
-  For float32 inputs, falls back to exact forward substitution.
+  Inverts `(I + L)` via vectorized block-doubling (`tri_inv_xor_dnc`), using
+  optional 2-pass BF16 residual refinement when `two_pass_bf16=True`.
 
   Ref shapes are listed next to the parameters.
 
@@ -742,6 +661,7 @@ def _fused_gate_intra_kernel(
   K = head_dim
   V = value_dim
   MB = mini_batch
+  MB_QK = MB // gqa_repeats
 
   q_prev_ref = k_prev_ref = v_prev_ref = None
   w_q_ref = w_k_ref = w_v_ref = None
@@ -757,33 +677,75 @@ def _fused_gate_intra_kernel(
         b_q_ref,
         b_k_ref,
         b_v_ref,
-        *out_refs,
+        *rem_refs,
     ) = conv_in_and_out_refs
   else:
-    out_refs = conv_in_and_out_refs
+    rem_refs = conv_in_and_out_refs
+
+  meta_ref = None
+  if has_packed_meta:
+    meta_ref = rem_refs[0]
+    out_refs = rem_refs[1:]
+  else:
+    out_refs = rem_refs
+
+  seg_tok = act_tok = valid_int = conv_lags_tok = None
+  valid_f32 = m_in_f32 = m_out_f32 = None
+  if has_packed_meta:
+    assert meta_ref is not None
+    meta_tile = meta_ref[0, 0, 0]  # [8, BT] int32
+    seg_tok = meta_tile[0]
+    act_tok = meta_tile[1]
+    m_in_f32 = meta_tile[2].astype(jnp.float32)
+    m_out_f32 = meta_tile[3].astype(jnp.float32)
+    valid_int = meta_tile[4]
+    valid_f32 = valid_int.astype(jnp.float32)
+    conv_lags_tok = meta_tile[5]
 
   # `qg` is not an output: it is not part of `KdaResiduals` and the backward
-  # recomputes it.
-  (
-      u_out_ref,
-      w_out_ref,
-      kg_out_ref,
-      Aqk_out_ref,
-      Akk_inv_out_ref,
-      g_cumsum_out_ref,
-  ) = out_refs[:6]
-  extra_out_refs = out_refs[6:]
+  # recomputes it. `Akk_inv_out_ref` is omitted when `store_akk=False`.
+  if store_akk:
+    (
+        u_out_ref,
+        w_out_ref,
+        kg_out_ref,
+        Aqk_out_ref,
+        Akk_inv_out_ref,
+        g_cumsum_out_ref,
+    ) = out_refs[:6]
+    extra_out_refs = out_refs[6:]
+  else:
+    Akk_inv_out_ref = None
+    (
+        u_out_ref,
+        w_out_ref,
+        kg_out_ref,
+        Aqk_out_ref,
+        g_cumsum_out_ref,
+    ) = out_refs[:5]
+    extra_out_refs = out_refs[5:]
 
   # Load all MB heads at once
-  q_in = q_ref[:, 0, 0]  # [MB, BT, K]
-  k_in = k_ref[:, 0, 0]  # [MB, BT, K]
+  if native_qkv_layout:
+    q_in = jnp.stack(
+        [q_ref[0, :, h * K : (h + 1) * K] for h in range(MB_QK)], axis=0
+    )
+    k_in = jnp.stack(
+        [k_ref[0, :, h * K : (h + 1) * K] for h in range(MB_QK)], axis=0
+    )
+    v_in = jnp.stack(
+        [v_ref[0, :, h * V : (h + 1) * V] for h in range(MB)], axis=0
+    )
+  else:
+    q_in = q_ref[:, 0, 0]  # [MB_QK, BT, K]
+    k_in = k_ref[:, 0, 0]  # [MB_QK, BT, K]
+    v_in = v_ref[:, 0, 0]  # [MB, BT, V]
   # Transpose width-1 inputs stored as [.., 1, BT] back to [MB, BT, 1].
   if g_ref.shape[-2] == 1:
     g = g_ref[:, 0, 0, 0][..., None]  # [MB, BT] -> [MB, BT, 1]
   else:
     g = g_ref[:, 0, 0]  # [MB, BT, K]
   beta = beta_ref[:, 0, 0, 0][..., None]  # [MB, BT] -> [MB, BT, 1]
-  v_in = v_ref[:, 0, 0]  # [MB, BT, V]
 
   if use_conv1d_in_kernel:
     assert (
@@ -808,24 +770,48 @@ def _fused_gate_intra_kernel(
     b_v = b_v_ref[:, 0, 0, 0]  # [MB, V]
 
     q_silu = _apply_causal_conv1d_silu(
-        q_in, q_prev, w_q, b_q, conv_kernel_size
+        q_in,
+        q_prev,
+        w_q,
+        b_q,
+        conv_kernel_size,
+        conv_lags_tok=conv_lags_tok,
+        valid_f32=valid_f32,
     ).astype(dtype)
     k_silu = _apply_causal_conv1d_silu(
-        k_in, k_prev, w_k, b_k, conv_kernel_size
+        k_in,
+        k_prev,
+        w_k,
+        b_k,
+        conv_kernel_size,
+        conv_lags_tok=conv_lags_tok,
+        valid_f32=valid_f32,
     ).astype(dtype)
     v_silu = _apply_causal_conv1d_silu(
-        v_in, v_prev, w_v, b_v, conv_kernel_size
+        v_in,
+        v_prev,
+        w_v,
+        b_v,
+        conv_kernel_size,
+        conv_lags_tok=conv_lags_tok,
+        valid_f32=valid_f32,
     ).astype(dtype)
 
     q_rstd_val = k_rstd_val = None
     if use_qk_l2norm:
       q_f32_s = q_silu.astype(jnp.float32)
       k_f32_s = k_silu.astype(jnp.float32)
-      q_rstd_val = jax.lax.rsqrt(
-          jnp.sum(q_f32_s * q_f32_s, axis=-1, keepdims=True) + 1e-6
+      q_sq = jnp.sum(q_f32_s * q_f32_s, axis=-1, keepdims=True)
+      k_sq = jnp.sum(k_f32_s * k_f32_s, axis=-1, keepdims=True)
+      q_rstd_val = jnp.where(
+          q_sq == 0.0,
+          0.0,
+          jax.lax.rsqrt(jnp.where(q_sq == 0.0, 1.0, q_sq) + 1e-6),
       )
-      k_rstd_val = jax.lax.rsqrt(
-          jnp.sum(k_f32_s * k_f32_s, axis=-1, keepdims=True) + 1e-6
+      k_rstd_val = jnp.where(
+          k_sq == 0.0,
+          0.0,
+          jax.lax.rsqrt(jnp.where(k_sq == 0.0, 1.0, k_sq) + 1e-6),
       )
       q = (q_f32_s * q_rstd_val).astype(dtype)
       k = (k_f32_s * k_rstd_val).astype(dtype)
@@ -848,38 +834,107 @@ def _fused_gate_intra_kernel(
         q_rstd_ref[:, 0, 0, 0] = q_rstd_val[..., 0]
         k_rstd_ref[:, 0, 0, 0] = k_rstd_val[..., 0]
   else:
-    q = q_in
-    k = k_in
+    if has_packed_meta:
+      assert valid_f32 is not None
+      valid_3d = valid_f32[None, :, None]
+      q_in = (q_in.astype(jnp.float32) * valid_3d).astype(dtype)
+      k_in = (k_in.astype(jnp.float32) * valid_3d).astype(dtype)
+      v_in = (v_in.astype(jnp.float32) * valid_3d).astype(dtype)
+    if use_qk_l2norm:
+      q_f32_s = q_in.astype(jnp.float32)
+      k_f32_s = k_in.astype(jnp.float32)
+      q_sq = jnp.sum(q_f32_s * q_f32_s, axis=-1, keepdims=True)
+      k_sq = jnp.sum(k_f32_s * k_f32_s, axis=-1, keepdims=True)
+      q_rstd_val = jnp.where(
+          q_sq == 0.0,
+          0.0,
+          jax.lax.rsqrt(jnp.where(q_sq == 0.0, 1.0, q_sq) + 1e-6),
+      )
+      k_rstd_val = jnp.where(
+          k_sq == 0.0,
+          0.0,
+          jax.lax.rsqrt(jnp.where(k_sq == 0.0, 1.0, k_sq) + 1e-6),
+      )
+      q = (q_f32_s * q_rstd_val).astype(dtype)
+      k = (k_f32_s * k_rstd_val).astype(dtype)
+    else:
+      q = q_in
+      k = k_in
     v = v_in
+    if write_q_norm:
+      q_norm_ref = extra_out_refs[0]
+      q_norm_ref[:, 0, 0] = q
 
   # --- Gate activation + cumsum ---
   g_f32 = g.astype(jnp.float32)
+  if has_packed_meta:
+    assert valid_f32 is not None
+    g_f32 = g_f32 * valid_f32[None, :, None]
 
   if use_gate_in_kernel:
-    assert per_channel_gate, "use_gate_in_kernel requires per_channel_gate=True"
-    dt_b = delta_time_bias_ref[:, 0, 0, 0]        # [MB, K]
-    g_f32 = g_f32 + dt_b[:, None, :]       # [MB, BT, K]
-    A_val = a_log_ref[:, 0, 0, 0, 0]       # [MB]
+    dt_b = delta_time_bias_ref[:, 0, 0, 0]        # [MB, GW]
+    g_f32 = g_f32 + dt_b[:, None, :]              # [MB, BT, GW]
+    A_val = a_log_ref[:, 0, 0, 0, 0]              # [MB]
     if lower_bound is None:
       g_f32 = -jnp.exp(A_val)[:, None, None] * jax.nn.softplus(g_f32)
     else:
       g_f32 = lower_bound * jax.nn.sigmoid(
         jnp.exp(A_val)[:, None, None] * g_f32
       )
+    if has_packed_meta:
+      assert valid_f32 is not None
+      g_f32 = g_f32 * valid_f32[None, :, None]
 
   if fuse_cumsum:
-    tril = jnp.tril(jnp.ones((BT, BT), dtype=jnp.float32))
-    # tril[BT,BT] @ g_f32[MB,BT,K] → [MB,BT,K]: contract on BT, batch on MB
-    g_cumsum = jax.lax.dot_general(
-      tril, g_f32, (((1,), (1,)), ((), ())),
-      preferred_element_type=jnp.float32,
-    ).transpose(1, 0, 2) * cumsum_scale  # [BT,MB,K] → [MB,BT,K]
+    same_span_bt = None
+    if has_packed_meta:
+      assert act_tok is not None
+      act_r = jnp.broadcast_to(act_tok[:, None], (BT, BT))
+      act_c = jnp.broadcast_to(act_tok[None, :], (BT, BT))
+      same_span_bt = act_r == act_c
+    if g_f32.shape[-1] == 1:
+      row_g = jax.lax.broadcasted_iota(jnp.int32, (BT, BT), dimension=0)
+      col_g = jax.lax.broadcasted_iota(jnp.int32, (BT, BT), dimension=1)
+      _fwd_mask_b = row_g <= col_g
+      if same_span_bt is not None:
+        _fwd_mask_b = _fwd_mask_b & same_span_bt
+      _fwd_mask = _fwd_mask_b.astype(jnp.float32)
+      g_cumsum = (
+          jnp.matmul(
+              g_f32[..., 0],
+              _fwd_mask,
+              precision=jax.lax.Precision.HIGHEST,
+              preferred_element_type=jnp.float32,
+          )[..., None]
+          * cumsum_scale
+      )
+    else:
+      row_g = jax.lax.broadcasted_iota(jnp.int32, (BT, BT), dimension=0)
+      col_g = jax.lax.broadcasted_iota(jnp.int32, (BT, BT), dimension=1)
+      tril_b = row_g >= col_g
+      if same_span_bt is not None:
+        tril_b = tril_b & same_span_bt
+      tril = tril_b.astype(jnp.float32)
+      # tril[BT,BT] @ g_f32[MB,BT,K] → [MB,BT,K]: contract on BT, batch on MB
+      g_cumsum = jax.lax.dot_general(
+        tril, g_f32, (((1,), (1,)), ((), ())),
+        preferred_element_type=jnp.float32,
+      ).transpose(1, 0, 2) * cumsum_scale  # [BT,MB,K] → [MB,BT,K]
   else:
     g_cumsum = g_f32
 
-  q_f32 = q.astype(jnp.float32)
-  k_f32 = k.astype(jnp.float32)
+  q_f32_qk = q.astype(jnp.float32)
+  k_f32_qk = k.astype(jnp.float32)
+  if per_channel_gate and gqa_repeats > 1:
+    q_f32 = jnp.repeat(q_f32_qk, gqa_repeats, axis=0)
+    k_f32 = jnp.repeat(k_f32_qk, gqa_repeats, axis=0)
+  else:
+    q_f32 = q_f32_qk
+    k_f32 = k_f32_qk
   beta_f32 = beta.astype(jnp.float32)
+  if has_packed_meta:
+    assert valid_f32 is not None
+    beta_f32 = beta_f32 * valid_f32[None, :, None]
 
   # --- BC=16 sub-block factored Aqk/L (fla safe-gate style, j-batched) ---
   # Per i_sc, batch the j_sc loop into a single (MB, 2*BC, K) x (MB, BT, K) matmul:
@@ -900,6 +955,44 @@ def _fused_gate_intra_kernel(
   row_iota_bc_bt = jax.lax.broadcasted_iota(jnp.int32, (BC, BT), dimension=0)
   col_iota_bc_bt = jax.lax.broadcasted_iota(jnp.int32, (BC, BT), dimension=1)
 
+  if dtype == jnp.float32:
+    solve_prec = jax.lax.Precision.HIGHEST
+  elif two_pass_bf16:
+    solve_prec = jax.lax.Precision.HIGH
+  else:
+    solve_prec = jax.lax.Precision.DEFAULT
+
+  gn_ref_all = None
+  seg_bt_k = None
+  same_doc_bt = None
+  bt_1d = None
+  if per_channel_gate and has_packed_meta:
+    assert (
+        seg_tok is not None
+        and act_tok is not None
+        and valid_int is not None
+    )
+    bt_1d = jnp.arange(BT, dtype=jnp.int32)
+    bt_row = jax.lax.broadcasted_iota(jnp.int32, (BT, BT), dimension=0)
+    bt_col = jax.lax.broadcasted_iota(jnp.int32, (BT, BT), dimension=1)
+    seg_r = jnp.broadcast_to(seg_tok[:, None], (BT, BT))
+    seg_c = jnp.broadcast_to(seg_tok[None, :], (BT, BT))
+    same_doc_bt = (seg_r == seg_c) & (seg_r > 0)
+    same_blk_doc = ((bt_row // BC) == (bt_col // BC)) & same_doc_bt
+    first_t = jnp.min(jnp.where(same_blk_doc, bt_col, BT), axis=1)
+    last_t = jnp.max(jnp.where(same_blk_doc, bt_col, 0), axis=1)
+    ref_t = (first_t + last_t) // 2 if safe_gate else first_t
+    ref_t = valid_int * ref_t + (1 - valid_int) * bt_1d
+    ref_r = jnp.broadcast_to(ref_t[:, None], (BT, BT))
+    pick_ref_bt = (bt_col == ref_r).astype(jnp.float32)
+    gn_ref_all = jax.lax.dot_general(
+        pick_ref_bt,
+        g_cumsum,
+        (((1,), (1,)), ((), ())),
+        precision=jax.lax.Precision.HIGHEST,
+        preferred_element_type=jnp.float32,
+    ).transpose(1, 0, 2)  # [MB, BT, K]
+    seg_bt_k = jnp.broadcast_to(seg_tok[:, None], (BT, K))
   Aqk_rows = []
   L_rows = []
   for i_sc in range(NC) if per_channel_gate else ():
@@ -909,23 +1002,78 @@ def _fused_gate_intra_kernel(
     g_i = g_cumsum[:, i_s : i_s + BC]    # [MB, BC, K]
     beta_i = beta_f32[:, i_s : i_s + BC]  # [MB, BC, 1]
 
-    gn_ref = g_i[:, ref_idx : ref_idx + 1, :]   # [MB, 1, K] — query sub-block ref
-    diff_i = g_i - gn_ref                        # [MB, BC, K], <= 0
-    exp_diff_i = jnp.exp2(diff_i)
-    q_eg = q_i * exp_diff_i     # [MB, BC, K]
-    k_eg = k_i * exp_diff_i     # [MB, BC, K]
+    if has_packed_meta:
+      assert (
+          gn_ref_all is not None
+          and seg_bt_k is not None
+          and same_doc_bt is not None
+          and bt_1d is not None
+          and seg_tok is not None
+          and act_tok is not None
+      )
+      gn_ref_i = gn_ref_all[:, i_s : i_s + BC]  # [MB, BC, K]
+      valid_i = seg_bt_k[i_s : i_s + BC] > 0    # [BC, K]
+      diff_i = jnp.where(valid_i[None], g_i - gn_ref_i, 0.0)
+      exp_diff_i = jnp.where(valid_i[None], jnp.exp2(diff_i), 0.0)
+      q_eg = q_i * exp_diff_i
+      k_eg = k_i * exp_diff_i
 
-    # j-side: full BT rows. Mask anti-causal rows BEFORE exp2 (avoids
-    # overflow when gn_ref - g_cumsum[t] is large positive). The 2D mask
-    # is built from broadcasted_iota to bypass the i1 reshape limitation.
-    valid_j = (row_iota_bt_k < (i_s + BC)).astype(jnp.float32)   # [BT, K]
-    diff_j_safe = (gn_ref - g_cumsum) * valid_j[None]              # [MB, BT, K]
-    k_eng_full = k_f32 * jnp.exp2(diff_j_safe) * valid_j[None]    # [MB, BT, K]
+      in_diag_k = (row_iota_bt_k >= i_s) & (row_iota_bt_k < i_s + BC)
+      valid_diag_j = in_diag_k & (seg_bt_k > 0)
+      if i_sc > 0:
+        d_prev = jnp.sum(act_tok * (bt_1d == (i_s - 1)).astype(jnp.int32))
+        is_dprev_1d = (
+            (bt_1d >= i_s).astype(jnp.int32)
+            * (bt_1d < i_s + BC).astype(jnp.int32)
+            * (seg_tok == d_prev).astype(jnp.int32)
+            * (d_prev > 0).astype(jnp.int32)
+        )
+        any_dprev_i = jnp.max(is_dprev_1d)
+        t0 = jnp.minimum(
+            jnp.min(is_dprev_1d * bt_1d + (1 - is_dprev_1d) * BT), BT - 1
+        )
+        pick_t0 = (row_iota_bt_k == t0).astype(jnp.float32)
+        gn_dprev = jnp.sum(
+            gn_ref_all * pick_t0[None], axis=1, keepdims=True
+        )  # [MB, 1, K]
+        d_prev_2d = jnp.broadcast_to(d_prev, (BT, K))
+        any_dprev_2d = jnp.broadcast_to(any_dprev_i, (BT, K))
+        valid_pre_j = (
+            (row_iota_bt_k < i_s)
+            & (seg_bt_k == d_prev_2d)
+            & (d_prev_2d > 0)
+            & (any_dprev_2d > 0)
+        )
+        valid_j_b = valid_pre_j | valid_diag_j
+        gn_ref_j = jnp.where(
+            (row_iota_bt_k < i_s)[None], gn_dprev, gn_ref_all
+        )
+      else:
+        valid_j_b = valid_diag_j
+        gn_ref_j = gn_ref_all
+      diff_j_safe = jnp.where(valid_j_b[None], gn_ref_j - g_cumsum, 0.0)
+      k_eng_full = jnp.where(
+          valid_j_b[None], k_f32 * jnp.exp2(diff_j_safe), 0.0
+      )
+    else:
+      gn_ref = g_i[:, ref_idx : ref_idx + 1, :]   # [MB, 1, K] — query sub-block ref
+      diff_i = g_i - gn_ref                        # [MB, BC, K], <= 0
+      exp_diff_i = jnp.exp2(diff_i)
+      q_eg = q_i * exp_diff_i     # [MB, BC, K]
+      k_eg = k_i * exp_diff_i     # [MB, BC, K]
+
+      # j-side: full BT rows. Mask anti-causal rows BEFORE exp2 (avoids
+      # overflow when gn_ref - g_cumsum[t] is large positive). The 2D mask
+      # is built from broadcasted_iota to bypass the i1 reshape limitation.
+      valid_j = (row_iota_bt_k < (i_s + BC)).astype(jnp.float32)   # [BT, K]
+      diff_j_safe = (gn_ref - g_cumsum) * valid_j[None]              # [MB, BT, K]
+      k_eng_full = k_f32 * jnp.exp2(diff_j_safe) * valid_j[None]    # [MB, BT, K]
 
     # Stack q_eg / k_eg and do one matmul: [MB, 2*BC, K] x [MB, K, BT] -> [MB, 2*BC, BT]
     qk_eg = jnp.concatenate([q_eg, k_eg], axis=1)  # [MB, 2*BC, K]
     qk_dot = jax.lax.dot_general(
       qk_eg, k_eng_full, (((2,), (2,)), ((0,), (0,))),
+      precision=solve_prec,
       preferred_element_type=jnp.float32,
     )  # [MB, 2*BC, BT]
     Aqk_row = qk_dot[:, :BC] * scale      # [MB, BC, BT]
@@ -939,6 +1087,11 @@ def _fused_gate_intra_kernel(
     strict_diag = row_iota_bc_bt > col_local                           # [BC, BT]
     aqk_keep = (~in_diag) | causal_diag
     akk_keep = (~in_diag) | strict_diag
+    if has_packed_meta:
+      assert same_doc_bt is not None
+      same_row = same_doc_bt[i_s : i_s + BC] & (col_iota_bc_bt < i_s + BC)
+      aqk_keep = aqk_keep & same_row
+      akk_keep = akk_keep & same_row
     Aqk_row = jnp.where(aqk_keep[None], Aqk_row, jnp.float32(0.0))
     Akk_row = jnp.where(akk_keep[None], Akk_row, jnp.float32(0.0))
 
@@ -946,59 +1099,108 @@ def _fused_gate_intra_kernel(
     L_rows.append(Akk_row)
 
   if per_channel_gate:
-    Aqk = jnp.concatenate(Aqk_rows, axis=1).astype(dtype)  # [MB, BT, BT]
-    L = jnp.concatenate(L_rows, axis=1)  # [MB, BT, BT]
+    Aqk = jnp.concatenate(Aqk_rows, axis=1)  # [MB, BT, BT] f32
+    L = jnp.concatenate(L_rows, axis=1)  # [MB, BT, BT] f32
   else:
     Aqk, L = _scalar_gate_intra(
-        q_f32, k_f32, g_cumsum, beta_f32, BT=BT, scale=scale
+        q_f32_qk,
+        k_f32_qk,
+        g_cumsum,
+        beta_f32,
+        BT=BT,
+        scale=scale,
+        gqa_repeats=gqa_repeats,
+        precision=solve_prec if dtype == jnp.float32 else None,
+        seg_tok=seg_tok,
     )
-    Aqk = Aqk.astype(dtype)
+    if gqa_repeats > 1:
+      k_f32 = jnp.repeat(k_f32_qk, gqa_repeats, axis=0)
 
-  # --- Solve (I + L) x = rhs ---
+  # --- Solve (I + L) x = rhs via vectorized block-doubling (`xor_dnc`) ---
   v_beta = v.astype(jnp.float32) * beta_f32          # [MB, BT, V]
-  k_eg_beta = k_f32 * jnp.exp2(g_cumsum) * beta_f32  # [MB, BT, K]
+  if has_packed_meta:
+    assert m_in_f32 is not None
+    m_in_3d = m_in_f32[None, :, None]
+    k_eg_beta = m_in_3d * k_f32 * jnp.exp2(m_in_3d * g_cumsum) * beta_f32
+  else:
+    k_eg_beta = k_f32 * jnp.exp2(g_cumsum) * beta_f32  # [MB, BT, K]
   rhs = jnp.concatenate([v_beta, k_eg_beta], axis=-1)  # [MB, BT, V+K]
 
-  use_neumann = dtype != jnp.float32
-
-  if use_neumann:
-    result, A_inv = _solve_unit_lower_triangular_neumann_batched(L, rhs)
-  else:
-    # --- Exact forward substitution (fp32) ---
-    I_bt = jnp.eye(BT, dtype=jnp.float32)
-    I_bt_batch = jnp.broadcast_to(I_bt, (MB, BT, BT))
-    combined_b = jnp.concatenate(
-      [rhs, I_bt_batch], axis=-1
-    )  # [MB, BT, V+K+BT]
-    full_result = _solve_unit_lower_triangular_batched(L, combined_b)
-    result = full_result[:, :, : V + K]
-    A_inv = full_result[:, :, V + K :]
+  A_inv = tri_inv_xor_dnc(
+      L,
+      use_fp32=(dtype == jnp.float32),
+      two_pass_bf16=two_pass_bf16,
+  )
+  result = jax.lax.dot_general(
+      A_inv,
+      rhs,
+      (((2,), (1,)), ((0,), (0,))),
+      precision=solve_prec,
+      preferred_element_type=jnp.float32,
+  )
 
   u = result[:, :, :V]         # [MB, BT, V]
   w = result[:, :, V : V + K]  # [MB, BT, K]
 
   # --- kg ---
   g_last = g_cumsum[:, BT - 1 : BT, :]  # [MB, 1, K]
-  kg = k_f32 * exp2(g_last - g_cumsum)
+  if has_packed_meta:
+    assert m_out_f32 is not None
+    m_out_3d = m_out_f32[None, :, None]
+    kg = m_out_3d * k_f32 * exp2(m_out_3d * (g_last - g_cumsum))
+  else:
+    kg = k_f32 * exp2(g_last - g_cumsum)
 
   # --- Store all MB heads ---
   u_out_ref[:, 0, 0] = u.astype(u_out_ref.dtype)
   w_out_ref[:, 0, 0] = w.astype(w_out_ref.dtype)
   kg_out_ref[:, 0, 0] = kg.astype(kg_out_ref.dtype)
   Aqk_out_ref[:, 0, 0] = Aqk.astype(Aqk_out_ref.dtype)
-  Akk_inv_out_ref[:, 0, 0] = A_inv.astype(Akk_inv_out_ref.dtype)
+  if Akk_inv_out_ref is not None:
+    Akk_inv_out_ref[:, 0, 0] = A_inv.astype(Akk_inv_out_ref.dtype)
   g_cumsum_out_ref[:, 0, 0] = g_cumsum
 
 
-def _compute_intra_fused_mini_batch(H, BT, K, V, dtype=None):
+def _compute_intra_fused_mini_batch(
+    H,
+    BT,
+    K,
+    V,
+    dtype=None,
+    *,
+    per_channel_gate: bool = True,
+    store_akk: bool = True,
+    two_pass_bf16: bool = False,
+    multiple_of: int = 1,
+):
   """Auto-compute mini-batch size for intra fused kernel.
 
-  Each head needs VMEM for intermediates: BT*K + BT*V + 2*BT*BT (Aqk, L).
-  Uses hardware VMEM budget via ``estimate_mini_batch``.
+  Models double-buffered I/O plus f32 intra-chunk scratch (`Aqk`, `L`,
+  `tri_inv_xor_dnc` stages, and `rhs`) at `BT > 64` so `BT=128` fits within
+  64 MiB TPU7x VMEM even at `H_V=128`.
   """
-  elem_size = dtype.itemsize if dtype is not None else 4
-  per_head = (BT * K + BT * V + 2 * BT * BT) * elem_size
-  return estimate_mini_batch(per_head, H)
+  elem_size = jnp.dtype(dtype).itemsize if dtype is not None else 4
+  wy_elem = 4 if (two_pass_bf16 and elem_size == 2) else elem_size
+  if BT <= 64:
+    per_head = (BT * K + BT * V + 2 * BT * BT) * wy_elem
+    return estimate_mini_batch(per_head, H, multiple_of=multiple_of)
+
+  gw = K if per_channel_gate else 1
+  akk_elems = BT * BT if store_akk else 0
+  io_bytes = 2 * (
+      (2 * BT * K + BT * V) * elem_size
+      + (2 * BT * K + BT * V + BT * BT + akk_elems) * wy_elem
+      + BT * gw * 4
+  )
+  scratch_bt2 = 7 if per_channel_gate else 5
+  scratch_bytes = (
+      3 * BT * K + 2 * BT * (V + K) + BT * gw + scratch_bt2 * BT * BT
+  ) * 4
+  per_head = io_bytes + scratch_bytes
+  max_mb = get_max_mini_batch() // (2 if per_channel_gate else 1)
+  return estimate_mini_batch(
+      per_head, H, max_mb=max_mb, multiple_of=multiple_of
+  )
 
 
 @functools.partial(
@@ -1016,13 +1218,20 @@ def _compute_intra_fused_mini_batch(H, BT, K, V, dtype=None):
         "use_conv1d_in_kernel",
         "use_qk_l2norm",
         "return_conv_intermediates",
+        "num_k_heads",
+        "head_k_dim",
+        "head_v_dim",
+        "native_bt_qkv",
+        "write_q_norm",
+        "store_akk",
+        "two_pass_bf16",
     ],
 )
 @jaxtyping.jaxtyped
 def pallas_kda_fwd_intra_fused(
-    q: Float[Array, "H B T K"],
-    k: Float[Array, "H B T K"],
-    v: Float[Array, "H B T V"],
+    q: Float[Array, "..."] | None,
+    k: Float[Array, "..."] | None,
+    v: Float[Array, "..."] | None,
     g: Float[Array, "H B T GW"],
     beta: Float[Array, "H B T"],
     scale: float,
@@ -1032,7 +1241,7 @@ def pallas_kda_fwd_intra_fused(
     disable_recompute: bool = False,
     cumsum_scale: float = RCP_LN2,
     a_log: Float[Array, "H"] | None = None,
-    delta_time_bias: Float[Array, "H*K"] | None = None,
+    delta_time_bias: Float[Array, "H*GW"] | None = None,
     use_gate_in_kernel: bool = False,
     lower_bound: float | None = None,
     mini_batch: int | None = None,
@@ -1046,14 +1255,26 @@ def pallas_kda_fwd_intra_fused(
     use_qk_l2norm: bool = False,
     return_conv_intermediates: bool = False,
     aligned_segment_ids: Int[Array, "B T"] | None = None,
+    qkv_conv: Float[Array, "B T C_QKV"] | None = None,
+    num_k_heads: int | None = None,
+    head_k_dim: int | None = None,
+    head_v_dim: int | None = None,
+    native_bt_qkv: bool = False,
+    write_q_norm: bool = False,
+    store_akk: bool = True,
+    two_pass_bf16: bool = False,
+    packed_tok_meta: Int[Array, "B NC 8 BT"] | None = None,
+    rank_halo_q: Float[Array, "..."] | None = None,
+    rank_halo_k: Float[Array, "..."] | None = None,
+    rank_halo_v: Float[Array, "..."] | None = None,
 ) -> tuple[
     Float[Array, "H B T K"],
     Float[Array, "H B T V"],
     Float[Array, "H B T K"],
     Float[Array, "H B T BT"],
-    Float[Array, "H B T BT"],
+    Float[Array, "H B T BT"] | None,
     Float[Array, "H B T GW"],
-    Float[Array, "H B T K"] | None,
+    Float[Array, "H_QK B T K"] | None,
     Float[Array, "H B T K"] | None,
     Float[Array, "H B T V"] | None,
     Float[Array, "H B T"] | None,
@@ -1064,43 +1285,91 @@ def pallas_kda_fwd_intra_fused(
   Heads are mini-batched to amortize DMA. When `use_conv1d_in_kernel` is
   true, causal conv1d + SiLU (+ optional L2 norm) are fused into the kernel.
   """
-  H, B, T, K = q.shape
-  V = v.shape[-1]
+  H, B, T, GW = g.shape
   BT = chunk_size
   assert T % BT == 0, f"T={T} must be divisible by chunk_size={BT}"
   NC = T // BT
+
+  if qkv_conv is not None:
+    assert (
+        num_k_heads is not None
+        and head_k_dim is not None
+        and head_v_dim is not None
+    )
+    H_QK = num_k_heads
+    K = head_k_dim
+    V = head_v_dim
+    act_dtype = qkv_conv.dtype
+  else:
+    assert q is not None and k is not None and v is not None
+    if native_bt_qkv:
+      _, _, H_QK, K = q.shape
+      V = v.shape[-1]
+    else:
+      H_QK, _, _, K = q.shape
+      V = v.shape[-1]
+    act_dtype = k.dtype
+  assert H % H_QK == 0, f"H={H} must be divisible by H_QK={H_QK}"
+  gqa_repeats = H // H_QK
+  native_qkv_layout = qkv_conv is not None or native_bt_qkv
 
   if use_gate_in_kernel:
     assert a_log is not None, "a_log required when use_gate_in_kernel=True"
 
   if mini_batch is None:
-    MB = _compute_intra_fused_mini_batch(H, BT, K, V, dtype=q.dtype)
+    MB = _compute_intra_fused_mini_batch(
+        H,
+        BT,
+        K,
+        V,
+        dtype=act_dtype,
+        per_channel_gate=per_channel_gate,
+        store_akk=store_akk,
+        two_pass_bf16=two_pass_bf16,
+        multiple_of=gqa_repeats,
+    )
   else:
     MB = mini_batch
     assert H % MB == 0, f"H={H} must be divisible by mini_batch={MB}"
+    assert (
+        MB % gqa_repeats == 0
+    ), f"mini_batch={MB} must be divisible by gqa_repeats={gqa_repeats}"
+  MB_QK = MB // gqa_repeats
 
-  # [H, B, T, K] -> [H, B, NC, BT, K]
-  q_r = q.reshape(H, B, NC, BT, K)
-  k_r = k.reshape(H, B, NC, BT, K)
-  GW = g.shape[-1]
+  if qkv_conv is not None:
+    q_r = qkv_conv
+    k_r = qkv_conv
+    v_r = qkv_conv
+  elif native_bt_qkv:
+    assert q is not None and k is not None and v is not None
+    q_r = q.reshape(B, T, H_QK * K)
+    k_r = k.reshape(B, T, H_QK * K)
+    v_r = v.reshape(B, T, H * V)
+  else:
+    assert q is not None and k is not None and v is not None
+    # [H_QK, B, T, K] -> [H_QK, B, NC, BT, K]
+    q_r = q.reshape(H_QK, B, NC, BT, K)
+    k_r = k.reshape(H_QK, B, NC, BT, K)
+    v_r = v.reshape(H, B, NC, BT, V)
   scalar_gate = GW == 1
   # Store width-1 axes as [.., 1, BT] to avoid 128-lane minor-axis padding in HBM.
   g_r = (
       g.reshape(H, B, NC, 1, BT) if scalar_gate else g.reshape(H, B, NC, BT, GW)
   )
   beta_r = beta.reshape(H, B, NC, 1, BT)
-  v_r = v.reshape(H, B, NC, BT, V)
 
   if use_gate_in_kernel:
     assert a_log is not None
     a_log_r = a_log.astype(jnp.float32).reshape(H, 1, 1, 1, 1)
     if delta_time_bias is not None:
-      delta_time_bias_r = delta_time_bias.astype(jnp.float32).reshape(H, 1, 1, 1, K)
+      delta_time_bias_r = delta_time_bias.astype(jnp.float32).reshape(
+          H, 1, 1, 1, GW
+      )
     else:
-      delta_time_bias_r = jnp.zeros((H, 1, 1, 1, K), dtype=jnp.float32)
+      delta_time_bias_r = jnp.zeros((H, 1, 1, 1, GW), dtype=jnp.float32)
   else:
     a_log_r = jnp.zeros((H, 1, 1, 1, 1), dtype=jnp.float32)
-    delta_time_bias_r = jnp.zeros((H, 1, 1, 1, K), dtype=jnp.float32)
+    delta_time_bias_r = jnp.zeros((H, 1, 1, 1, GW), dtype=jnp.float32)
 
   grid = (H // MB, B, NC)
 
@@ -1135,37 +1404,92 @@ def pallas_kda_fwd_intra_fused(
         block_shape=(MB, 1, 1, 1, BT),
     )
 
+  def _make_qk_spec(last_dim):
+    return pl.BlockSpec(
+        index_map=lambda i, j, l: (i, j, l, 0, 0),
+        block_shape=(MB_QK, 1, 1, BT, last_dim),
+    )
+
+  if qkv_conv is not None:
+    q_size = H_QK * K
+    k_size = H_QK * K
+    tile_q = MB_QK * K
+    tile_k = MB_QK * K
+    tile_v = MB * V
+    q_spec = pl.BlockSpec(
+        (pl.Element(1), pl.Element(BT), pl.Element(tile_q)),
+        lambda hg, b, c: (
+            b,
+            pl.multiple_of(c * BT, 8),
+            pl.multiple_of(hg * tile_q, 128),
+        ),
+    )
+    k_spec = pl.BlockSpec(
+        (pl.Element(1), pl.Element(BT), pl.Element(tile_k)),
+        lambda hg, b, c: (
+            b,
+            pl.multiple_of(c * BT, 8),
+            pl.multiple_of(q_size + hg * tile_k, 128),
+        ),
+    )
+    v_spec = pl.BlockSpec(
+        (pl.Element(1), pl.Element(BT), pl.Element(tile_v)),
+        lambda hg, b, c: (
+            b,
+            pl.multiple_of(c * BT, 8),
+            pl.multiple_of(q_size + k_size + hg * tile_v, 128),
+        ),
+    )
+  elif native_bt_qkv:
+    tile_q = MB_QK * K
+    tile_v = MB * V
+    q_spec = pl.BlockSpec((1, BT, tile_q), lambda hg, b, c: (b, c, hg))
+    k_spec = q_spec
+    v_spec = pl.BlockSpec((1, BT, tile_v), lambda hg, b, c: (b, c, hg))
+  else:
+    q_spec = _make_qk_spec(K)
+    k_spec = _make_qk_spec(K)
+    v_spec = _make_spec(V)
+
   in_args = [q_r, k_r, g_r, beta_r, v_r, a_log_r, delta_time_bias_r]
   in_specs = [
-      _make_spec(K),
-      _make_spec(K),
+      q_spec,
+      k_spec,
       _make_narrow_spec() if scalar_gate else _make_spec(GW),
       _make_narrow_spec(),
-      _make_spec(V),
+      v_spec,
       _make_per_head_spec(1),
-      _make_per_head_spec(K),
+      _make_per_head_spec(GW),
   ]
+  wy_dtype = (
+      jnp.float32
+      if (two_pass_bf16 and act_dtype == jnp.bfloat16)
+      else act_dtype
+  )
   out_shape = [
-      jax.ShapeDtypeStruct((H, B, NC, BT, V), k.dtype),
-      jax.ShapeDtypeStruct((H, B, NC, BT, K), k.dtype),
-      jax.ShapeDtypeStruct((H, B, NC, BT, K), k.dtype),
-      jax.ShapeDtypeStruct((H, B, NC, BT, BT), k.dtype),
-      jax.ShapeDtypeStruct((H, B, NC, BT, BT), k.dtype),
-      jax.ShapeDtypeStruct((H, B, NC, BT, GW), jnp.float32),
+      jax.ShapeDtypeStruct((H, B, NC, BT, V), wy_dtype),
+      jax.ShapeDtypeStruct((H, B, NC, BT, K), wy_dtype),
+      jax.ShapeDtypeStruct((H, B, NC, BT, K), wy_dtype),
+      jax.ShapeDtypeStruct((H, B, NC, BT, BT), wy_dtype),
   ]
   out_specs = [
       _make_spec(V),
       _make_spec(K),
       _make_spec(K),
       _make_spec(BT),
-      _make_spec(BT),
-      _make_spec(GW),
   ]
+  if store_akk:
+    out_shape.append(jax.ShapeDtypeStruct((H, B, NC, BT, BT), wy_dtype))
+    out_specs.append(_make_spec(BT))
+  out_shape.append(jax.ShapeDtypeStruct((H, B, NC, BT, GW), jnp.float32))
+  out_specs.append(_make_spec(GW))
 
   conv_kernel_size = 4
   if use_conv1d_in_kernel:
     assert (
-        conv_weight_q is not None
+        k is not None
+        and v is not None
+        and conv_weight_q is not None
         and conv_weight_k is not None
         and conv_weight_v is not None
     )
@@ -1176,9 +1500,15 @@ def pallas_kda_fwd_intra_fused(
         1 <= W <= _CONV_HALO
     ), f"conv_weight kernel size W={W} must be in [1, {_CONV_HALO}]"
     conv_kernel_size = W
-    q_prev_r = _make_chunk_halo(q_r, aligned_segment_ids, halo=_CONV_HALO)
-    k_prev_r = _make_chunk_halo(k_r, aligned_segment_ids, halo=_CONV_HALO)
-    v_prev_r = _make_chunk_halo(v_r, aligned_segment_ids, halo=_CONV_HALO)
+    q_prev_r = _make_chunk_halo(
+        q_r, aligned_segment_ids, halo=_CONV_HALO, rank_halo=rank_halo_q
+    )
+    k_prev_r = _make_chunk_halo(
+        k_r, aligned_segment_ids, halo=_CONV_HALO, rank_halo=rank_halo_k
+    )
+    v_prev_r = _make_chunk_halo(
+        v_r, aligned_segment_ids, halo=_CONV_HALO, rank_halo=rank_halo_v
+    )
     w_q_exp = (
         jnp.repeat(conv_weight_q, H // H_Q, axis=0)
         if H_Q < H
@@ -1276,6 +1606,48 @@ def pallas_kda_fwd_intra_fused(
             _make_narrow_spec(),
             _make_narrow_spec(),
         ])
+  elif write_q_norm:
+    out_shape.append(jax.ShapeDtypeStruct((H_QK, B, NC, BT, K), act_dtype))
+    out_specs.append(_make_qk_spec(K))
+
+  has_packed_meta = packed_tok_meta is not None
+  if has_packed_meta:
+    assert packed_tok_meta is not None
+    meta_r = packed_tok_meta[None, ...]  # [1, B, NC, 8, BT]
+    in_args.append(meta_r)
+    in_specs.append(
+        pl.BlockSpec(
+            index_map=lambda i, j, l: (0, j, l, 0, 0),
+            block_shape=(1, 1, 1, 8, BT),
+        )
+    )
+
+  total_chunks = H * B * NC
+  tri_inv_matmuls = max(0, 2 * int(math.log2(BT)) - 3) + (
+      2 if two_pass_bf16 and act_dtype == jnp.bfloat16 else 0
+  )
+  intra_flops_per_chunk = (
+      4 * BT * BT * K // gqa_repeats
+      + 2 * BT * BT * (V + K + GW)
+      + 2 * tri_inv_matmuls * BT * BT * BT
+  )
+  intra_transcendentals_per_chunk = (
+      2 * BT * K if per_channel_gate else (BT * BT + 2 * BT)
+  )
+  # When `qkv_conv` is aliased across q/k/v specs, count its HBM bytes once.
+  unique_in_args = (
+      [qkv_conv, g_r, beta_r, a_log_r, delta_time_bias_r]
+      if qkv_conv is not None
+      else in_args
+  )
+  intra_bytes = sum(
+      int(x.size) * jnp.dtype(x.dtype).itemsize for x in unique_in_args
+  ) + sum(int(s.size) * jnp.dtype(s.dtype).itemsize for s in out_shape)
+  intra_cost_estimate = pl.CostEstimate(
+      flops=total_chunks * intra_flops_per_chunk,
+      transcendentals=total_chunks * intra_transcendentals_per_chunk,
+      bytes_accessed=intra_bytes,
+  )
 
   pallas_outs = pl.pallas_call(
       functools.partial(
@@ -1292,30 +1664,44 @@ def pallas_kda_fwd_intra_fused(
           use_gate_in_kernel=use_gate_in_kernel,
           lower_bound=lower_bound,
           mini_batch=MB,
+          gqa_repeats=gqa_repeats,
+          native_qkv_layout=native_qkv_layout,
+          write_q_norm=write_q_norm,
           use_conv1d_in_kernel=use_conv1d_in_kernel,
           use_qk_l2norm=use_qk_l2norm,
           return_conv_intermediates=return_conv_intermediates,
           conv_kernel_size=conv_kernel_size,
+          store_akk=store_akk,
+          two_pass_bf16=two_pass_bf16,
+          has_packed_meta=has_packed_meta,
       ),
       interpret=get_interpret(),
       out_shape=out_shape,
       in_specs=in_specs,
       out_specs=out_specs,
       grid=grid,
+      cost_estimate=intra_cost_estimate,
       compiler_params=pltpu.CompilerParams(
           dimension_semantics=("parallel", "parallel", "parallel"),
       ),
   )(*in_args)
 
-  u_r, w_r, kg_r, Aqk_r, Akk_inv_r, g_cumsum_r = pallas_outs[:6]
-  extra_outs = pallas_outs[6:]
+  if store_akk:
+    u_r, w_r, kg_r, Aqk_r, Akk_inv_r, g_cumsum_r = pallas_outs[:6]
+    extra_outs = pallas_outs[6:]
+  else:
+    Akk_inv_r = None
+    u_r, w_r, kg_r, Aqk_r, g_cumsum_r = pallas_outs[:5]
+    extra_outs = pallas_outs[5:]
 
   # --- Reshape back to [H, B, T, D] (head-first) ---
   w_out = w_r.reshape(H, B, T, K)
   u_out = u_r.reshape(H, B, T, V)
   kg_out = kg_r.reshape(H, B, T, K)
   Aqk_flat = Aqk_r.reshape(H, B, NC * BT, BT)
-  Akk_flat = Akk_inv_r.reshape(H, B, NC * BT, BT)
+  Akk_flat = (
+      Akk_inv_r.reshape(H, B, NC * BT, BT) if Akk_inv_r is not None else None
+  )
   g_cumsum_out = g_cumsum_r.reshape(H, B, T, GW)
 
   q_norm_out = k_norm_out = v_silu_out = q_rstd_out = k_rstd_out = None
@@ -1327,6 +1713,8 @@ def pallas_kda_fwd_intra_fused(
       if use_qk_l2norm:
         q_rstd_out = extra_outs[3].reshape(H, B, T)
         k_rstd_out = extra_outs[4].reshape(H, B, T)
+  elif write_q_norm:
+    q_norm_out = extra_outs[0].reshape(H_QK, B, T, K)
 
   return (
       w_out,
@@ -1344,9 +1732,9 @@ def pallas_kda_fwd_intra_fused(
 
 
 def kda_fwd_intra_fused(
-    q: jax.Array,
-    k: jax.Array,
-    v: jax.Array,
+    q: jax.Array | None,
+    k: jax.Array | None,
+    v: jax.Array | None,
     g: jax.Array,
     beta: jax.Array,
     scale: float,
@@ -1372,6 +1760,18 @@ def kda_fwd_intra_fused(
     return_conv_intermediates: bool = False,
     aligned_segment_ids: jax.Array | None = None,
     mini_batch: int | None = None,
+    qkv_conv: jax.Array | None = None,
+    num_k_heads: int | None = None,
+    head_k_dim: int | None = None,
+    head_v_dim: int | None = None,
+    native_bt_qkv: bool = False,
+    write_q_norm: bool = False,
+    store_akk: bool = True,
+    two_pass_bf16: bool = False,
+    packed_tok_meta: jax.Array | None = None,
+    rank_halo_q: jax.Array | None = None,
+    rank_halo_k: jax.Array | None = None,
+    rank_halo_v: jax.Array | None = None,
 ):
   """Fused gate cumsum + intra-chunk solve entry.
 
@@ -1385,8 +1785,11 @@ def kda_fwd_intra_fused(
       k_rstd).
   """
   assert (
-      per_channel_gate is False or chunk_size == 64
-  ), f"per-channel gate is validated at chunk_size=64 only; got {chunk_size}"
+      per_channel_gate is False or chunk_size in (64, 128)
+  ), (
+      "per-channel gate is validated at chunk_size in (64, 128); got"
+      f" {chunk_size}"
+  )
   assert chunk_size in (
       16,
       32,
@@ -1423,6 +1826,18 @@ def kda_fwd_intra_fused(
       use_qk_l2norm=use_qk_l2norm,
       return_conv_intermediates=return_conv_intermediates,
       aligned_segment_ids=aligned_segment_ids,
+      qkv_conv=qkv_conv,
+      num_k_heads=num_k_heads,
+      head_k_dim=head_k_dim,
+      head_v_dim=head_v_dim,
+      native_bt_qkv=native_bt_qkv,
+      write_q_norm=write_q_norm,
+      store_akk=store_akk,
+      two_pass_bf16=two_pass_bf16,
+      packed_tok_meta=packed_tok_meta,
+      rank_halo_q=rank_halo_q,
+      rank_halo_k=rank_halo_k,
+      rank_halo_v=rank_halo_v,
   )
 
 
@@ -1434,24 +1849,7 @@ def kda_fwd_intra_fused(
 def _chunk_kda_fwd_h_o_varlen_kernel(
     seqlens_ref,  # scalar prefetch: cu_seqlens [N+1]
     chunk_to_seq_ref,  # scalar prefetch: chunk -> seq mapping [NT]
-    # Stage 3 inputs
-    w_ref,  # [MB, 1, BT, K_PADSIZE]
-    u_ref,  # [MB, 1, BT, V_ALIGNED]
-    kg_ref,  # [MB, 1, BT, K_PADSIZE]
-    gk_ref,  # [MB, 1, BT, K_PADSIZE]  -- g_cumsum; [MB, 1, BT, 1] scalar gate
-    # Stage 4 inputs
-    q_ref,  # [MB, 1, BT, K_PADSIZE]
-    A_ref,  # [MB, 1, BT, BT]
-    # Optional initial state
-    h0_ref,  # [1, MB, K_PADSIZE, V_ALIGNED] or None
-    # Outputs
-    o_ref,  # [MB, 1, BT, V_ALIGNED]
-    ht_ref,  # [1, MB, K_PADSIZE, V_ALIGNED] or None
-    h_out_ref,  # [MB, 1, 1, K_PADSIZE, V_ALIGNED] or None  -- per-chunk pre-update h
-    v_new_out_ref,  # [MB, 1, BT, V_ALIGNED] or None         -- per-token v_new
-    # Scratch
-    scratch_ref,  # [MB, K_PADSIZE, V_ALIGNED]
-    *,
+    *in_out_scratch_refs,
     BT,
     scale,
     USE_INITIAL_STATE,
@@ -1459,7 +1857,10 @@ def _chunk_kda_fwd_h_o_varlen_kernel(
     STORE_H,
     STORE_V_NEW,
     MB,
+    GQA_REPEATS,
+    NATIVE_OUT_LAYOUT,
     OUTPUT_PRECISION,
+    HAS_PACKED_META=False,
 ):
   """Fused Stage 3+4 Pallas kernel body for varlen with H-dim mini-batch.
 
@@ -1472,6 +1873,41 @@ def _chunk_kda_fwd_h_o_varlen_kernel(
     - At t0 == bos: init scratch (h0 or zeros) for this sequence
     - At t0 + BT >= eos: store final state for this sequence
   """
+  if HAS_PACKED_META:
+    (
+        keep_ref,
+        w_ref,
+        u_ref,
+        kg_ref,
+        gk_ref,
+        q_ref,
+        A_ref,
+        h0_ref,
+        meta_ref,
+        o_ref,
+        ht_ref,
+        h_out_ref,
+        v_new_out_ref,
+        scratch_ref,
+    ) = in_out_scratch_refs
+  else:
+    keep_ref = None
+    meta_ref = None
+    (
+        w_ref,
+        u_ref,
+        kg_ref,
+        gk_ref,
+        q_ref,
+        A_ref,
+        h0_ref,
+        o_ref,
+        ht_ref,
+        h_out_ref,
+        v_new_out_ref,
+        scratch_ref,
+    ) = in_out_scratch_refs
+
   i_b = pl.program_id(1)
   i_c = pl.program_id(2)
   seq_idx = chunk_to_seq_ref[i_b, i_c]
@@ -1482,6 +1918,14 @@ def _chunk_kda_fwd_h_o_varlen_kernel(
 
   K = w_ref.shape[-1]
   V = u_ref.shape[-1]
+
+  seg_tok = m_in_f32 = valid_f32 = None
+  if HAS_PACKED_META:
+    assert meta_ref is not None
+    meta_tile = meta_ref[0, 0, 0]  # [8, BT] int32
+    seg_tok = meta_tile[0]
+    m_in_f32 = meta_tile[2].astype(jnp.float32)
+    valid_f32 = meta_tile[4].astype(jnp.float32)
 
   # === Init state (first chunk of THIS sequence) — uniform across all MB heads ===
   @pl.when(t0 == bos)
@@ -1513,6 +1957,9 @@ def _chunk_kda_fwd_h_o_varlen_kernel(
       precision=get_chain_precision(),
       preferred_element_type=jnp.float32,
   )  # [MB, BT, V]
+  if HAS_PACKED_META:
+    assert valid_f32 is not None
+    b_v_new = b_v_new * valid_f32[None, :, None]
 
   # Spill v_new (used by bwd Stage 0 when disable_recompute=True).
   if STORE_V_NEW:
@@ -1521,21 +1968,29 @@ def _chunk_kda_fwd_h_o_varlen_kernel(
   # Stage 4 inter-chunk output: scale * (q * exp2(g - g_ref)) @ (h * exp2(g_ref))
   # Reference-point stabilization mirrors the production varlen kernel's
   # g_ref = g[0] choice for bit-identical numerics.
-  b_q = q_ref[:,0,:]                              # [MB, BT, K]
+  b_q = q_ref[:,0,:]                              # [MB_QK, BT, K]
+  if GQA_REPEATS > 1:
+    b_q = jnp.repeat(b_q, GQA_REPEATS, axis=0)    # [MB, BT, K]
   b_g = gk_ref[:,0,:].astype(jnp.float32)         # [MB, BT, K]
   b_A = A_ref[:,0,:]                               # [MB, BT, BT]
 
   b_g_ref_row = b_g[:, 0:1, :]                # [MB, 1, K]
-  b_qg = b_q.astype(jnp.float32) * jnp.exp2(
-    jnp.maximum(b_g - b_g_ref_row, -126.0)
-  )                                            # [MB, BT, K]
+  if HAS_PACKED_META:
+    assert m_in_f32 is not None
+    m_in_3d = m_in_f32[None, :, None]
+    diff_qg = m_in_3d * jnp.maximum(b_g - b_g_ref_row, -126.0)
+    b_qg = m_in_3d * b_q.astype(jnp.float32) * jnp.exp2(diff_qg)
+  else:
+    b_qg = b_q.astype(jnp.float32) * jnp.exp2(
+      jnp.maximum(b_g - b_g_ref_row, -126.0)
+    )                                            # [MB, BT, K]
   b_h_scaled = b_h * jnp.exp2(
     jnp.maximum(b_g_ref_row[:, 0, :], -126.0)
   )[:, :, None]                                # [MB, K, V]
 
   # [MB, BT, K] @ [MB, K, V] -> [MB, BT, V]
   # Output-only GEMM: bf16 inputs use DEFAULT (no extra precision to preserve),
-  # fp32 inputs use HIGHEST to maintain full mantissa fidelity.
+  # fp32 inputs use DEFAULT/HIGHEST to maintain full mantissa fidelity.
   b_o = jnp.matmul(
     b_qg, b_h_scaled,
     precision=OUTPUT_PRECISION,
@@ -1545,8 +2000,16 @@ def _chunk_kda_fwd_h_o_varlen_kernel(
   # Stage 4 intra-chunk: A @ v_new
   # Apply lower-triangular mask: Aqk is causal by construction, but masking
   # here matches the original per-head loop behaviour and guards against
-  # any tiny upper-triangle fp noise from the Neumann intra-chunk solve.
-  m_s = jnp.arange(BT)[:, None] >= jnp.arange(BT)[None, :]  # [BT, BT]
+  # any tiny upper-triangle fp noise from the intra-chunk solve.
+  row_s = jax.lax.broadcasted_iota(jnp.int32, (BT, BT), dimension=0)
+  col_s = jax.lax.broadcasted_iota(jnp.int32, (BT, BT), dimension=1)
+  m_s = row_s >= col_s
+  if HAS_PACKED_META:
+    assert seg_tok is not None
+    seg_r = jnp.broadcast_to(seg_tok[:, None], (BT, BT))
+    seg_c = jnp.broadcast_to(seg_tok[None, :], (BT, BT))
+    same_doc = (seg_r == seg_c) & (seg_r > 0)
+    m_s = m_s & same_doc
   b_A_f32 = jnp.where(m_s[None, :, :], b_A.astype(jnp.float32), 0.0)
   # [MB, BT, BT] @ [MB, BT, V] -> [MB, BT, V]
   b_o = b_o + jnp.matmul(
@@ -1554,14 +2017,30 @@ def _chunk_kda_fwd_h_o_varlen_kernel(
     precision=OUTPUT_PRECISION,
     preferred_element_type=jnp.float32,
   )                                            # [MB, BT, V]
+  if HAS_PACKED_META:
+    assert valid_f32 is not None
+    b_o = b_o * valid_f32[None, :, None]
 
-  o_ref[:,0,:] = b_o.astype(o_ref.dtype)
+  if NATIVE_OUT_LAYOUT:
+    b_o_cast = b_o.astype(o_ref.dtype)
+    o_ref[...] = jnp.concatenate([b_o_cast[h] for h in range(MB)], axis=-1)[
+        None, ...
+    ]
+  else:
+    o_ref[:,0,:] = b_o.astype(o_ref.dtype)
 
   # Stage 3 state update: h = decay(h) + kg^T @ v_new
   # On the serial chain: accumulates directly into the recursive hidden state,
   # so its precision comes from `get_chain_precision` (HIGHEST by default).
   b_gk_last = gk_ref[:,0,:][:, BT - 1, :].astype(jnp.float32)  # [MB, K]
-  b_h_new = b_h * jnp.exp2(b_gk_last)[:, :, None]          # [MB, K, V] decay
+  if HAS_PACKED_META:
+    assert keep_ref is not None
+    keep_f32 = keep_ref[i_b, i_c].astype(jnp.float32)
+    b_h_new = keep_f32 * (
+        b_h * jnp.exp2(keep_f32 * b_gk_last)[:, :, None]
+    )
+  else:
+    b_h_new = b_h * jnp.exp2(b_gk_last)[:, :, None]          # [MB, K, V] decay
 
   b_kg = kg_ref[:,0,:]   # [MB, BT, K]
   # [MB, K, BT] @ [MB, BT, V] -> [MB, K, V]
@@ -1590,6 +2069,8 @@ def _chunk_kda_fwd_h_o_varlen_kernel(
     "store_v_new",
     "store_intermediates",
     "mini_batch",
+    "native_out_layout",
+    "two_pass_bf16",
   ],
 )
 @jaxtyping.jaxtyped
@@ -1598,7 +2079,7 @@ def chunk_kda_fwd_h_o_varlen(
     u: Float[Array, "H B T V"],
     kg: Float[Array, "H B T K"],
     gk: Float[Array, "H B T GW"],
-    q: Float[Array, "H B T K"],
+    q: Float[Array, "H_QK B T K"],
     A: Float[Array, "H B T BT"],
     cu_seqlens: Int[Array, "N_CU"] | Int[Array, "B N_CU"],
     chunk_indices: Int[Array, "NT 2"] | Int[Array, "B NT 2"] | None = None,
@@ -1610,8 +2091,12 @@ def chunk_kda_fwd_h_o_varlen(
     store_v_new: bool = False,
     store_intermediates: bool | None = None,
     mini_batch: int | None = None,
+    native_out_layout: bool = False,
+    two_pass_bf16: bool = False,
+    packed_tok_meta: Int[Array, "B NT 8 BT"] | None = None,
+    packed_chunk_keep: Int[Array, "B NT"] | None = None,
 ) -> tuple[
-    Float[Array, "H B T V"],
+    Float[Array, "..."],
     Float[Array, "B N H K V"] | None,
     Float[Array, "H B NT K V"] | None,
     Float[Array, "H B T V"] | None,
@@ -1626,7 +2111,10 @@ def chunk_kda_fwd_h_o_varlen(
   if store_intermediates is not None:
     store_h = store_h or store_intermediates
     store_v_new = store_v_new or store_intermediates
-  H, B, T, K = q.shape
+  H, B, T, K = w.shape
+  H_QK = q.shape[0]
+  assert H % H_QK == 0, f"H={H} must be divisible by H_QK={H_QK}"
+  gqa_repeats = H // H_QK
   V = u.shape[-1]
   BT = chunk_size
 
@@ -1651,16 +2139,32 @@ def chunk_kda_fwd_h_o_varlen(
 
   # ---- auto-compute mini-batch (MB) to maximise VMEM utilisation ----
   if mini_batch is None:
-    elem_size = q.dtype.itemsize
+    q_elem = jnp.dtype(q.dtype).itemsize
+    wy_elem = jnp.dtype(w.dtype).itemsize
+    o_elem = q_elem if native_out_layout else 4
     # scratch per head: h_state[K_PADSIZE*V_ALIGNED] in f32 + i/o buffers
-    in_bytes = (BT * K_PADSIZE + BT * V_ALIGNED + BT) * elem_size
-    out_bytes = BT * V_ALIGNED * elem_size
+    in_bytes = (
+        BT * K_PADSIZE * q_elem // gqa_repeats
+        + (2 * BT * K_PADSIZE + BT * V_ALIGNED + BT * BT) * wy_elem
+        + BT
+        * (K_PADSIZE if gk.shape[-1] == K else 1)
+        * jnp.dtype(gk.dtype).itemsize
+    )
+    out_bytes = (
+        BT * V_ALIGNED * o_elem
+        + (K_PADSIZE * V_ALIGNED * wy_elem if store_h else 0)
+        + (BT * V_ALIGNED * wy_elem if store_v_new else 0)
+    )
     scratch_bytes = K_PADSIZE * V_ALIGNED * 4  # float32 accumulator
     per_head = in_bytes + out_bytes + scratch_bytes
-    MB = estimate_mini_batch(per_head, H)  # pylint: disable=invalid-name
+    MB = estimate_mini_batch(per_head, H, multiple_of=gqa_repeats)  # pylint: disable=invalid-name
   else:
     MB = mini_batch
     assert H % MB == 0, f"H={H} must be divisible by mini_batch={MB}"
+    assert (
+        MB % gqa_repeats == 0
+    ), f"mini_batch={MB} must be divisible by gqa_repeats={gqa_repeats}"
+  MB_QK = MB // gqa_repeats
 
   # Generate chunk_to_seq mapping from chunk_indices
   if chunk_indices is None:
@@ -1707,15 +2211,16 @@ def chunk_kda_fwd_h_o_varlen(
     h0 = None
 
   # Index maps with MB heads per grid point. Scalar prefetch order:
-  # (seqlens_ref, chunk_to_seq_ref).
+  # (seqlens_ref, chunk_to_seq_ref[, keep_ref]).
   # Inputs are [H, B, T_alloc, X]; BlockSpec slices MB heads at h*MB.
-  def _t_index_map(h, b, c, seqlens_ref, chunk_to_seq_ref):
+  def _t_index_map(h, b, c, *_):
     return (h, b, c, 0)
 
-  def _A_index_map(h, b, c, seqlens_ref, chunk_to_seq_ref):
+  def _A_index_map(h, b, c, *_):
     return (h, b, c, 0)
 
   bspec_k = pl.BlockSpec([MB, 1, BT, K_PADSIZE], index_map=_t_index_map)
+  bspec_q = pl.BlockSpec([MB_QK, 1, BT, K_PADSIZE], index_map=_t_index_map)
   # Narrow when the gate is scalar; identical to bspec_k otherwise.
   bspec_gk = pl.BlockSpec(
       [MB, 1, BT, K_PADSIZE if GW == K else GW], index_map=_t_index_map
@@ -1725,7 +2230,7 @@ def chunk_kda_fwd_h_o_varlen(
   bspec_h0 = (
     pl.BlockSpec(
       [1, 1, MB, K_PADSIZE, V_ALIGNED],
-      index_map=lambda h, b, c, seqlens_ref, chunk_to_seq_ref: (
+      index_map=lambda h, b, c, seqlens_ref, chunk_to_seq_ref, *_: (
         b, chunk_to_seq_ref[b, c], h, 0, 0
       ),
     )
@@ -1733,11 +2238,20 @@ def chunk_kda_fwd_h_o_varlen(
   )
 
   # Output specs.
-  o_spec = pl.BlockSpec([MB, 1, BT, V_ALIGNED], index_map=_t_index_map)
+  if native_out_layout:
+    assert V == V_ALIGNED, f"native_out_layout requires aligned V={V}"
+    o_spec = pl.BlockSpec(
+        [1, BT, MB * V],
+        index_map=lambda h, b, c, *_: (b, c, h),
+    )
+    o_shape = jax.ShapeDtypeStruct([B, T_alloc, H * V], q.dtype)
+  else:
+    o_spec = pl.BlockSpec([MB, 1, BT, V_ALIGNED], index_map=_t_index_map)
+    o_shape = jax.ShapeDtypeStruct([H, B, T_alloc, V_ALIGNED], jnp.float32)
   ht_spec = (
     pl.BlockSpec(
       [1, 1, MB, K_PADSIZE, V_ALIGNED],
-      index_map=lambda h, b, c, seqlens_ref, chunk_to_seq_ref: (
+      index_map=lambda h, b, c, seqlens_ref, chunk_to_seq_ref, *_: (
         b, chunk_to_seq_ref[b, c], h, 0, 0
       ),
     )
@@ -1748,7 +2262,7 @@ def chunk_kda_fwd_h_o_varlen(
   h_out_spec = (
     pl.BlockSpec(
       [MB, 1, 1, K_PADSIZE, V_ALIGNED],
-      index_map=lambda h, b, c, seqlens_ref, chunk_to_seq_ref: (
+      index_map=lambda h, b, c, *_: (
         h, b, c, 0, 0
       ),
     )
@@ -1760,7 +2274,6 @@ def chunk_kda_fwd_h_o_varlen(
     if store_v_new else None
   )
 
-  o_shape = jax.ShapeDtypeStruct([H, B, T_alloc, V_ALIGNED], jnp.float32)
   ht_shape = (
     jax.ShapeDtypeStruct([B, N, H, K_PADSIZE, V_ALIGNED], jnp.float32)
     if output_final_state else None
@@ -1784,10 +2297,64 @@ def chunk_kda_fwd_h_o_varlen(
   # mantissa); fp32 inputs: HIGHEST preserves full 23-bit mantissa fidelity.
   # This applies to the output matmuls only. The two serial-chain matmuls
   # (`w @ h` and the state update) use `get_chain_precision` instead.
-  _output_prec = (
-    jax.lax.Precision.DEFAULT
-    if q.dtype == jnp.bfloat16
-    else jax.lax.Precision.HIGHEST
+  if q.dtype != jnp.bfloat16:
+    _output_prec = jax.lax.Precision.HIGHEST
+  elif two_pass_bf16:
+    _output_prec = jax.lax.Precision.HIGH
+  else:
+    _output_prec = jax.lax.Precision.DEFAULT
+
+  has_packed_meta = packed_tok_meta is not None
+  if (packed_tok_meta is None) != (packed_chunk_keep is None):
+    raise ValueError(
+        "packed_tok_meta and packed_chunk_keep must be both provided or both"
+        " None."
+    )
+  in_specs_h_o = [
+      bspec_k,  # w
+      bspec_v,  # u
+      bspec_k,  # kg
+      bspec_gk,  # gk
+      bspec_q,  # q
+      bspec_a,  # A
+      bspec_h0,  # h0
+  ]
+  call_args_h_o: list[jax.Array | None] = [
+      cu_seqlens.astype(jnp.int32),
+      chunk_to_seq,
+  ]
+  if has_packed_meta:
+    assert packed_tok_meta is not None and packed_chunk_keep is not None
+    call_args_h_o.append(packed_chunk_keep.astype(jnp.int32))
+    in_specs_h_o.append(
+        pl.BlockSpec(
+            [1, 1, 1, 8, BT],
+            index_map=lambda h, b, c, *_: (0, b, c, 0, 0),
+        )
+    )
+  call_args_h_o.extend([w_t, u_t, kg_t, gk_t, q_t, A_t, h0])
+  if has_packed_meta:
+    assert packed_tok_meta is not None
+    call_args_h_o.append(packed_tok_meta[None, ...])
+
+  total_h_o_chunks = H * B * NT
+  h_o_flops = total_h_o_chunks * (6 * BT * K * V + 2 * BT * BT * V)
+  h_o_transcendentals = total_h_o_chunks * (BT + 1) * GW
+  h_o_in_tensors = (w_t, u_t, kg_t, gk_t, q_t, A_t, h0)
+  h_o_out_shapes = (o_shape, ht_shape, h_out_shape, v_new_out_shape)
+  h_o_bytes = sum(
+      int(x.size) * jnp.dtype(x.dtype).itemsize
+      for x in h_o_in_tensors
+      if x is not None
+  ) + sum(
+      int(s.size) * jnp.dtype(s.dtype).itemsize
+      for s in h_o_out_shapes
+      if s is not None
+  )
+  h_o_cost_estimate = pl.CostEstimate(
+      flops=h_o_flops,
+      transcendentals=h_o_transcendentals,
+      bytes_accessed=h_o_bytes,
   )
 
   o_out, ht_out, h_out, v_new_out = pl.pallas_call(
@@ -1800,20 +2367,15 @@ def chunk_kda_fwd_h_o_varlen(
           STORE_H=store_h,
           STORE_V_NEW=store_v_new,
           MB=MB,
+          GQA_REPEATS=gqa_repeats,
+          NATIVE_OUT_LAYOUT=native_out_layout,
           OUTPUT_PRECISION=_output_prec,
+          HAS_PACKED_META=has_packed_meta,
       ),
       grid_spec=pltpu.PrefetchScalarGridSpec(
-          num_scalar_prefetch=2,
+          num_scalar_prefetch=3 if has_packed_meta else 2,
           grid=grid,
-          in_specs=[
-              bspec_k,  # w
-              bspec_v,  # u
-              bspec_k,  # kg
-              bspec_gk,  # gk
-              bspec_k,  # q
-              bspec_a,  # A
-              bspec_h0,  # h0
-          ],
+          in_specs=in_specs_h_o,
           out_specs=[o_spec, ht_spec, h_out_spec, v_new_out_spec],
           scratch_shapes=[scratch],
       ),
@@ -1822,23 +2384,17 @@ def chunk_kda_fwd_h_o_varlen(
           disable_bounds_checks=True,
       ),
       out_shape=[o_shape, ht_shape, h_out_shape, v_new_out_shape],
+      cost_estimate=h_o_cost_estimate,
       interpret=interpret,
-  )(
-      cu_seqlens.astype(jnp.int32),
-      chunk_to_seq,
-      w_t,
-      u_t,
-      kg_t,
-      gk_t,
-      q_t,
-      A_t,
-      h0,
-  )
+  )(*call_args_h_o)
 
-  # Post-process: o is [H, 1, T, V_ALIGNED]
-  if V_ALIGNED > V:
-    o_out = o_out[..., :V]
-  o_out = o_out.astype(u.dtype)
+  if native_out_layout:
+    o_out = o_out.reshape(B, T_alloc, H, V)
+  else:
+    # Post-process: o is [H, B, T, V_ALIGNED]
+    if V_ALIGNED > V:
+      o_out = o_out[..., :V]
+    o_out = o_out.astype(q.dtype)
 
   if output_final_state and ht_out is not None:
     if V_ALIGNED > V:
@@ -1880,6 +2436,195 @@ def chunk_kda_fwd_h_o_varlen(
   return o_out, ht_out, h_out, v_new_out
 
 
+def _local_cp_fwd_summary_kernel(
+    *refs,
+    BT: int,
+    MB: int,
+    NT: int,
+    K_PADSIZE: int,
+    V_ALIGNED: int,
+    HAS_KEEP: bool,
+):
+  """Pallas forward chunk-state summary scan keeping `(S, M)` in VMEM."""
+  if HAS_KEEP:
+    (
+        keep_ref,
+        kg_ref,
+        w_ref,
+        u_ref,
+        gk_ref,
+        s_out_ref,
+        m_out_ref,
+        s_scratch,
+        m_scratch,
+    ) = refs
+  else:
+    keep_ref = None
+    (
+        kg_ref,
+        w_ref,
+        u_ref,
+        gk_ref,
+        s_out_ref,
+        m_out_ref,
+        s_scratch,
+        m_scratch,
+    ) = refs
+
+  i_b = pl.program_id(1)
+  i_c = pl.program_id(2)
+
+  @pl.when(i_c == 0)
+  def _init():
+    s_scratch[...] = jnp.zeros((MB, K_PADSIZE, V_ALIGNED), dtype=jnp.float32)
+    m_scratch[...] = jnp.broadcast_to(
+        jnp.eye(K_PADSIZE, dtype=jnp.float32), (MB, K_PADSIZE, K_PADSIZE)
+    )
+
+  s_acc = s_scratch[...]
+  m_acc = m_scratch[...]
+  b_kg = kg_ref[:, 0, :].astype(jnp.float32)
+  b_w = w_ref[:, 0, :].astype(jnp.float32)
+  b_u = u_ref[:, 0, :].astype(jnp.float32)
+  b_gk_last = gk_ref[:, 0, :][:, BT - 1, :].astype(jnp.float32)
+  if HAS_KEEP:
+    assert keep_ref is not None
+    keep_f = keep_ref[i_b, i_c].astype(jnp.float32)
+    decay = keep_f * jnp.exp2(keep_f * b_gk_last)
+  else:
+    decay = jnp.exp2(b_gk_last)
+
+  prec = get_chain_precision()
+  v_new_s = b_u - jnp.matmul(
+      b_w, s_acc, precision=prec, preferred_element_type=jnp.float32
+  )
+  kg_t = b_kg.transpose(0, 2, 1)
+  s_next = decay[:, :, None] * s_acc + jnp.matmul(
+      kg_t, v_new_s, precision=prec, preferred_element_type=jnp.float32
+  )
+  w_m = jnp.matmul(
+      b_w, m_acc, precision=prec, preferred_element_type=jnp.float32
+  )
+  m_next = decay[:, :, None] * m_acc - jnp.matmul(
+      kg_t, w_m, precision=prec, preferred_element_type=jnp.float32
+  )
+  s_scratch[...] = s_next
+  m_scratch[...] = m_next
+
+  @pl.when(i_c == NT - 1)
+  def _store():
+    s_out_ref[0, :, :] = s_scratch[...].astype(s_out_ref.dtype)
+    m_out_ref[0, :, :] = m_scratch[...].astype(m_out_ref.dtype)
+
+
+def compute_local_cp_fwd_summary(
+    *,
+    kg: jax.Array,
+    w: jax.Array,
+    u: jax.Array,
+    gk: jax.Array,
+    chunk_size: int,
+    packed_chunk_keep: jax.Array | None = None,
+) -> tuple[jax.Array, jax.Array]:
+  """Computes local rank affine state summary `(S_local, M_local)` in fp32."""
+  H, B, T, K = kg.shape
+  V = u.shape[-1]
+  GW = gk.shape[-1]
+  BT = chunk_size
+  NT = T // BT
+  if NT == 0:
+    return (
+        jnp.zeros((B, H, K, V), dtype=jnp.float32),
+        jnp.broadcast_to(jnp.eye(K, dtype=jnp.float32), (B, H, K, K)),
+    )
+
+  K_PADSIZE = int(align_up(K, 128))
+  V_ALIGNED = int(align_up(V, 128))
+  act_elem = jnp.dtype(kg.dtype).itemsize
+  gk_elem = jnp.dtype(gk.dtype).itemsize
+  per_head = (
+      2 * BT * (2 * K_PADSIZE * act_elem + V_ALIGNED * act_elem + GW * gk_elem)
+      + 3 * (K_PADSIZE * V_ALIGNED + K_PADSIZE * K_PADSIZE) * 4
+  )
+  MB = estimate_mini_batch(per_head, H)
+
+  def _pad_last(x: jax.Array, pad: int) -> jax.Array:
+    return jnp.pad(x, ((0, 0), (0, 0), (0, 0), (0, pad))) if pad > 0 else x
+
+  kg_t = _pad_last(kg, K_PADSIZE - K)
+  w_t = _pad_last(w, K_PADSIZE - K)
+  u_t = _pad_last(u, V_ALIGNED - V)
+  gk_t = _pad_last(gk, (K_PADSIZE - K) if GW == K else 0)
+  gw_block = K_PADSIZE if GW == K else GW
+
+  def _in_map(h, b, c, *_):
+    return (h, b, c, 0)
+
+  def _out_map(h, b, c, *_):
+    del c
+    return (b, h, 0, 0)
+
+  has_keep = packed_chunk_keep is not None
+  in_specs = [
+      pl.BlockSpec([MB, 1, BT, K_PADSIZE], index_map=_in_map),
+      pl.BlockSpec([MB, 1, BT, K_PADSIZE], index_map=_in_map),
+      pl.BlockSpec([MB, 1, BT, V_ALIGNED], index_map=_in_map),
+      pl.BlockSpec([MB, 1, BT, gw_block], index_map=_in_map),
+  ]
+  out_specs = [
+      pl.BlockSpec([1, MB, K_PADSIZE, V_ALIGNED], index_map=_out_map),
+      pl.BlockSpec([1, MB, K_PADSIZE, K_PADSIZE], index_map=_out_map),
+  ]
+  out_shapes = [
+      jax.ShapeDtypeStruct((B, H, K_PADSIZE, V_ALIGNED), jnp.float32),
+      jax.ShapeDtypeStruct((B, H, K_PADSIZE, K_PADSIZE), jnp.float32),
+  ]
+  scratches = [
+      pltpu.VMEM((MB, K_PADSIZE, V_ALIGNED), jnp.float32),
+      pltpu.VMEM((MB, K_PADSIZE, K_PADSIZE), jnp.float32),
+  ]
+  call_args = (
+      [packed_chunk_keep.astype(jnp.int32)] if has_keep else []
+  ) + [kg_t, w_t, u_t, gk_t]
+  total_chunks = H * B * NT
+  cost = pl.CostEstimate(
+      flops=total_chunks * 4 * BT * K_PADSIZE * (V_ALIGNED + K_PADSIZE),
+      transcendentals=total_chunks * gw_block,
+      bytes_accessed=sum(
+          int(x.size) * jnp.dtype(x.dtype).itemsize for x in call_args
+      )
+      + sum(int(s.size) * 4 for s in out_shapes),
+  )
+  s_pad, m_pad = pl.pallas_call(
+      functools.partial(
+          _local_cp_fwd_summary_kernel,
+          BT=BT,
+          MB=MB,
+          NT=NT,
+          K_PADSIZE=K_PADSIZE,
+          V_ALIGNED=V_ALIGNED,
+          HAS_KEEP=has_keep,
+      ),
+      grid_spec=pltpu.PrefetchScalarGridSpec(
+          num_scalar_prefetch=1 if has_keep else 0,
+          grid=(H // MB, B, NT),
+          in_specs=in_specs,
+          out_specs=out_specs,
+          scratch_shapes=scratches,
+      ),
+      compiler_params=pltpu.CompilerParams(
+          dimension_semantics=("parallel", "parallel", "arbitrary"),
+          vmem_limit_bytes=(
+              None if get_interpret() else get_tpu_limits().vmem_limit_bytes
+          ),
+      ),
+      out_shape=out_shapes,
+      cost_estimate=cost,
+      interpret=get_interpret(),
+  )(*call_args)
+  return s_pad[..., :K, :V], m_pad[..., :K, :K]
+
+
 @jaxtyping.jaxtyped
 def chunk_kda_fwd_custom(
     q: Float[Array, "H B T_ALIGNED K"],
@@ -1888,7 +2633,7 @@ def chunk_kda_fwd_custom(
     g: Float[Array, "H B T_ALIGNED GW"],
     beta: Float[Array, "H B T_ALIGNED"],
     a_log: Float[Array, "H"] | None = None,
-    delta_time_bias: Float[Array, "H*K"] | None = None,
+    delta_time_bias: Float[Array, "H*GW"] | None = None,
     scale: float | None = None,
     initial_state: (
         Float[Array, "B H K V"] | Float[Array, "B N H K V"] | None
@@ -1918,6 +2663,8 @@ def chunk_kda_fwd_custom(
     use_conv1d_in_kernel: bool = False,
     use_qk_l2norm: bool = False,
     mini_batch: int | None = None,
+    two_pass_bf16: bool = False,
+    cp_checkpoint_name: str | None = None,
 ) -> tuple[
     tuple[
         Float[Array, "H B T V"],
@@ -1938,8 +2685,10 @@ def chunk_kda_fwd_custom(
       context_parallel_metadata is not None
       and context_parallel_metadata.is_cp_enabled
   )
+  _is_varlen = cu_seqlens is not None
+  _inplace_cp = _cp_active and not _is_varlen
   cp_metadata = None
-  if _cp_active:
+  if _cp_active and _is_varlen:
     assert context_parallel_metadata is not None
     cp_metadata = (
         context_parallel_metadata.is_first_rank,
@@ -1950,11 +2699,91 @@ def chunk_kda_fwd_custom(
     if any(value is None for value in cp_metadata):
       raise ValueError("Enabled CP context is missing derived rank metadata.")
 
-  _is_varlen = cu_seqlens is not None
+  cp_ckpt = (
+      (
+          cp_checkpoint_name
+          or context_parallel_metadata.cp_residual_checkpoint_name
+      )
+      if _inplace_cp and context_parallel_metadata is not None
+      else None
+  )
+  halo_len_raw = (
+      max(
+          conv_weight_q.shape[1],
+          conv_weight_k.shape[1],
+          conv_weight_v.shape[1],
+      )
+      - 1
+      if (
+          _inplace_cp
+          and use_conv1d_in_kernel
+          and conv_weight_q is not None
+          and conv_weight_k is not None
+          and conv_weight_v is not None
+      )
+      else 0
+  )
+  packed_tok_meta = None
+  packed_chunk_keep = None
+  cp_seg_halo = None
+  if segment_ids is not None and not _is_varlen and aligned_segment_ids is None:
+    if _inplace_cp:
+      assert context_parallel_metadata is not None
+      seg_canon, act_doc, is_new_doc, halo_seg_canon, cp_seg_halo = (
+          cp_canonicalize_packed_segment_ids(
+              segment_ids,
+              axis_name=context_parallel_metadata.axis_name,
+              cp_size=context_parallel_metadata.cp_size,
+              halo_len=halo_len_raw,
+              cp_checkpoint_name=cp_ckpt,
+          )
+      )
+      packed_tok_meta, packed_chunk_keep = compute_packed_chunk_metadata(
+          seg_canon,
+          act_doc,
+          is_new_doc,
+          BT,
+          has_initial_state=False,
+          conv_halo_seg=halo_seg_canon,
+      )
+    else:
+      seg_canon, act_doc, is_new_doc = canonicalize_packed_segment_ids(
+          segment_ids
+      )
+      packed_tok_meta, packed_chunk_keep = compute_packed_chunk_metadata(
+          seg_canon,
+          act_doc,
+          is_new_doc,
+          BT,
+          has_initial_state=(initial_state is not None),
+      )
+
   # ------------------------------------------------------------------
   # Step 1 + 2 (Fused): Gate cumsum + Intra-chunk solve
   # ------------------------------------------------------------------
   q_raw_in, k_raw_in, v_raw_in = q, k, v
+  rank_halo_q = rank_halo_k = rank_halo_v = None
+  if _inplace_cp and use_conv1d_in_kernel and halo_len_raw > 0:
+    assert context_parallel_metadata is not None
+    axis_name = context_parallel_metadata.axis_name
+    cp_size = context_parallel_metadata.cp_size
+    rank_halo_q = cp_shift_right(q[:, :, -_CONV_HALO:, :], axis_name, cp_size)
+    rank_halo_k = cp_shift_right(k[:, :, -_CONV_HALO:, :], axis_name, cp_size)
+    rank_halo_v = cp_shift_right(v[:, :, -_CONV_HALO:, :], axis_name, cp_size)
+    if cp_ckpt is not None:
+      rank_halo_q = ad_checkpoint.checkpoint_name(rank_halo_q, name=cp_ckpt)
+      rank_halo_k = ad_checkpoint.checkpoint_name(rank_halo_k, name=cp_ckpt)
+      rank_halo_v = ad_checkpoint.checkpoint_name(rank_halo_v, name=cp_ckpt)
+    q_raw_in = jnp.concatenate(
+        [rank_halo_q[:, :, -halo_len_raw:, :], q], axis=2
+    )
+    k_raw_in = jnp.concatenate(
+        [rank_halo_k[:, :, -halo_len_raw:, :], k], axis=2
+    )
+    v_raw_in = jnp.concatenate(
+        [rank_halo_v[:, :, -halo_len_raw:, :], v], axis=2
+    )
+
   scale_val = 1.0 / math.sqrt(K) if scale is None else scale
   (
       w,
@@ -1993,10 +2822,16 @@ def chunk_kda_fwd_custom(
       conv_bias_k=conv_bias_k,
       conv_bias_v=conv_bias_v,
       use_conv1d_in_kernel=use_conv1d_in_kernel,
-      use_qk_l2norm=use_qk_l2norm,
+      use_qk_l2norm=(use_qk_l2norm and use_conv1d_in_kernel),
       return_conv_intermediates=(use_conv1d_in_kernel and return_residuals),
       aligned_segment_ids=aligned_segment_ids,
       mini_batch=mini_batch,
+      store_akk=return_residuals,
+      two_pass_bf16=two_pass_bf16,
+      packed_tok_meta=packed_tok_meta,
+      rank_halo_q=rank_halo_q,
+      rank_halo_k=rank_halo_k,
+      rank_halo_v=rank_halo_v,
   )
   if use_conv1d_in_kernel:
     assert q_norm is not None
@@ -2015,7 +2850,27 @@ def chunk_kda_fwd_custom(
     q_rstd_res, k_rstd_res = q_rstd, k_rstd
     q_raw_res = k_raw_res = v_raw_res = None
 
-  if _cp_active:
+  if _inplace_cp:
+    assert context_parallel_metadata is not None
+    s_local, m_local = compute_local_cp_fwd_summary(
+        kg=kg,
+        w=w,
+        u=u,
+        gk=g_cumsum,
+        chunk_size=BT,
+        packed_chunk_keep=packed_chunk_keep,
+    )
+    initial_state = cp_associative_scan_fwd(
+        s_local,
+        m_local,
+        axis_name=context_parallel_metadata.axis_name,
+        cp_size=context_parallel_metadata.cp_size,
+    )
+    if cp_ckpt is not None:
+      initial_state = ad_checkpoint.checkpoint_name(
+          initial_state, name=cp_ckpt
+      )
+  elif _cp_active:
     assert (
         cu_seqlens is not None
         and chunk_indices is not None
@@ -2082,11 +2937,14 @@ def chunk_kda_fwd_custom(
       chunk_indices=stage34_chunk_indices,
       initial_state=stage34_initial_state,
       output_final_state=output_final_state,
-      scale=scale,
+      scale=scale_val,
       chunk_size=BT,
       store_h=disable_recompute,
       store_v_new=disable_recompute,
       mini_batch=mini_batch,
+      two_pass_bf16=two_pass_bf16,
+      packed_tok_meta=packed_tok_meta,
+      packed_chunk_keep=packed_chunk_keep,
   )
   if not _is_varlen and final_state is not None:
     final_state = final_state[:, 0]
@@ -2154,5 +3012,706 @@ def chunk_kda_fwd_custom(
       conv_bias_q=conv_bias_q if use_conv1d_in_kernel else None,
       conv_bias_k=conv_bias_k if use_conv1d_in_kernel else None,
       conv_bias_v=conv_bias_v if use_conv1d_in_kernel else None,
+      chunk_size=BT,
+      two_pass_bf16=two_pass_bf16,
+      cp_seg_halo=cp_seg_halo,
+  )
+  return output, residuals
+
+
+# =============================================================================
+# Single-kernel scalar-gate forward
+# =============================================================================
+
+# Each grid step `(batch, value-head group, chunk)` runs the intra-chunk solve,
+# the output and the state update for HB value heads, keeping the state in
+# VMEM across chunks. With residuals it also writes `h` and `akk` in the
+# `GdnResiduals` layouts, so the GDN backward consumes them unchanged.
+
+_SINGLE_KERNEL_BT = 64
+# fp32 temporaries per value head at K + V = 256.
+_SINGLE_KERNEL_TEMP_BYTES_PER_HEAD = 480 * 1024
+
+_NN = (((2,), (1,)), ((0,), (0,)))  # [H, M, D] x [H, D, N] -> [H, M, N]
+_TN = (((1,), (1,)), ((0,), (0,)))  # [H, D, M] x [H, D, N] -> [H, M, N]
+
+
+def _head_mm(a, b, dims, precision=jax.lax.Precision.DEFAULT):
+  """Head-batched matmul with fp32 accumulation; bf16 inputs at DEFAULT."""
+  if precision == jax.lax.Precision.DEFAULT:
+    a, b, precision = a.astype(jnp.bfloat16), b.astype(jnp.bfloat16), None
+  else:
+    a, b = a.astype(jnp.float32), b.astype(jnp.float32)
+  return jax.lax.dot_general(
+      a, b, dims, precision=precision, preferred_element_type=jnp.float32
+  )
+
+
+def _split_heads(x, num_heads):
+  """`[BT, N * D]` -> `[N, BT, D]` via lane-aligned slices."""
+  d = x.shape[-1] // num_heads
+  return jnp.stack([x[:, i * d : (i + 1) * d] for i in range(num_heads)])
+
+
+def _gdn_single_kernel(
+    q_ref,
+    k_ref,
+    v_ref,
+    gc_ref,
+    beta_ref,
+    o_ref,
+    *refs,
+    heads,
+    qk_heads,
+    scale,
+    use_qk_l2norm,
+    chain_precision,
+):
+  """One chunk of the scalar-gate GDN forward for a group of value heads."""
+  if len(refs) == 3:
+    h_ref, akk_ref, h_scr = refs
+  else:
+    (h_scr,) = refs
+    h_ref = akk_ref = None
+
+  @pl.when(pl.program_id(2) == 0)
+  def _():
+    h_scr[...] = jnp.zeros_like(h_scr)
+
+  q = _split_heads(q_ref[0], qk_heads)  # [HB_QK, BT, K]
+  k = _split_heads(k_ref[0], qk_heads)
+  if use_qk_l2norm:
+    q = l2norm_fwd(q)[0]
+    k = l2norm_fwd(k)[0]
+  v = _split_heads(v_ref[0], heads)  # [HB, BT, V]
+  gc = gc_ref[0, 0].T  # [HB, BT] log2-space chunk cumsum
+  beta = beta_ref[0, 0].T[..., None].astype(jnp.float32)  # [HB, BT, 1]
+  bt, v_dim = v.shape[1], v.shape[2]
+  repeats = heads // qk_heads
+
+  aqk, l = _scalar_gate_intra(
+      q, k, gc[..., None], beta, BT=bt, scale=scale, gqa_repeats=repeats
+  )
+  akk = tri_inv_xor_dnc(l)  # (I + L)^-1
+  if akk_ref is not None:
+    akk_ref[:, 0] = akk.astype(akk_ref.dtype)
+  if repeats > 1:
+    q = jnp.repeat(q, repeats, axis=0)
+    k = jnp.repeat(k, repeats, axis=0)
+
+  eg = jnp.exp2(gc)[..., None]
+  uw = _head_mm(akk, jnp.concatenate([v * beta, k * beta * eg], axis=2), _NN)
+  h = h_scr[...]  # state entering this chunk, [HB, K, V]
+  if h_ref is not None:
+    h_ref[:, 0, 0] = h.astype(h_ref.dtype)
+  if chain_precision == jax.lax.Precision.DEFAULT:
+    wh_qh = _head_mm(jnp.concatenate([uw[..., v_dim:], q * eg], axis=1), h, _NN)
+    w_h, q_h = wh_qh[:, :bt], wh_qh[:, bt:]
+  else:
+    w_h = _head_mm(uw[..., v_dim:], h, _NN, chain_precision)
+    q_h = _head_mm(q * eg, h, _NN)
+  v_new = uw[..., :v_dim] - w_h
+  o = q_h * scale + _head_mm(aqk, v_new, _NN)
+  o_ref[0] = jnp.concatenate(list(o), axis=-1).astype(o_ref.dtype)
+
+  g_last = gc[:, bt - 1 :]
+  h_scr[...] = jnp.exp2(g_last)[..., None] * h + _head_mm(
+      k * jnp.exp2(g_last - gc)[..., None], v_new, _TN, chain_precision
+  )
+
+
+def _single_kernel_vmem_bytes(heads, qk_heads, k_dim, v_dim, act_bytes):
+  """Conservative scoped VMEM estimate of one grid step, with residuals."""
+  bt = _SINGLE_KERNEL_BT
+  blocks = (
+      bt * (2 * qk_heads * k_dim + 2 * heads * v_dim) * act_bytes  # q, k, v, o
+      + 2 * bt * max(heads, 128) * 4  # gate cumsum, beta
+      + heads * (k_dim * v_dim + bt * max(bt, 128)) * act_bytes  # h, akk
+  )
+  temps = heads * _SINGLE_KERNEL_TEMP_BYTES_PER_HEAD * (k_dim + v_dim) // 256
+  return heads * k_dim * v_dim * 4 + 2 * blocks + temps
+
+
+def _single_kernel_heads(
+    num_qk_heads: int,
+    num_heads: int,
+    k_dim: int,
+    v_dim: int,
+    dtype: jax.typing.DTypeLike,
+    mini_batch: int | None,
+    vmem_limit_bytes: int | None = None,
+) -> int | None:
+  """Value heads per grid step of the single kernel, or None if none fits.
+
+  `mini_batch`, when given, is used as is. Otherwise picks the largest divisor
+  of `num_heads` that fits. A group must hold whole query/key heads.
+  """
+  if num_qk_heads <= 0 or num_heads % num_qk_heads:
+    return None
+  repeats = num_heads // num_qk_heads
+  candidates = (
+      [mini_batch]
+      if mini_batch is not None
+      else [d for d in range(num_heads, 0, -1) if num_heads % d == 0]
+  )
+  if vmem_limit_bytes is None:
+    vmem_limit_bytes = get_tpu_limits().vmem_limit_bytes
+  act_bytes = jnp.dtype(dtype).itemsize
+  for heads in candidates:
+    if (
+        num_heads % heads == 0
+        and heads % repeats == 0
+        and _single_kernel_vmem_bytes(
+            heads, heads // repeats, k_dim, v_dim, act_bytes
+        )
+        <= vmem_limit_bytes
+    ):
+      return heads
+  return None
+
+
+def _chunk_gdn_fwd_single_kernel(
+    query: jax.Array,
+    key: jax.Array,
+    value: jax.Array,
+    gate: jax.Array,
+    beta: jax.Array,
+    *,
+    scale: float,
+    use_qk_l2norm: bool,
+    use_beta_sigmoid_in_kernel: bool,
+    return_residuals: bool,
+    save_for_backward: bool,
+    heads_per_step: int,
+) -> tuple[tuple[jax.Array, None], GdnResiduals | None]:
+  """Scalar-gate GDN forward in one Pallas kernel, for `chunk_gdn_fwd_custom`.
+
+  Takes split `[B, T, H_QK, K]` queries/keys and `[B, T, H, V]` values with
+  `[B, T, H]` gate and beta, and returns what `chunk_gdn_fwd_custom` returns.
+  """
+  b, t, h_qk, k_dim = query.shape
+  _, _, h, v_dim = value.shape
+  bt = _SINGLE_KERNEL_BT
+  nt = t // bt
+  hb = heads_per_step
+  hb_qk = hb * h_qk // h
+  ng = h // hb
+  beta_act = (
+      jax.nn.sigmoid(beta.astype(jnp.float32))
+      if use_beta_sigmoid_in_kernel
+      else beta
+  )
+  g_cumsum = chunk_local_cumsum_vector(
+      gate.transpose(2, 0, 1)[..., None], bt, scale=RCP_LN2
+  )  # [H, B, T, 1], as `GdnResiduals.g_cumsum`
+  store = return_residuals and save_for_backward
+
+  def tokens_spec(width):
+    return pl.BlockSpec((1, bt, width), lambda i, j, s: (i, s, j))
+
+  # Per-group gate and beta, `[B, H // HB, T, HB]`.
+  group_spec = pl.BlockSpec((1, 1, bt, hb), lambda i, j, s: (i, j, s, 0))
+  out_shape = [jax.ShapeDtypeStruct((b, t, h * v_dim), query.dtype)]
+  out_specs = [tokens_spec(hb * v_dim)]
+  if store:
+    out_shape += [
+        jax.ShapeDtypeStruct((h, b, nt, k_dim, v_dim), query.dtype),
+        jax.ShapeDtypeStruct((h, b, t, bt), query.dtype),
+    ]
+    out_specs += [
+        pl.BlockSpec((hb, 1, 1, k_dim, v_dim), lambda i, j, s: (j, i, s, 0, 0)),
+        pl.BlockSpec((hb, 1, bt, bt), lambda i, j, s: (j, i, s, 0)),
+    ]
+  in_args = (
+      query.reshape(b, t, h_qk * k_dim),
+      key.reshape(b, t, h_qk * k_dim),
+      value.reshape(b, t, h * v_dim),
+      g_cumsum[..., 0].reshape(ng, hb, b, t).transpose(2, 0, 3, 1),
+      beta_act.reshape(b, t, ng, hb).transpose(0, 2, 1, 3),
+  )
+  tri_inv_matmuls = max(0, 2 * int(math.log2(bt)) - 3)
+  flops_per_chunk = (
+      4 * bt * bt * k_dim * h_qk // h
+      + 2 * bt * bt * (k_dim + 2 * v_dim)
+      + 2 * tri_inv_matmuls * bt * bt * bt
+      + 6 * bt * k_dim * v_dim
+  )
+  cost_estimate = pl.CostEstimate(
+      flops=h * b * nt * flops_per_chunk,
+      transcendentals=h * b * nt * (bt * bt + 2 * bt),
+      bytes_accessed=sum(x.size * x.dtype.itemsize for x in in_args)
+      + sum(s.size * jnp.dtype(s.dtype).itemsize for s in out_shape),
+  )
+  outs = pl.pallas_call(
+      functools.partial(
+          _gdn_single_kernel,
+          heads=hb,
+          qk_heads=hb_qk,
+          scale=scale,
+          use_qk_l2norm=use_qk_l2norm,
+          chain_precision=get_chain_precision(),
+      ),
+      out_shape=out_shape,
+      grid=(b, ng, nt),
+      in_specs=[
+          tokens_spec(hb_qk * k_dim),
+          tokens_spec(hb_qk * k_dim),
+          tokens_spec(hb * v_dim),
+          group_spec,
+          group_spec,
+      ],
+      out_specs=out_specs,
+      scratch_shapes=[pltpu.VMEM((hb, k_dim, v_dim), jnp.float32)],
+      compiler_params=pltpu.CompilerParams(
+          dimension_semantics=("parallel", "parallel", "arbitrary"),
+          vmem_limit_bytes=get_tpu_limits().vmem_limit_bytes,
+      ),
+      cost_estimate=cost_estimate,
+      interpret=get_interpret(),
+      name="gdn_single_kernel_fwd",
+  )(*in_args)
+  output = (outs[0].reshape(b, t, h, v_dim), None)
+  if not return_residuals:
+    return output, None
+  residuals = GdnResiduals(
+      qkv_conv=None,
+      q=query if store else None,
+      k=key if store else None,
+      v=value if store else None,
+      beta=beta_act.transpose(2, 0, 1),
+      g_cumsum=g_cumsum if store else None,
+      akk=outs[2] if store else None,
+      h=outs[1] if store else None,
+      initial_state=None,
+      g_org=None,
+      a_log=None,
+      delta_time_bias=None,
+      qkv_raw=None,
+      conv_weight=None,
+      conv_bias=None,
+      segment_ids=None,
+      g_dtype_marker=jnp.zeros((), dtype=gate.dtype),
+      chunk_size=bt,
+      beta_dtype=jnp.dtype(beta.dtype).name,
+  )
+  return output, residuals
+
+
+@jaxtyping.jaxtyped
+def chunk_gdn_fwd_custom(
+    query: Float[Array, "B T H_QK K"] | None,
+    key: Float[Array, "B T H_QK K"] | None,
+    value: Float[Array, "B T H_V V"] | None,
+    gate: Float[Array, "B T H_V"],
+    beta: Float[Array, "B T H_V"],
+    *,
+    qkv: Float[Array, "B T C_QKV"] | None = None,
+    num_k_heads: int,
+    num_v_heads: int,
+    head_k_dim: int,
+    head_v_dim: int,
+    conv_weight: Float[Array, "W C_QKV"] | None = None,
+    conv_bias: Float[Array, "C_QKV"] | None = None,
+    a_log: Float[Array, "H_V"] | None = None,
+    delta_time_bias: Float[Array, "H_V"] | None = None,
+    scale: float,
+    initial_state: Float[Array, "B H_V K V"] | None = None,
+    output_final_state: bool = False,
+    use_qk_l2norm: bool = True,
+    use_gate_in_kernel: bool = False,
+    use_beta_sigmoid_in_kernel: bool = False,
+    safe_gate: bool = True,
+    disable_recompute: bool = True,
+    chunk_size: int = 64,
+    segment_ids: Int[Array, "B T"] | None = None,
+    context_parallel_metadata: ContextParallelMetadata | None = None,
+    return_residuals: bool = False,
+    mini_batch: int | None = None,
+    two_pass_bf16: bool = False,
+    single_kernel_fwd: bool | None = None,
+    cp_checkpoint_name: str | None = None,
+    precomputed_initial_state: Float[Array, "B H_V K V"] | None = None,
+    precomputed_qkv_conv: Float[Array, "B T C_QKV"] | None = None,
+    precomputed_qkv_raw: Float[Array, "..."] | None = None,
+    precomputed_cp_seg_halo: (
+        tuple[Int[Array, "B"], Int[Array, "B T_HALO"] | None] | None
+    ) = None,
+) -> tuple[
+    tuple[Float[Array, "B T H_V V"], Float[Array, "B H_V K V"] | None],
+    GdnResiduals | None,
+]:
+  """Natural-layout `[B, T, ...]` GDN forward sharing KDA Pallas TPU kernels."""
+  save_for_backward = return_residuals and disable_recompute
+  H_QK = num_k_heads
+  H_V = num_v_heads
+  K = head_k_dim
+  V = head_v_dim
+  q_size = H_QK * K
+  k_size = H_QK * K
+  v_size = H_V * V
+  BT = chunk_size
+  _cp_active = (
+      context_parallel_metadata is not None
+      and context_parallel_metadata.is_cp_enabled
+  )
+  cp_ckpt = (
+      (
+          cp_checkpoint_name
+          or context_parallel_metadata.cp_residual_checkpoint_name
+      )
+      if _cp_active and context_parallel_metadata is not None
+      else None
+  )
+  halo_len = (
+      conv_weight.shape[0] - 1
+      if (
+          _cp_active
+          and precomputed_qkv_conv is None
+          and conv_weight is not None
+          and conv_weight.shape[0] > 1
+      )
+      else 0
+  )
+
+  packed_tok_meta = None
+  packed_chunk_keep = None
+  seg_canon = None
+  seg_canon_ext = None
+  cp_seg_halo = precomputed_cp_seg_halo
+  if segment_ids is not None:
+    if _cp_active:
+      assert context_parallel_metadata is not None
+      seg_canon, act_doc, is_new_doc, halo_seg_canon, cp_seg_halo = (
+          cp_canonicalize_packed_segment_ids(
+              segment_ids,
+              axis_name=context_parallel_metadata.axis_name,
+              cp_size=context_parallel_metadata.cp_size,
+              halo_len=halo_len,
+              cp_checkpoint_name=cp_ckpt,
+              precomputed_cp_halo=precomputed_cp_seg_halo,
+          )
+      )
+      seg_canon_ext = (
+          jnp.concatenate([halo_seg_canon, seg_canon], axis=1)
+          if halo_len > 0 and halo_seg_canon is not None
+          else seg_canon
+      )
+      packed_tok_meta, packed_chunk_keep = compute_packed_chunk_metadata(
+          seg_canon,
+          act_doc,
+          is_new_doc,
+          BT,
+          has_initial_state=False,
+          conv_halo_seg=halo_seg_canon,
+      )
+    else:
+      seg_canon, act_doc, is_new_doc = canonicalize_packed_segment_ids(
+          segment_ids
+      )
+      seg_canon_ext = seg_canon
+      packed_tok_meta, packed_chunk_keep = compute_packed_chunk_metadata(
+          seg_canon,
+          act_doc,
+          is_new_doc,
+          BT,
+          has_initial_state=(initial_state is not None),
+      )
+
+  qkv_raw = None
+  qkv_conv = None
+  if precomputed_qkv_conv is not None:
+    B, T, _ = precomputed_qkv_conv.shape
+    act_dtype = precomputed_qkv_conv.dtype
+    qkv_conv = precomputed_qkv_conv
+    qkv_raw = precomputed_qkv_raw
+  elif qkv is not None or conv_weight is not None:
+    if qkv is not None:
+      B, T, _ = qkv.shape
+      act_dtype = qkv.dtype
+      qkv_in = qkv
+    else:
+      assert query is not None and key is not None and value is not None
+      B, T, _, _ = query.shape
+      act_dtype = query.dtype
+      qkv_in = jnp.concatenate(
+          [
+              query.reshape(B, T, q_size),
+              key.reshape(B, T, k_size),
+              value.reshape(B, T, v_size),
+          ],
+          axis=-1,
+      )
+    if conv_weight is not None:
+      if halo_len > 0:
+        assert context_parallel_metadata is not None
+        qkv_halo = cp_shift_right(
+            qkv_in[:, -halo_len:, :],
+            context_parallel_metadata.axis_name,
+            context_parallel_metadata.cp_size,
+        )
+        if cp_ckpt is not None:
+          qkv_halo = ad_checkpoint.checkpoint_name(qkv_halo, name=cp_ckpt)
+        qkv_ext = jnp.concatenate([qkv_halo, qkv_in], axis=1)
+        qkv_raw = qkv_ext if return_residuals else None
+        qkv_conv = causal_conv1d_silu_fwd_bt(
+            qkv_ext,
+            conv_weight,
+            conv_bias,
+            canonical_segment_ids=seg_canon_ext,
+        )[:, halo_len:, :]
+      else:
+        qkv_raw = qkv_in if return_residuals else None
+        qkv_conv = causal_conv1d_silu_fwd_bt(
+            qkv_in, conv_weight, conv_bias, canonical_segment_ids=seg_canon
+        )
+    else:
+      qkv_conv = qkv_in
+  else:
+    assert query is not None and key is not None and value is not None
+    B, T, _, _ = query.shape
+    act_dtype = query.dtype
+
+  fused_heads = None
+  if single_kernel_fwd is not False and (
+      qkv_conv is None
+      and query is not None
+      and key is not None
+      and value is not None
+      and act_dtype == jnp.bfloat16
+      and segment_ids is None
+      and not _cp_active
+      and initial_state is None
+      and not output_final_state
+      and not use_gate_in_kernel
+      and a_log is None
+      and delta_time_bias is None
+      and not two_pass_bf16
+      and BT == _SINGLE_KERNEL_BT
+      and K % 128 == 0
+      and V % 128 == 0
+  ):
+    fused_heads = _single_kernel_heads(H_QK, H_V, K, V, act_dtype, mini_batch)
+  if single_kernel_fwd and fused_heads is None:
+    raise NotImplementedError(
+        "`single_kernel_fwd=True` needs bf16 split q/k/v at chunk size 64,"
+        " K and V multiples of 128, a head group that fits in VMEM, and no"
+        " conv1d, segment_ids, context parallelism, initial or final state,"
+        " in-kernel gate or two_pass_bf16."
+    )
+  if fused_heads is not None:
+    assert query is not None and key is not None and value is not None
+    return _chunk_gdn_fwd_single_kernel(
+        query,
+        key,
+        value,
+        gate,
+        beta,
+        scale=scale,
+        use_qk_l2norm=use_qk_l2norm,
+        use_beta_sigmoid_in_kernel=use_beta_sigmoid_in_kernel,
+        return_residuals=return_residuals,
+        save_for_backward=save_for_backward,
+        heads_per_step=fused_heads,
+    )
+
+  interpret = get_interpret()
+  can_native_qkv = (
+      K % 128 == 0 and V % 128 == 0 and BT % 8 == 0 and not interpret
+  )
+  can_native_out = V % 128 == 0 and BT % 8 == 0 and not interpret
+
+  if qkv_conv is not None and can_native_qkv:
+    q_intra = k_intra = v_intra = None
+    qkv_conv_intra = qkv_conv
+    native_bt_qkv = False
+  elif qkv_conv is None and can_native_qkv:
+    q_intra, k_intra, v_intra = query, key, value
+    qkv_conv_intra = None
+    native_bt_qkv = True
+  elif qkv_conv is not None:
+    q_intra = (
+        qkv_conv[:, :, :q_size].reshape(B, T, H_QK, K).transpose(2, 0, 1, 3)
+    )
+    k_intra = (
+        qkv_conv[:, :, q_size : q_size + k_size]
+        .reshape(B, T, H_QK, K)
+        .transpose(2, 0, 1, 3)
+    )
+    v_intra = (
+        qkv_conv[:, :, q_size + k_size :]
+        .reshape(B, T, H_V, V)
+        .transpose(2, 0, 1, 3)
+    )
+    qkv_conv_intra = None
+    native_bt_qkv = False
+  else:
+    assert query is not None and key is not None and value is not None
+    q_intra = query.transpose(2, 0, 1, 3)
+    k_intra = key.transpose(2, 0, 1, 3)
+    v_intra = value.transpose(2, 0, 1, 3)
+    qkv_conv_intra = None
+    native_bt_qkv = False
+
+  g_hbt = gate.transpose(2, 0, 1)[..., None]
+  beta_hbt = beta.transpose(2, 0, 1)
+  if use_beta_sigmoid_in_kernel:
+    beta_act = jax.nn.sigmoid(beta_hbt.astype(jnp.float32))
+  else:
+    beta_act = beta_hbt
+
+  need_q_from_intra = (
+      use_qk_l2norm
+      or qkv_conv_intra is not None
+      or native_bt_qkv
+      or segment_ids is not None
+  )
+  store_akk = save_for_backward and BT < 128
+  (
+      w,
+      u,
+      kg,
+      Aqk,
+      Akk,
+      g_cumsum,
+      q_stage34,
+      _,
+      _,
+      _,
+      _,
+  ) = kda_fwd_intra_fused(
+      q=q_intra,
+      k=k_intra,
+      v=v_intra,
+      g=g_hbt,
+      beta=beta_act,
+      scale=scale,
+      chunk_size=BT,
+      safe_gate=safe_gate,
+      per_channel_gate=False,
+      disable_recompute=save_for_backward,
+      cumsum_scale=RCP_LN2,
+      a_log=a_log,
+      delta_time_bias=delta_time_bias,
+      use_gate_in_kernel=use_gate_in_kernel,
+      lower_bound=None,
+      use_conv1d_in_kernel=False,
+      use_qk_l2norm=use_qk_l2norm,
+      return_conv_intermediates=False,
+      mini_batch=mini_batch,
+      qkv_conv=qkv_conv_intra,
+      num_k_heads=H_QK,
+      head_k_dim=K,
+      head_v_dim=V,
+      native_bt_qkv=native_bt_qkv,
+      write_q_norm=need_q_from_intra,
+      store_akk=store_akk,
+      two_pass_bf16=two_pass_bf16,
+      packed_tok_meta=packed_tok_meta,
+  )
+  if not need_q_from_intra:
+    q_stage34 = q_intra
+  assert q_stage34 is not None
+
+  if _cp_active:
+    if precomputed_initial_state is not None:
+      initial_state = precomputed_initial_state
+    else:
+      assert context_parallel_metadata is not None
+      s_local, m_local = compute_local_cp_fwd_summary(
+          kg=kg,
+          w=w,
+          u=u,
+          gk=g_cumsum,
+          chunk_size=BT,
+          packed_chunk_keep=packed_chunk_keep,
+      )
+      initial_state = cp_associative_scan_fwd(
+          s_local,
+          m_local,
+          axis_name=context_parallel_metadata.axis_name,
+          cp_size=context_parallel_metadata.cp_size,
+      )
+      if cp_ckpt is not None:
+        initial_state = ad_checkpoint.checkpoint_name(
+            initial_state, name=cp_ckpt
+        )
+
+  stage34_cu_seqlens = jnp.broadcast_to(
+      jnp.asarray([0, T], dtype=jnp.int32), (B, 2)
+  )
+  block_ids = jnp.arange(T // BT, dtype=jnp.int32)
+  fixed_chunk_indices = jnp.stack(
+      [jnp.zeros_like(block_ids), block_ids], axis=-1
+  )
+  stage34_chunk_indices = jnp.broadcast_to(
+      fixed_chunk_indices[None, :, :], (B, T // BT, 2)
+  )
+  stage34_initial_state = (
+      initial_state[:, None, ...] if initial_state is not None else None
+  )
+
+  o_raw, final_state, h, _ = chunk_kda_fwd_h_o_varlen(
+      w=w,
+      u=u,
+      kg=kg,
+      gk=g_cumsum,
+      q=q_stage34,
+      A=Aqk,
+      cu_seqlens=stage34_cu_seqlens,
+      chunk_indices=stage34_chunk_indices,
+      initial_state=stage34_initial_state,
+      output_final_state=output_final_state,
+      scale=scale,
+      chunk_size=BT,
+      store_h=save_for_backward,
+      store_v_new=False,
+      mini_batch=mini_batch,
+      native_out_layout=can_native_out,
+      two_pass_bf16=two_pass_bf16,
+      packed_tok_meta=packed_tok_meta,
+      packed_chunk_keep=packed_chunk_keep,
+  )
+  if final_state is not None:
+    final_state = final_state[:, 0]
+
+  out_bt = (
+      o_raw.astype(act_dtype)
+      if can_native_out
+      else o_raw.transpose(1, 2, 0, 3).astype(act_dtype)
+  )
+  output = (out_bt, final_state)
+  if not return_residuals:
+    return output, None
+
+  save_split_qkv = save_for_backward and qkv_conv is None
+  if not save_for_backward:
+    if not _cp_active:
+      qkv_conv = None
+      qkv_raw = None
+    g_cumsum = None
+    Akk = None
+    h = None
+  residuals = GdnResiduals(
+      qkv_conv=qkv_conv,
+      q=query if save_split_qkv else None,
+      k=key if save_split_qkv else None,
+      v=value if save_split_qkv else None,
+      beta=beta_act,
+      g_cumsum=g_cumsum,
+      akk=Akk,
+      h=h,
+      initial_state=initial_state,
+      g_org=g_hbt if use_gate_in_kernel else None,
+      a_log=a_log,
+      delta_time_bias=delta_time_bias,
+      qkv_raw=qkv_raw,
+      conv_weight=conv_weight,
+      conv_bias=conv_bias,
+      segment_ids=segment_ids,
+      g_dtype_marker=jnp.zeros((), dtype=gate.dtype),
+      chunk_size=BT,
+      beta_dtype=jnp.dtype(beta.dtype).name,
+      two_pass_bf16=two_pass_bf16,
+      cp_seg_halo=cp_seg_halo,
   )
   return output, residuals

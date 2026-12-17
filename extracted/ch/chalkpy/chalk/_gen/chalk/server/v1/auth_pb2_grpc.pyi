@@ -42,12 +42,24 @@ from chalk._gen.chalk.server.v1.auth_pb2 import (
     GetWorkloadIdentityTokenResponse,
     LinkAccountRequest,
     LinkAccountResponse,
+    ListAgentDelegationsRequest,
+    ListAgentDelegationsResponse,
+    ListApiClientsRequest,
+    ListApiClientsResponse,
+    ListMcpOAuthGrantsRequest,
+    ListMcpOAuthGrantsResponse,
     ListSelfHostedLicenseKeysRequest,
     ListSelfHostedLicenseKeysResponse,
     RenewInternalExchangeTokenRequest,
     RenewInternalExchangeTokenResponse,
     ReportEmailCodeSignInRefusalRequest,
     ReportEmailCodeSignInRefusalResponse,
+    RevokeAgentDelegationsRequest,
+    RevokeAgentDelegationsResponse,
+    RevokeApiClientRequest,
+    RevokeApiClientResponse,
+    RevokeMcpOAuthGrantRequest,
+    RevokeMcpOAuthGrantResponse,
     RevokeSelfHostedLicenseKeyRequest,
     RevokeSelfHostedLicenseKeyResponse,
     SelfServiceCreateTeamRequest,
@@ -186,6 +198,41 @@ class AuthServiceStub:
         RenewInternalExchangeTokenRequest,
         RenewInternalExchangeTokenResponse,
     ]
+    ListMcpOAuthGrants: UnaryUnaryMultiCallable[
+        ListMcpOAuthGrantsRequest,
+        ListMcpOAuthGrantsResponse,
+    ]
+    """Lists active renewable connections in the caller's team, newest approval first."""
+    RevokeMcpOAuthGrant: UnaryUnaryMultiCallable[
+        RevokeMcpOAuthGrantRequest,
+        RevokeMcpOAuthGrantResponse,
+    ]
+    """Disconnects one renewable connection. Repeating the request is harmless."""
+    ListApiClients: UnaryUnaryMultiCallable[
+        ListApiClientsRequest,
+        ListApiClientsResponse,
+    ]
+    """Lists the caller's active API clients by default, newest first."""
+    RevokeApiClient: UnaryUnaryMultiCallable[
+        RevokeApiClientRequest,
+        RevokeApiClientResponse,
+    ]
+    """Stops future exchanges. Access tokens already issued retain their original expiry."""
+    ListAgentDelegations: UnaryUnaryMultiCallable[
+        ListAgentDelegationsRequest,
+        ListAgentDelegationsResponse,
+    ]
+    """Lists the agent delegations in the request's environment. Callers see their own; a caller
+    holding PERMISSION_TOKENS_LIST sees everyone's.
+    """
+    RevokeAgentDelegations: UnaryUnaryMultiCallable[
+        RevokeAgentDelegationsRequest,
+        RevokeAgentDelegationsResponse,
+    ]
+    """Revokes active agent delegations in the request's environment, so the seeds and working
+    tokens derived from them stop working at their next request. Callers revoke their own; a
+    caller holding PERMISSION_TOKENS_WRITE may revoke anyone's.
+    """
     GetWorkloadIdentityToken: UnaryUnaryMultiCallable[
         GetWorkloadIdentityTokenRequest,
         GetWorkloadIdentityTokenResponse,
@@ -365,6 +412,53 @@ class AuthServiceServicer(metaclass=ABCMeta):
         request: RenewInternalExchangeTokenRequest,
         context: ServicerContext,
     ) -> RenewInternalExchangeTokenResponse: ...
+    @abstractmethod
+    def ListMcpOAuthGrants(
+        self,
+        request: ListMcpOAuthGrantsRequest,
+        context: ServicerContext,
+    ) -> ListMcpOAuthGrantsResponse:
+        """Lists active renewable connections in the caller's team, newest approval first."""
+    @abstractmethod
+    def RevokeMcpOAuthGrant(
+        self,
+        request: RevokeMcpOAuthGrantRequest,
+        context: ServicerContext,
+    ) -> RevokeMcpOAuthGrantResponse:
+        """Disconnects one renewable connection. Repeating the request is harmless."""
+    @abstractmethod
+    def ListApiClients(
+        self,
+        request: ListApiClientsRequest,
+        context: ServicerContext,
+    ) -> ListApiClientsResponse:
+        """Lists the caller's active API clients by default, newest first."""
+    @abstractmethod
+    def RevokeApiClient(
+        self,
+        request: RevokeApiClientRequest,
+        context: ServicerContext,
+    ) -> RevokeApiClientResponse:
+        """Stops future exchanges. Access tokens already issued retain their original expiry."""
+    @abstractmethod
+    def ListAgentDelegations(
+        self,
+        request: ListAgentDelegationsRequest,
+        context: ServicerContext,
+    ) -> ListAgentDelegationsResponse:
+        """Lists the agent delegations in the request's environment. Callers see their own; a caller
+        holding PERMISSION_TOKENS_LIST sees everyone's.
+        """
+    @abstractmethod
+    def RevokeAgentDelegations(
+        self,
+        request: RevokeAgentDelegationsRequest,
+        context: ServicerContext,
+    ) -> RevokeAgentDelegationsResponse:
+        """Revokes active agent delegations in the request's environment, so the seeds and working
+        tokens derived from them stop working at their next request. Callers revoke their own; a
+        caller holding PERMISSION_TOKENS_WRITE may revoke anyone's.
+        """
     @abstractmethod
     def GetWorkloadIdentityToken(
         self,

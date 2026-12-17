@@ -183,7 +183,7 @@ class PallasMosaicTpuFlashAttentionVjp(
       )
     mask_in_axes = 0 if len(splash_mask.shape) == 3 else None
     # vmap over batch dimension
-    _, _, dq, dk, dv, _, _, _, _ = jax.vmap(
+    _, _, dq, dk, dv, *_ = jax.vmap(
         bwd_fn, in_axes=(res_in_axes, cotangents_in_axes, mask_in_axes)
     )(res, cotangents, splash_mask)
 
@@ -199,7 +199,7 @@ class PallasMosaicTpuFlashAttentionVjp(
     dq = dq.reshape(q.shape)
     dk = dk.reshape(k.shape)
     dv = dv.reshape(v.shape)
-    return base.DotProductAttentionGrads(q=dq, k=dk, v=dv), None
+    return base.DotProductAttentionGrads(q=dq, k=dk, v=dv, bias=None), None
 
   @override
   def _get_heuristics_config(self, ba: op.BoundArguments) -> Config:

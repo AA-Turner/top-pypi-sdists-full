@@ -17,6 +17,7 @@ from muxtower.agents.home import AgentHome
 from muxtower.hooks.events import apply_event
 from muxtower.hooks.file_events import FILE_HOOKS, read_events
 from muxtower.infra.bus import EventBus
+from muxtower.infra.pane_reads import process_snapshot
 from muxtower.runtimes.models import AgentState, Queue
 from muxtower.runtimes.spec import Classification
 from muxtower.sessions.live import ScreenState
@@ -75,7 +76,10 @@ class Monitor(Reconciler):
         self.timings: deque[TickTiming] = deque(maxlen=TIMINGS_KEPT)  # the latest ticks, for `usage/`
         self._captured: dict[str, tuple[float, float]] = {}  # session id -> when last read (wall, monotonic)
         self._seen_servers: dict[str, str] = {}  # socket -> the tmux server seen alive there this run
-        self._not_ours: dict[tuple[str, str, int], float] = {}  # mxt- panes found not to be ours: when
+        self._skipped: dict[tuple[str, str, int, str, str], float] = {}  # mxt- panes left alone: when
+        self._deferred = set()
+        self.input_lock = lambda _: threading.Lock()  # wired to the archive lock by the app
+        self._protected: set[tuple[str, str, int]] = set()  # launched panes with `remain-on-exit failed` set
         self._loop: asyncio.AbstractEventLoop | None = None
         self._woken: asyncio.Event | None = None
         self._sessions_changed = threading.Event()
@@ -134,7 +138,7 @@ class Monitor(Reconciler):
         now = time.monotonic()
         wall = time.time()
         for record in svc.repo.list():
-            if record.interrupted_at:
+            if record.interrupted_at or record.id in self._deferred:
                 continue
             pane = self._panes.get((record.pane.socket, record.pane.pane_id))
             runtime = svc.runtime_of(record)
@@ -193,8 +197,12 @@ class Monitor(Reconciler):
                 elif home is not None:
                     processes = None
             lookup = processes if isinstance(processes, PaneAgentLookup) else None
-            remote_id = processes.remote_id(pid, text) if home is None and processes and pid else None
-            named = processes.transcript(pid, text) if processes and pid else None
+            with process_snapshot():
+                remote_id = processes.remote_id(pid, text) if home is None and processes and pid else None
+                named = processes.transcript(pid, text) if processes and pid else None
+                title = processes.name(pid, text) if processes and pid else None
+                origin = lookup.name_origin(pid, text) if lookup and pid and title else None
+                in_background = bool(lookup and pid and lookup.moved(pid, text))
             hook_transcript = live.hook_transcript
             if home is not None:
                 if named and not home.contains(named):
@@ -206,8 +214,6 @@ class Monitor(Reconciler):
             transcript = newest(hook_transcript, named)
             if transcript != live.transcript and named and transcript != named:
                 logger.info("session %s: following %s, written to since %s", record.id, transcript, named)
-            title = processes.name(pid, text) if processes and pid else None
-            origin = lookup.name_origin(pid, text) if lookup and pid and title else None
             if origin != live.title_origin:
                 live.title_origin = origin
                 result.sessions_changed = True
@@ -217,7 +223,6 @@ class Monitor(Reconciler):
                 svc.repo.upsert(record)
                 result.sessions_changed = True
             alt_screen, attached = bool(pane and pane.alternate), bool(pane and pane.attached)
-            in_background = bool(lookup and pid and lookup.moved(pid, text))
             if transcript:
                 svc.know_agent(record, transcript)
             if (works_in := self.cwds.latest(transcript) if transcript else None) != live.works_in:

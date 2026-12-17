@@ -28,7 +28,7 @@ import time
 from collections.abc import Awaitable, Callable, Mapping
 from typing import TYPE_CHECKING, Annotated, Literal, Protocol
 
-from pydantic import Field, ValidationError
+from pydantic import Field, JsonValue, ValidationError
 
 from ..app_server.session.models.callbacks import CallbackKind
 from ..app_server.session.models.configuration import SkillInlineContentMigrationError
@@ -77,7 +77,12 @@ from .genai import (
 )
 from .logging import get_logger
 from .model import RuntimeModel
-from .turn_failures import TURN_FAILURES, HarnessApiCause, HarnessApiOutcome
+from .turn_failures import (
+    TURN_FAILURE_REASONS,
+    TURN_FAILURES,
+    HarnessApiCause,
+    HarnessApiOutcome,
+)
 
 if TYPE_CHECKING:
     from .session.commands import SessionCommandResult
@@ -88,11 +93,11 @@ type CompletionCallType = Literal["main_call", "secondary_call"]
 
 
 def completion_call_type(purpose: CompletionPurpose, iteration: int) -> CompletionCallType:
-    """Classify one completion for the quota vocabulary.
+    """Classify one completion's turn position for `model_attempt.*` observations.
 
     Only the call answering the user's prompt is the main one; a tool-driven
-    iteration and compaction are both secondary. Every channel that reports a
-    call type reads this, so a single request can never be described two ways.
+    iteration and compaction are both secondary. Completion metadata also uses
+    this as the default `call_type` when the host does not supply one.
     """
     return "main_call" if purpose == "agent" and iteration == 0 else "secondary_call"
 
@@ -187,6 +192,8 @@ TOOL_CALL_ONLY_CODES: frozenset[str] = frozenset(
         "pre_tool_call_arguments_invalid",
         "process_not_running",
         "program_results_too_large",
+        "program_round_deadline_exceeded",
+        "program_round_no_time_left",
         "runtime_builtin_output_schema_mismatch",
         "tool_arguments_contract_mismatch",
         "tool_call_cancelled",
@@ -277,8 +284,12 @@ COMMAND_REJECTION_CLASSIFICATION: Mapping[str, HarnessApiClassification] = {
 """How each Core `CommandRejection` code counts against the command-acceptance SLA."""
 
 
-def classify_turn_failure(code: str) -> HarnessApiClassification:
-    """Classify the `ProtocolError.code` a Turn failed with."""
+def classify_turn_failure(code: str, details: JsonValue = None) -> HarnessApiClassification:
+    """Classify the `ProtocolError` a Turn failed with, by its code and `details.reason` when
+    `turn_failures.TURN_FAILURE_REASONS` lists them, else by its code."""
+    reason = details.get("reason") if isinstance(details, dict) else None
+    if isinstance(reason, str) and (classification := TURN_FAILURE_REASONS.get((code, reason))):
+        return classification
     return TURN_FAILURE_CLASSIFICATION.get(code, _UNKNOWN_FAILURE)
 
 
@@ -297,7 +308,7 @@ def classify_turn_result(
         case core_protocol.TurnInterruptedObservation():
             return _CANCELLED
         case core_protocol.TurnFailedObservation():
-            return classify_turn_failure(observation.error.code)
+            return classify_turn_failure(observation.error.code, observation.error.details)
 
 
 def is_refused(classification: HarnessApiClassification) -> bool:
@@ -502,6 +513,10 @@ class TurnFinished(RuntimeModel):
     A Turn that failed or was cancelled has none: it ends before its tool calls and
     callback waits settle, so their time would show as overhead. Nor has a Turn admitted
     before the run started, such as one a Workflow carried over Continue-As-New.
+
+    `state_bytes` is the size of the Session state the Runtime holds when the Turn ends: the
+    length of its committed Core checkpoint, which Core serializes at every commit, in
+    characters of that JSON (the UTF-8 size for ASCII text, up to 3 times less for CJK).
     """
 
     type: Literal["turn.finished"] = "turn.finished"
@@ -513,6 +528,7 @@ class TurnFinished(RuntimeModel):
     # The failure code; the metric labels only the codes the Harness lists.
     code: str | None = None
     time_split: TurnTimeSplit | None = Field(default=None, exclude_if=lambda value: value is None)
+    state_bytes: int | None = Field(default=None, ge=0, exclude_if=lambda value: value is None)
 
 
 class CallbackWaitFinished(RuntimeModel):

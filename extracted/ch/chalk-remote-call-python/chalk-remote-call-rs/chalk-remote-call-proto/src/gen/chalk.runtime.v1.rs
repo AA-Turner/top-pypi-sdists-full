@@ -503,6 +503,11 @@ pub struct ReportResultsRequest {
     /// Worker-measured call duration; present only on terminal end/error reports.
     #[prost(message, optional, tag="8")]
     pub call_duration: ::core::option::Option<::prost_types::Duration>,
+    /// The handler's own failure, beside an `error` that keeps its legacy encoding (placeholder
+    /// `kind`, serialized error envelope as `message`). Absent when no handler exception caused
+    /// the error.
+    #[prost(message, optional, tag="9")]
+    pub handler_failure: ::core::option::Option<RemoteFunctionFailure>,
     #[prost(oneof="report_results_request::Result", tags="4, 5, 6, 7")]
     pub result: ::core::option::Option<report_results_request::Result>,
 }
@@ -528,6 +533,17 @@ pub mod report_results_request {
 #[allow(clippy::derive_partial_eq_without_eq)]
 #[derive(Clone, Copy, PartialEq, ::prost::Message)]
 pub struct ReportResultsResponse {
+}
+/// A remote function's handler raised: its exception, and what the worker reports beside it.
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct RemoteFunctionFailure {
+    /// The handler's exception as raised: its own kind, message and stacktraces.
+    #[prost(message, optional, tag="1")]
+    pub exception: ::core::option::Option<super::super::common::v1::ChalkException>,
+    /// The HTTP status of the response the exception reports, when it reports one.
+    #[prost(int32, optional, tag="2")]
+    pub http_status_code: ::core::option::Option<i32>,
 }
 include!("chalk.runtime.v1.tonic.rs");
 // @@protoc_insertion_point(module)

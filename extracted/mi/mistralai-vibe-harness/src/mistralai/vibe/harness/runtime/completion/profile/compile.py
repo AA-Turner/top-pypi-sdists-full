@@ -161,6 +161,19 @@ def compile_profile(
             )
         )
 
+    # TODO: read this from the model's /v1/models entry, as `reasoning` is, once the
+    # API publishes it, so a new model needs no client release.
+    picks_own_sampling = adapter.wire is WireFormat.MISTRAL and known.picks_own_sampling
+    if picks_own_sampling and explicit.sampling:
+        warnings.append(
+            CompletionWarning(
+                WarningCode.SAMPLING_LEFT_OFF,
+                model,
+                f"{model} picks its own temperature and top_p for each reasoning "
+                "effort; its requests leave the configured ones off",
+            )
+        )
+
     facts = ModelFacts(
         context_window=window,
         compaction_threshold=threshold,
@@ -178,6 +191,7 @@ def compile_profile(
         reasoning_setting=setting,
         wire_max_tokens=wire_max_tokens,
         structured_output=adapter.structured_output,
+        picks_own_sampling=picks_own_sampling,
     )
     return CompiledProfile(
         profile=CompletionProfile(

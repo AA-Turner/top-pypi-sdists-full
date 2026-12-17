@@ -21,6 +21,7 @@
 #pragma once
 
 #include "_near_interface_core.h"
+#include "_py_text.h"
 
 #include <array>
 #include <complex>
@@ -91,6 +92,8 @@ class TripleIndex {
     // with `inserted` set.
     uint32_t find_or_insert(const double *row, uint32_t v, bool &inserted);
     size_t size() const { return n_; }
+    // The heap the index holds (its slots and its keys).
+    size_t bytes() const { return slots_.capacity() * sizeof(Slot) + keys_.capacity() * sizeof(Key); }
     void reserve(size_t n) {
         if (2 * n > slots_.size()) rehash(2 * n);
     }
@@ -162,6 +165,15 @@ struct Evaluator {
     uintptr_t cancel_flag = 0;
 };
 
+// `_unique_rows` over n asked points (rho already folded, z, z'): their
+// distinct rows (-0.0 == 0.0) in first-appearance order, each the first
+// appearance's floats, appended to `rows` (three per row) and, when `labels`
+// is given, the first appearance's label to `lab`; inverse[i] the point's
+// row. The memo-free `designed_tables` and the Python fill's C++ route
+// (`_accel_aca.cpp`) dedup through it.
+void unique_rows(const double *rho, const double *z, const double *zp, size_t n, const int64_t *labels,
+                 std::vector<double> &rows, std::vector<int64_t> &lab, uint32_t *inverse);
+
 // `designed_tables` over n asked points (rho already folded, z, z'), with
 // optional per-point labels (`group_labels`): out is (n, 6).
 void designed_tables(const Evaluator &ev, Memo *memo, const double *rho, const double *z,
@@ -169,10 +181,12 @@ void designed_tables(const Evaluator &ev, Memo *memo, const double *rho, const d
 
 // The same evaluation through a memo, each point answered as an index into
 // it (`memo.at(idx[i])`): the values `designed_tables` copies out, without the
-// copy. `n_threads` splits only the read-only memo lookups.
+// copy. `n_threads` splits only the read-only memo lookups. `fresh`, when
+// given, takes the call's fresh rows (m, 3) appended, exactly as they were
+// handed to the evaluation, in their memo order (momwire#2380).
 void designed_index(const Evaluator &ev, Memo &memo, const double *rho, const double *z,
                     const double *zp, size_t n, const int64_t *labels, uint32_t *idx,
-                    int n_threads = 1);
+                    int n_threads = 1, std::vector<double> *fresh = nullptr);
 
 // `_point_radius_tables_folded` (momwire#1653): the point-observer family
 // (POINT_KEYS) at m rows (m, 3) of (rho already folded, z, z'), out (m, 4):
@@ -590,7 +604,7 @@ bool crossing_cheb_scope_holds(const ChebSize &size);
 // later fill (0 restores the scope). Returns the previous setting.
 int64_t crossing_cheb_set_min_node_pairs(int64_t pairs);
 
-// Python's repr of a float (the refusals' numbers).
-std::string py_repr(double x);
+// Python's repr of a float (the refusals' numbers), `_py_text.h`'s.
+using ::mw::pytext::py_repr;
 
 }  // namespace ni_eval

@@ -5,6 +5,8 @@
 #include <string.h>
 #include <libvex_guest_arm.h>
 #include <libvex_guest_mips32.h>
+#include <libvex_guest_x86.h>
+#include <libvex_guest_amd64.h>
 
 #include "pyvex.h"
 
@@ -181,6 +183,20 @@ void get_default_exit_target(
 }
 
 
+static Bool is_int_const(
+	IRConst* con) {
+
+	switch (con->tag) {
+	case Ico_U8:
+	case Ico_U16:
+	case Ico_U32:
+	case Ico_U64:
+		return True;
+	default:
+		return False;
+	}
+}
+
 Addr get_value_from_const_expr(
 	IRConst* con) {
 
@@ -355,6 +371,11 @@ Addr get_const_and_record(
 	if (const_expr->tag != Iex_Const) {
 		// Why are you calling me?
 		assert (const_expr->tag == Iex_Const);
+		return -1;
+	}
+
+	if (!is_int_const(const_expr->Iex.Const.con)) {
+		// Floating-point and vector constants are not addresses
 		return -1;
 	}
 
@@ -797,7 +818,7 @@ void execute_irsb(
 					}
 					break;
 				case Iex_Const:
-					{
+					if (is_int_const(data->Iex.Const.con)) {
 						Addr v = get_const_and_record(lift_r, data, 0, Dt_Unknown, i, inst_addr, next_inst_addr, collect_data_refs);
 						if (v != -1 && v != next_inst_addr) {
 							last_const_value = v;
@@ -855,7 +876,11 @@ void execute_irsb(
 						last_const_value = v;
 					}
 					UInt key = mk_key_GetPut(stmt->Ist.Put.offset, typeOfIRExpr(irsb->tyenv, data));
-					addToHHW(env, key, get_value_from_const_expr(data->Iex.Const.con));
+					if (is_int_const(data->Iex.Const.con)) {
+						addToHHW(env, key, get_value_from_const_expr(data->Iex.Const.con));
+					} else {
+						removeFromHHW(env, key);
+					}
 				} else if (data->tag == Iex_RdTmp) {
 					if (tmps[data->Iex.RdTmp.tmp].used == 1) {
 						// tmp is available
@@ -994,4 +1019,80 @@ void get_is_noop_block(
 	}
 
 	lift_r->is_noop_block = False;
+}
+
+// Dirty helpers that reload or reinitialize the x87 state. Each name follows "dirtyhelper_" in the name of the callee.
+static const char *x87_state_helpers[] = {
+	"FLDENV",
+	"FRSTOR",
+	"FRSTORS",
+	"FXRSTOR",
+	"XRSTOR_COMPONENT_0",
+	"FINIT",
+	"FSAVE",
+	"FNSAVE",
+	"FNSAVES",
+};
+
+static Bool is_x87_state_helper(const HChar *name) {
+	const char *marker = "dirtyhelper_";
+	const char *suffix = strstr(name, marker);
+	if (suffix == NULL) {
+		return False;
+	}
+	suffix += strlen(marker);
+	for (size_t i = 0; i < sizeof(x87_state_helpers) / sizeof(x87_state_helpers[0]); ++i) {
+		if (strcmp(suffix, x87_state_helpers[i]) == 0) {
+			return True;
+		}
+	}
+	return False;
+}
+
+/* Determine if the VEX block reads or updates the x87 register stack */
+void get_uses_x87_stack(
+	IRSB *irsb, VEXLiftResult *lift_r, VexArch guest
+) {
+	// the block uses the x87 register stack if it writes to ftop, reads an x87 register or an x87 tag relative to
+	// ftop, or calls a dirty helper that reloads or reinitializes the x87 state.
+	Int ftop_offset, fpreg_offset, fptag_offset;
+
+	lift_r->uses_x87_stack = False;
+	if (guest == VexArchX86) {
+		ftop_offset = offsetof(VexGuestX86State, guest_FTOP);
+		fpreg_offset = offsetof(VexGuestX86State, guest_FPREG);
+		fptag_offset = offsetof(VexGuestX86State, guest_FPTAG);
+	} else if (guest == VexArchAMD64) {
+		ftop_offset = offsetof(VexGuestAMD64State, guest_FTOP);
+		fpreg_offset = offsetof(VexGuestAMD64State, guest_FPREG);
+		fptag_offset = offsetof(VexGuestAMD64State, guest_FPTAG);
+	} else {
+		return;
+	}
+
+	for (int i = 0; i < irsb->stmts_used; ++i) {
+		IRStmt *stmt = irsb->stmts[i];
+		if (stmt->tag == Ist_Put) {
+			Int offset = stmt->Ist.Put.offset;
+			Int size = sizeofIRType(typeOfIRExpr(irsb->tyenv, stmt->Ist.Put.data));
+			if (offset < ftop_offset + 4 && ftop_offset < offset + size) {
+				lift_r->uses_x87_stack = True;
+				return;
+			}
+		} else if (stmt->tag == Ist_WrTmp) {
+			IRExpr *data = stmt->Ist.WrTmp.data;
+			if (data->tag == Iex_GetI) {
+				Int base = data->Iex.GetI.descr->base;
+				if (base == fpreg_offset || base == fptag_offset) {
+					lift_r->uses_x87_stack = True;
+					return;
+				}
+			}
+		} else if (stmt->tag == Ist_Dirty) {
+			if (is_x87_state_helper(stmt->Ist.Dirty.details->cee->name)) {
+				lift_r->uses_x87_stack = True;
+				return;
+			}
+		}
+	}
 }

@@ -1,4 +1,5 @@
 from chalk._gen.buf.validate import validate_pb2 as _validate_pb2
+from chalk._gen.chalk.auth.v1 import audit_pb2 as _audit_pb2
 from chalk._gen.chalk.auth.v1 import displayagent_pb2 as _displayagent_pb2
 from chalk._gen.chalk.auth.v1 import permissions_pb2 as _permissions_pb2
 from chalk._gen.chalk.utils.v1 import large_pb2 as _large_pb2

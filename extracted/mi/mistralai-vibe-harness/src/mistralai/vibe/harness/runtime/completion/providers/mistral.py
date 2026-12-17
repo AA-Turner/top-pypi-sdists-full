@@ -744,6 +744,7 @@ class MistralCompletionProvider(DescribedCompletionProvider):
                 reasoning_level=effort if isinstance(effort, str) else None,
             ),
             output_type=utils.output_type(request.response_format),
+            request_stream=True,
         )
 
     def _build_mistral_sdk(self, async_client: Any, *, sync_client: Any = None) -> "Mistral":
@@ -1078,9 +1079,12 @@ class MistralCompletionProvider(DescribedCompletionProvider):
                             )
                         )
 
+                raw_finish = getattr(choice, "finish_reason", None)
+                if raw_finish == utils.ABORTED_FINISH_REASON:
+                    raise utils.aborted_reply_error("Mistral", usage)
                 finish_reason = (
                     None
-                    if (raw_finish := getattr(choice, "finish_reason", None)) is None
+                    if raw_finish is None
                     else map_finish_reason(WireFormat.MISTRAL, raw_finish)
                 )
                 saw_finish_reason = saw_finish_reason or finish_reason is not None

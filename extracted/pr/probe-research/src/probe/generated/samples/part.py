@@ -4,8 +4,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 from datetime import datetime
+from typing import Any
 
 from pydantic import Field, PrivateAttr, model_validator
 
@@ -104,6 +105,11 @@ FIELD_OWNERS: dict[str, tuple[PartRole, ...]] = {
     **dict.fromkeys(("environment_name", "environment_version"), (_GENERATOR, _HARBOR, _ATTEMPT)),
     **dict.fromkeys(("is_trained", "branch_started_by", "parent_branch", "parent_turn"), (_GENERATOR,)),
     "duration_s": (_GENERATOR,),
+    #: The generator drew the task; the trainer says when it cannot; a reread labels it last (a backfill of a run
+    #: whose trainer part is in: a second one is never read), never over a producer's. A server before them drops
+    #: both, so the SDK sends them only to a server declaring `samples_data_epoch`.
+    "data_epoch": (_GENERATOR, _TRAINER, _REREAD),
+    "timestamp": (_GENERATOR, _TRAINER),
     **dict.fromkeys(("metrics", "extras"), (_GENERATOR, _TRAINER, _SCORER, _HARBOR, _ATTEMPT)),
 }
 #: The conversation: a read takes all three from the first owner whose part holds `turns` or `turns_blob`, never
@@ -123,6 +129,23 @@ def get_present_owners(name: str, roles: Collection[PartRole]) -> tuple[PartRole
     if name in GENERATOR_DECIDES and PartRole.GENERATOR in roles:
         return (PartRole.GENERATOR,)
     return tuple(role for role in FIELD_OWNERS[name] if role in roles)
+#: What a reread may hold besides `data_epoch`. One holding a data epoch and none of them only labels its sample's
+#: epoch (a backfill, episodes T9): its own kind, which every read skips but `data_epoch`'s (`is_epoch_reread`).
+REREAD_CONTENT_FIELDS = tuple(name for name, owners in FIELD_OWNERS.items() if _REREAD in owners and name != "data_epoch")
+
+
+def holds_reread_content(fields: Mapping[str, Any]) -> bool:
+    """Whether ``fields`` hold any of `REREAD_CONTENT_FIELDS` (an empty list or dict is no value, as
+    `find_foreign_fields` reads)."""
+    return any(fields.get(name) not in (None, [], {}) for name in REREAD_CONTENT_FIELDS)
+
+
+def is_epoch_reread(role: str, fields: Mapping[str, Any]) -> bool:
+    """Whether a part of ``role`` sending ``fields`` is a reread holding a data epoch and no content: so every part of
+    the kind holds the epoch its newest one is read for, and a newer reread of the other kind never hides it."""
+    return role == PartRole.REREAD and fields.get("data_epoch") is not None and not holds_reread_content(fields)
+
+
 #: What a part carries besides its role: the producer-writable fields of `Sample`.
 PART_FIELDS = tuple(name for name in Sample.model_fields if name in FIELD_OWNERS)
 _SAMPLE_PART = Sample.project(
@@ -196,11 +219,27 @@ class SamplePartIn(_SAMPLE_PART):
 
     @property
     def is_final(self) -> bool:
-        """Counts toward its seal: a generator part with content, a grade (reward or verdict), an error or a drop; a
-        trainer part that consumed or dropped the sample. Attempt beats, scorer, harbor and reread parts never do."""
+        """The sample is finished, and this part counts toward its seal: a generator part with content, a grade
+        (reward or verdict), an error, a drop or an eval row's results; a trainer part that consumed or dropped the
+        sample. Attempt beats, scorer, harbor and reread parts never do."""
         has_drop = self.drop_reason is not None
         if self.role is PartRole.GENERATOR:
             has_content = bool(self.response or self.response_blob or self.turns or self.turns_blob)
             has_grade = self.reward is not None or self.passed is not None
-            return has_content or has_grade or self.error_reason is not None or has_drop
+            return has_content or has_grade or self.error_reason is not None or has_drop or self.has_eval_results
         return self.role is PartRole.TRAINER and (self.consumed_step is not None or has_drop)
+
+    @property
+    def has_eval_results(self) -> bool:
+        """An eval (or SFT) row delivered whole: a generator part naming a split other than train that holds its
+        scores, files or notes (`metrics`, `environment` outputs, `extras`; EL P5b: a TTS clip with its WER, an image
+        with its CLIP score, no response and no grade). Such a row has no rollout still running: a live eval try
+        speaks through its attempt parts until this part lands. A train rollout with none of the finished fields
+        stays in flight. Reads unchecked fields too (a dropped part's, `model_construct`), as `is_final` does."""
+        if self.split not in (SampleSplit.EVAL, SampleSplit.SFT):  # an unchecked part's junk split names neither
+            return False
+        if self.metrics or self.extras:
+            return True
+        environment = self.environment  # a model, or an unchecked part's map (anything else holds no files)
+        found = environment if isinstance(environment, Mapping) else getattr(environment, "__dict__", None) or {}
+        return bool(found.get("outputs") or found.get("artifact_ids"))

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+
 # Copyright (c) 2012-2026 Corey Goldberg
 # SPDX-License-Identifier: MIT
 
@@ -9,6 +10,7 @@ import re
 import tempfile
 import unittest
 from contextlib import suppress
+from pathlib import Path
 from unittest.mock import patch
 
 import psutil
@@ -134,6 +136,12 @@ class TestXvfb(XvfbCleanTestCase):
         Xvfb(set_xdg_session_type=True)
         self.assertEqual(os.environ["XDG_SESSION_TYPE"], "x11")
 
+    def test_empty_environ_is_used(self):
+        custom_env = {}
+        xvfb = Xvfb(environ=custom_env)
+        self.assertIs(xvfb.environ, custom_env)
+        self.assertEqual({}, xvfb.environ)
+
     def test_kwargs(self):
         w = 610
         h = 620
@@ -142,20 +150,27 @@ class TestXvfb(XvfbCleanTestCase):
         self.assertEqual(w, xvfb.width)
         self.assertEqual(h, xvfb.height)
         self.assertEqual(depth, xvfb.colordepth)
-        self.assertEqual(["-screen", "0", f"{w}x{h}x{depth}"], xvfb.extra_xvfb_args)
+        self.assertEqual(
+            ["-screen", "0", f"{w}x{h}x{depth}"],
+            xvfb.extra_xvfb_args,
+        )
 
     def test_extra_kwargs(self):
         extra_args = ["-nocursor", "+extension", "RANDR"]
         xvfb = Xvfb(extra_args=extra_args)
         self.assertEqual(
-            ["-screen", "0", f"{800}x{680}x{24}", *extra_args], xvfb.extra_xvfb_args
+            ["-screen", "0", f"{800}x{680}x{24}", *extra_args],
+            xvfb.extra_xvfb_args,
         )
 
     def test_start(self):
         xvfb = Xvfb()
         self.addCleanup(xvfb.stop)
         xvfb.start()
-        self.assertEqual(f":{xvfb.new_display}", os.environ["DISPLAY"])
+        self.assertEqual(
+            f":{xvfb.new_display}",
+            os.environ["DISPLAY"],
+        )
         self.assertIsNotNone(xvfb.proc)
 
     def test_stop(self):
@@ -205,7 +220,8 @@ class TestXvfb(XvfbCleanTestCase):
         unwriteable_dir = "/etc"
         xvfb = Xvfb(tempdir=unwriteable_dir)
         with self.assertRaisesRegex(
-            RuntimeError, f"Could not access writable temp directory: {unwriteable_dir}"
+            RuntimeError,
+            f"Could not access writable temp directory: {unwriteable_dir}",
         ):
             xvfb.start()
         self.assertIsNone(xvfb.proc)
@@ -214,7 +230,8 @@ class TestXvfb(XvfbCleanTestCase):
         unknown_dir = "/tmp/some_unknown_path"
         xvfb = Xvfb(tempdir=unknown_dir)
         with self.assertRaisesRegex(
-            RuntimeError, f"Could not access writable temp directory: {unknown_dir}"
+            RuntimeError,
+            f"Could not access writable temp directory: {unknown_dir}",
         ):
             xvfb.start()
         self.assertIsNone(xvfb.proc)
@@ -255,7 +272,8 @@ class TestXvfb(XvfbCleanTestCase):
         self.assertEqual(xvfb.new_display, display_num)
         self.assertIsNotNone(xvfb.proc)
         with self.assertRaisesRegex(
-            RuntimeError, f"Could not lock display: {display_num}"
+            RuntimeError,
+            f"Could not lock display: {display_num}",
         ):
             xvfb2.start()
 
@@ -288,7 +306,7 @@ class TestXvfb(XvfbCleanTestCase):
         self.assertIsNotNone(xvfb.proc)
 
     def test_start_fails_with_unknown_kwargs(self):
-        xvfb = Xvfb(foo="bar", timeout=2)
+        xvfb = Xvfb(foo="bar", timeout=1)
         expected_cmd_args = [
             "Xvfb",
             r":\d",
@@ -299,7 +317,8 @@ class TestXvfb(XvfbCleanTestCase):
             "bar",
         ]
         with self.assertRaisesRegex(
-            RuntimeError, f"Xvfb display did not open: {expected_cmd_args}"
+            RuntimeError,
+            f"Xvfb display did not open: {expected_cmd_args}",
         ):
             xvfb.start()
         self.assertIsNone(xvfb.proc)
@@ -309,7 +328,8 @@ class TestXvfb(XvfbCleanTestCase):
         self.addCleanup(xvfb.stop)
         xvfb.start()
         with self.assertRaisesRegex(
-            RuntimeError, re.escape(f"Xvfb is already running (PID: {xvfb.proc.pid})")
+            RuntimeError,
+            re.escape(f"Xvfb is already running (PID: {xvfb.proc.pid})"),
         ):
             xvfb.start()
         self.assertIsNotNone(xvfb.proc)
@@ -324,6 +344,38 @@ class TestXvfb(XvfbCleanTestCase):
         pid2 = xvfb.proc.pid
         self.assertIsNotNone(xvfb.proc)
         self.assertNotEqual(pid1, pid2)
+
+    def test_start_cleans_up_lock_when_popen_fails(self):
+        with tempfile.TemporaryDirectory() as tempdir:
+            temp_path = Path(tempdir)
+            lock_path = temp_path / ".X42-lock"
+            xvfb = Xvfb(tempdir=temp_path, display=42)
+            self.addCleanup(xvfb._cleanup_lock_file)
+            with (
+                patch(
+                    "xvfbwrapper.subprocess.Popen",
+                    side_effect=OSError("Popen failed"),
+                ),
+                self.assertRaisesRegex(OSError, "Popen failed"),
+            ):
+                xvfb.start()
+            lock_file = xvfb._lock_display_file
+            self.assertIsNotNone(lock_file)
+            self.assertTrue(lock_file.closed)
+            self.assertFalse(lock_path.exists())
+
+    def test_start_fails_if_xvfb_exits_before_display_is_ready(self):
+        with tempfile.TemporaryDirectory() as tempdir:
+            xvfb = Xvfb(tempdir=tempdir, display=42)
+            with (
+                patch(
+                    "xvfbwrapper.subprocess.Popen",
+                ) as mock_popen,
+                patch.object(xvfb, "_local_display_exists", return_value=False),
+                self.assertRaisesRegex(RuntimeError, "Xvfb display did not open"),
+            ):
+                mock_popen.return_value.poll.return_value = 1
+                xvfb.start()
 
     def test_get_next_unused_display_does_not_reuse_lock(self):
         xvfb = Xvfb()
@@ -384,7 +436,8 @@ class TestXvfb(XvfbCleanTestCase):
         with (
             patch.object(xvfb, "_local_display_exists", return_value=False),
             self.assertRaisesRegex(
-                RuntimeError, f"Xvfb display did not open: {expected_cmd_args}"
+                RuntimeError,
+                f"Xvfb display did not open: {expected_cmd_args}",
             ),
         ):
             xvfb.start()

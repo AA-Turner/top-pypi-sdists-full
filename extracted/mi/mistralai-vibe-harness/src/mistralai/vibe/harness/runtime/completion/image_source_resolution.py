@@ -23,7 +23,6 @@ image, or any image with no data, so none reaches a provider.
 
 import asyncio
 import base64
-import time
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from functools import cache
@@ -88,7 +87,10 @@ _IMAGE_RESOLUTION_DURATION_BUCKETS: tuple[float, ...] = (
     60.0,
 )
 
-_monotonic = time.monotonic
+
+def _loop_time() -> float:
+    return asyncio.get_running_loop().time()
+
 
 type ImageResolutionStatus = Literal["ok", "degraded"]
 
@@ -255,7 +257,7 @@ async def resolve_image_sources[RequestT: CompletionRequest](
     known_bytes = 0
     for place, part in _newest_first_images(request.messages):
         if part.source is not None and started is None:
-            started = _monotonic()
+            started = _loop_time()
         if part.source is None and _holds_no_data(part):
             logger.warning(
                 "Completion request holds an image with no data",
@@ -279,12 +281,12 @@ async def resolve_image_sources[RequestT: CompletionRequest](
     uris = list(dict.fromkeys(part.source for _, part in candidates if part.source is not None))
     resolutions: dict[str, _ResolvedOutcome] = {}
     if uris:
-        deadline_at = None if timeout_seconds is None else _monotonic() + timeout_seconds
+        deadline_at = None if timeout_seconds is None else _loop_time() + timeout_seconds
 
         def remaining_seconds() -> float | None:
             if deadline_at is None:
                 return None
-            return max(0.0, deadline_at - _monotonic())
+            return max(0.0, deadline_at - _loop_time())
 
         resolutions = dict(
             zip(
@@ -346,7 +348,7 @@ async def resolve_image_sources[RequestT: CompletionRequest](
         if started is not None:
             status: ImageResolutionStatus = "degraded" if source_degraded else "ok"
             instruments.duration_seconds.record(
-                max(_monotonic() - started, 0.0), {"status": status}
+                max(_loop_time() - started, 0.0), {"status": status}
             )
     if degraded:
         logger.warning(

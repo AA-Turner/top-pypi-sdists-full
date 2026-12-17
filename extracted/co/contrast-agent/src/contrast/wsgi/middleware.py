@@ -1,5 +1,6 @@
 # Copyright © 2026 Contrast Security, Inc.
 # See https://www.contrastsecurity.com/enduser-terms-0317a for more details.
+import time
 from functools import cached_property, lru_cache
 
 import contrast
@@ -74,6 +75,8 @@ class WSGIMiddleware(BaseMiddleware):
 
     @scope.contrast_scope()
     def __call__(self, environ, start_response):
+        start_time = time.perf_counter()
+
         if request_state.get_request_id() is not None:
             # This can happen if a single app is wrapped by multiple instances of the
             # middleware (usually caused by automatic instrumentation)
@@ -87,7 +90,9 @@ class WSGIMiddleware(BaseMiddleware):
         request_method = environ.get("REQUEST_METHOD", "")
 
         with self.context_stack(request_method, request_path) as context_stack:
-            context, web_context = self.should_analyze_request(environ)
+            context, web_context = self.should_analyze_request(
+                environ, start_time=start_time
+            )
             if context is not None:
                 self.enter_agent_call_contexts(context_stack, context, web_context)
                 return self.call_with_agent(

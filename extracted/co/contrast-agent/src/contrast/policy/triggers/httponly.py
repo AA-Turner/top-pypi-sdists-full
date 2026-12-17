@@ -37,13 +37,6 @@ httponly_triggers = [
     },
     {
         # Sets custom response cookie and set its secure attribute
-        "module": "falcon",
-        "class_name": "Response",
-        "method_name": "set_cookie",
-        "source": "KWARG:http_only",
-    },
-    {
-        # Sets custom response cookie and set its secure attribute
         "module": "aiohttp.web",
         "class_name": "Response",
         "method_name": "set_cookie",

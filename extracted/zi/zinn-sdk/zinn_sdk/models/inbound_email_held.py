@@ -14,13 +14,15 @@ T = TypeVar("T", bound="InboundEmailHeld")
 
 @_attrs_define
 class InboundEmailHeld:
-    """An inbound message the support spam guard held instead of filing.
+    """An inbound message held instead of filed: by the support spam guard, or `own_alert_reply` (our own team replying to
+    an alert e-mail the platform org was sent; no ticket and no acknowledgement. A customer's reply to their own alert
+    still files).
 
-    Attributes:
-        held (bool):
-        reason (InboundEmailHeldReason):
-        ticket_id (None | UUID): For `duplicate`, the ticket the original message is already on.
-        duplicate (bool):
+        Attributes:
+            held (bool):
+            reason (InboundEmailHeldReason):
+            ticket_id (None | UUID): For `duplicate`, the ticket the original message is already on.
+            duplicate (bool):
     """
 
     held: bool

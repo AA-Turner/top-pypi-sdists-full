@@ -40,6 +40,8 @@ try:
 except ImportError:
     REQUIREMENTS_INSTALLED = False
 
+NUMPY_2 = int(np.__version__.split('.')[0]) >= 2
+
 
 class TestDynamicTable(TestCase):
 
@@ -1392,6 +1394,17 @@ class TestEmptyDynamicTableRoundTrip(H5RoundTripMixin, TestCase):
 
     def setUpContainer(self):
         table = DynamicTable(name='table0', description='an example table')
+        return table
+
+
+@unittest.skipIf(not NUMPY_2, "StringDType requires numpy 2.0+")
+class TestStringDTypeColumnRoundTrip(H5RoundTripMixin, TestCase):
+    """Test roundtripping a DynamicTable with a column of numpy variable-length strings (StringDType)."""
+
+    def setUpContainer(self):
+        table = DynamicTable(name='table0', description='an example table', id=[0, 1, 2])
+        data = np.array(['cat', 'dog', 'café'], dtype=np.dtypes.StringDType())
+        table.add_column(name='baz', description='a string column', data=data)
         return table
 
 
@@ -3509,6 +3522,27 @@ class TestMeaningsTable(TestCase):
         self.assertEqual(len(mt), 2)
         self.assertEqual(mt['value'].data, ['a', 'b'])
         self.assertEqual(mt['meaning'].data, ['stimulus A', 'stimulus B'])
+
+    def test_add_row_repeated_value(self):
+        """Test that adding a row for a value that already has one raises an error."""
+        target = VectorData(name='stimulus_type', description='stimulus type column', data=['a', 'b', 'c'])
+        mt = MeaningsTable(target=target)
+        mt.add_row(value='a', meaning='stimulus A')
+        msg = ("MeaningsTable 'stimulus_type_meanings' already has a row for value 'a'. "
+               "Each value can have only one meaning.")
+        with self.assertRaisesWith(ValueError, msg):
+            mt.add_row(value='a', meaning='stimulus A again')
+        self.assertEqual(len(mt), 1)
+
+    def test_constructor_repeated_value(self):
+        """Test that constructing a table with columns that repeat a value raises an error."""
+        target = VectorData(name='stimulus_type', description='stimulus type column', data=['a', 'b', 'c'])
+        value = VectorData(name='value', description='value column', data=['a', 'a'])
+        meaning = VectorData(name='meaning', description='meaning column', data=['stimulus A', 'stimulus A again'])
+        msg = ("MeaningsTable 'stimulus_type_meanings' has more than one row for the same value. "
+               "Each value can have only one meaning.")
+        with self.assertRaisesWith(ValueError, msg):
+            MeaningsTable(target=target, columns=[value, meaning])
 
     def test_required_columns(self):
         """Test that MeaningsTable has required value and meaning columns."""

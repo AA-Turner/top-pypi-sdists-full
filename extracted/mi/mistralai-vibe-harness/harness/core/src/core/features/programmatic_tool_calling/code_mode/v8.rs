@@ -43,6 +43,7 @@ use super::EvaluationOutcome as TypeScriptRunResult;
 use super::EvaluationRequest;
 #[cfg(test)]
 use crate::core::features::programmatic_tool_calling::ProgrammaticName;
+use crate::core::features::programmatic_tool_calling::RoundCut;
 use crate::core::features::programmatic_tool_calling::TypeScriptTool;
 use crate::core::features::programmatic_tool_calling::model::PartialEvaluation;
 use crate::core::features::programmatic_tool_calling::model::ToolState;
@@ -476,6 +477,16 @@ fn run_typescript_with_permits(
         Err(error) => return Ok(error_result("SyntaxError", error)),
     };
     let mut evaluation = request.partial_evaluation.clone();
+    // Whether the program ran in this round. A deadline that passes before it
+    // does was spent by other work, not by the program.
+    let mut ran = false;
+    let out_of_time = |tool_state, ran| {
+        if ran {
+            deadline_result(tool_state, deadline.limit())
+        } else {
+            no_time_left_result(tool_state, deadline.limit())
+        }
+    };
     for _ in 0..=request.max_program_operations {
         let source = match build_source(&evaluation, &request, &transpiled) {
             Ok(source) => source,
@@ -489,7 +500,7 @@ fn run_typescript_with_permits(
         // Declared before the isolate so that it is dropped after the isolate
         // is disposed.
         let Some(_permit) = permits.acquire_before(deadline.at())? else {
-            return Ok(deadline_result(evaluation.tool_state, deadline.limit()));
+            return Ok(out_of_time(evaluation.tool_state, ran));
         };
         let array_buffer_budget = ArrayBufferBudget::new();
         let params = v8::CreateParams::default()
@@ -505,9 +516,10 @@ fn run_typescript_with_permits(
         let mut isolate = HeapLimitedIsolate::new(isolate, &heap_limit_monitor);
         let remaining = deadline.time_left();
         if remaining.is_zero() {
-            return Ok(deadline_result(evaluation.tool_state, deadline.limit()));
+            return Ok(out_of_time(evaluation.tool_state, ran));
         }
         let _watchdog = ExecutionWatchdog::start(isolate_handle, remaining);
+        ran = true;
         let result = execute(isolate.isolate_mut(), &source);
         let stopped = isolate.isolate_mut().remove_slot::<StoppedProgram>();
         let memory_limit_reached = isolate.limit_reached();
@@ -1147,11 +1159,35 @@ fn deadline_result(tool_state: Vec<ToolState>, timeout: Duration) -> TypeScriptR
         stderr: None,
         tool_state,
         log_positions: Vec::new(),
-        result: CodeResult::Error {
+        result: CodeResult::RoundCut {
+            cut: RoundCut::RanPastDeadline,
             error: json!({
                 "name": "ExecutionTimeoutError",
                 "message": format!(
                     "run_typescript exceeded its {timeout_s} s execution limit. Each time tool results arrive, the program runs again from the start and replays the earlier calls, so the limit covers all the work before the next new tool call. Do less computation in one run_typescript call, or split the work across multiple run_typescript calls."
+                ),
+            }),
+        },
+    }
+}
+
+/// The deadline passed before the program ran in this round: earlier
+/// programs of the same Host step, or the wait for a free isolate, used it.
+/// The same error name as [`deadline_result`] and a cut round of its own
+/// kind, with a message that does not send the model to rewrite working code.
+fn no_time_left_result(tool_state: Vec<ToolState>, timeout: Duration) -> TypeScriptRunResult {
+    let timeout_s = timeout.as_secs_f64();
+    TypeScriptRunResult::CodeResult {
+        stdout: None,
+        stderr: None,
+        tool_state,
+        log_positions: Vec::new(),
+        result: CodeResult::RoundCut {
+            cut: RoundCut::NoTimeLeft,
+            error: json!({
+                "name": "ExecutionTimeoutError",
+                "message": format!(
+                    "run_typescript had no time left to run: other work before it, such as earlier programs in the same step or the wait for a free sandbox, used up its {timeout_s} s execution limit. The program was not at fault: run it again unchanged. If it stops at the same point again, split the work across multiple run_typescript calls."
                 ),
             }),
         },
@@ -4864,7 +4900,7 @@ async function main() {
         )
         .unwrap();
         let TypeScriptRunResult::CodeResult {
-            result: CodeResult::Error { error },
+            result: CodeResult::RoundCut { error, .. },
             ..
         } = timeout
         else {
@@ -4893,17 +4929,21 @@ async function main() {
         };
 
         // Do
-        let result = evaluate(request).unwrap();
+        // Permits of its own, so no other test's isolate delays it.
+        let result =
+            run_typescript_with_permits(request, &IsolatePermits::new(1, Duration::from_secs(60)))
+                .unwrap();
 
         // Assert
         let TypeScriptRunResult::CodeResult {
-            result: CodeResult::Error { error },
+            result: CodeResult::RoundCut { error, cut },
             ..
         } = result
         else {
             panic!("expected a code error, got {result:?}");
         };
         assert_eq!(error["name"], "ExecutionTimeoutError");
+        assert_eq!(cut, RoundCut::RanPastDeadline);
         assert!(
             error["message"]
                 .as_str()
@@ -4959,7 +4999,7 @@ async function main() {
 
         // Assert
         let TypeScriptRunResult::CodeResult {
-            result: CodeResult::Error { error },
+            result: CodeResult::RoundCut { error, .. },
             ..
         } = result
         else {
@@ -4991,13 +5031,14 @@ async function main() {
         // Assert
         let TypeScriptRunResult::CodeResult {
             stdout,
-            result: CodeResult::Error { error },
+            result: CodeResult::RoundCut { error, cut },
             ..
         } = result
         else {
             panic!("expected a code error, got {result:?}");
         };
         assert_eq!(error["name"], "ExecutionTimeoutError");
+        assert_eq!(cut, RoundCut::NoTimeLeft);
         assert!(
             error["message"]
                 .as_str()
@@ -5013,7 +5054,8 @@ async function main() {
     /// *Prepare*: A request whose deadline has already passed, and free
     /// isolate permits.
     /// *Do*: Evaluate a program.
-    /// *Assert*: It stops with its execution-limit error before it runs.
+    /// *Assert*: It stops with its execution-limit error before it runs, with
+    /// the message that says it had no time left, not that it ran too long.
     #[test]
     fn a_request_past_its_deadline_does_not_run() {
         // Prepare
@@ -5036,9 +5078,13 @@ async function main() {
                 &result,
                 TypeScriptRunResult::CodeResult {
                     stdout: None,
-                    result: CodeResult::Error { error },
+                    result: CodeResult::RoundCut { error, cut: RoundCut::NoTimeLeft },
                     ..
                 } if error["name"] == "ExecutionTimeoutError"
+                    && error["message"].as_str().is_some_and(|message| {
+                        message.starts_with("run_typescript had no time left to run")
+                            && message.contains("its 0.1 s execution limit")
+                    })
             ),
             "{result:?}"
         );
@@ -5088,7 +5134,7 @@ async function main() {
         // Do
         let result = run_typescript_with_timeout(
             build_request(&memory_exhausting_program, &[], "run"),
-            Duration::from_secs(2),
+            MEMORY_TEST_TIMEOUT,
         );
         let subsequent_result = run(
             &partial("async function main() { return 42; }"),
@@ -5478,7 +5524,7 @@ async function main() {
             isolate_handle: isolate_handle.clone(),
         };
         let mut isolate = HeapLimitedIsolate::new(isolate, &heap_limit_monitor);
-        let _watchdog = ExecutionWatchdog::start(isolate_handle, DEFAULT_TIMEOUT);
+        let _watchdog = ExecutionWatchdog::start(isolate_handle, MEMORY_TEST_TIMEOUT);
         let recorded = (0..2048)
             .map(|index| format!("\"item-{index}\": \"{}\"", "x".repeat(4096)))
             .collect::<Vec<_>>()
@@ -5528,7 +5574,11 @@ async function main() {
         );
 
         // Do
-        let result = run(&replay, &tools, "fetch");
+        let result = run_typescript_with_timeout(
+            build_request(&replay, &tools, "fetch"),
+            MEMORY_TEST_TIMEOUT,
+        )
+        .expect("TypeScript host execution should succeed");
 
         // Assert
         assert!(

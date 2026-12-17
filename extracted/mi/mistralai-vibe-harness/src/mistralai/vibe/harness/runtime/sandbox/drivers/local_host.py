@@ -11,10 +11,14 @@ import base64
 import hashlib
 import os
 import signal
+import subprocess
 import sys
+import threading
+import time
+import uuid
 from contextlib import suppress
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated, Literal, Protocol, cast
+from typing import TYPE_CHECKING, Annotated, Literal, NamedTuple, Protocol, cast
 
 from pydantic import Field, JsonValue
 
@@ -24,6 +28,7 @@ from ....sandbox_helpers.shell import (
     windows_bash_path,
     with_command_shell,
 )
+from ...capabilities.partial_results import ActionResultReporter
 from ...logging import get_logger
 from ...model import RuntimeModel
 from ..definitions import (
@@ -44,7 +49,7 @@ from ..files import (
     write_files_to_folder,
 )
 from ..in_process import InProcessRetry, call_in_process
-from ..partial_results import SandboxPartialResults
+from ..partial_results import SandboxPartialResults, command_partial_results_target
 from ..paths import new_local_sandbox_id, resolve_host_workspace_path
 from ..port import (
     SandboxExecuteRequest,
@@ -65,6 +70,7 @@ logger = get_logger(__name__)
 _LOCAL_HOST_SANDBOX_ID_PREFIX = "agents-sdk-local-host-"
 _LOCAL_HOST_WORKSPACE_ROOT = "mistral-vibe-harness-local-host"
 _LOCAL_HOST_FILES_ROOT = path_policy.HOST_FILES_FOLDER_NAME
+_COMMAND_GROUPS_SUFFIX = ".command-groups"
 # The file tools reach only the workspace and /tmp, or, on a host without /tmp such as Windows,
 # the files folder in the system temporary directory. That directory is often elsewhere
 # (/var/folders on macOS), so written files go under /tmp when the host has one.
@@ -74,6 +80,11 @@ _TIMEOUT_EXIT_CODE = 124
 _OUTPUT_CHUNK_BYTES = 64 * 1024
 # How long the shell and the helper get to stop the command before they are killed.
 _STOP_GRACE_SECONDS = PROCESS_GROUP_STOP_GRACE_SECONDS
+_PS_TIMEOUT_SECONDS = 10
+_SHELL_EXIT_POLL_SECONDS = 0.05
+_COMMAND_GROUPS_LOCK = threading.Lock()
+# How often a stop checks whether the stopped process group has ended, as the sandbox's stop does.
+_STOP_POLL_SECONDS = 0.1
 _ALLOW_ENV = "ALLOW_DANGEROUS_LOCAL_HOST"
 
 
@@ -122,8 +133,16 @@ class LocalHostInProcessCalls(LocalHostCalls):
     async def execute(
         self, request: "LocalHostExecuteRequest", *, at_most_once: bool
     ) -> SandboxExecuteResult:
+        # A host that publishes in this process gives the command its call's reporter.
+        reporter = command_partial_results_target()
         return await call_in_process(
-            lambda: run_local_host_command(request, None),
+            lambda: run_local_host_command(
+                request,
+                # Each attempt builds its result so far anew.
+                SandboxPartialResults(reporter, redact=lambda text: text)
+                if isinstance(reporter, ActionResultReporter)
+                else None,
+            ),
             retry=self._retry,
             at_most_once=at_most_once,
         )
@@ -209,6 +228,7 @@ class LocalHostSandboxDriver(SandboxDriver, SandboxPartialResultsReader):
                 workspace=self._definition.workspace,
                 delete_workspace=self._definition.delete_on_cleanup,
                 file_roots=self._file_roots,
+                command_groups=self._command_groups,
             )
         )
         self._state = {}
@@ -237,6 +257,13 @@ class LocalHostSandboxDriver(SandboxDriver, SandboxPartialResultsReader):
         return SandboxWriteFilesResult(root=host_folder, source_result=result.source_result)
 
     @property
+    def _command_groups(self) -> str | None:
+        sandbox_id = self._state.get("sandbox_id")
+        if os.name == "nt" or not isinstance(sandbox_id, str):
+            return None
+        return str(_files_parent() / f"{_stable_slug(sandbox_id)}{_COMMAND_GROUPS_SUFFIX}")
+
+    @property
     def _file_roots(self) -> list[str]:
         roots = self._state.get("file_roots")
         return [root for root in roots if isinstance(root, str)] if isinstance(roots, list) else []
@@ -246,6 +273,7 @@ class LocalHostSandboxDriver(SandboxDriver, SandboxPartialResultsReader):
             raise RuntimeError("Local host sandbox is not created")
         shell = self._state.get("shell")
         timeout = self._state.get("timeout_seconds")
+        env = with_command_shell(request.env, self._definition.shell or "bash")
         return await self._calls.execute(
             LocalHostExecuteRequest(
                 command=request.command,
@@ -253,7 +281,8 @@ class LocalHostSandboxDriver(SandboxDriver, SandboxPartialResultsReader):
                 shell=cast(Literal["bash", "sh"], shell if shell in {"bash", "sh"} else "bash"),
                 timeout_seconds=request.timeout_seconds
                 or (timeout if isinstance(timeout, int) else _DEFAULT_EXEC_TIMEOUT_SECONDS),
-                env=with_command_shell(request.env, self._definition.shell or "bash"),
+                env=env,
+                command_groups=self._command_groups,
             ),
             at_most_once=request.retry_mode == "at_most_once",
         )
@@ -290,6 +319,7 @@ class LocalHostExecuteRequest(RuntimeModel):
     shell: Literal["bash", "sh"]
     timeout_seconds: Annotated[int, Field(ge=1)]
     env: dict[str, str] = Field(default_factory=dict)
+    command_groups: str | None = Field(default=None, exclude_if=lambda folder: folder is None)
 
 
 class LocalHostDeleteRequest(RuntimeModel):
@@ -297,6 +327,7 @@ class LocalHostDeleteRequest(RuntimeModel):
     workspace: str | None = None
     delete_workspace: bool = True
     file_roots: list[str] = Field(default_factory=list)
+    command_groups: str | None = Field(default=None, exclude_if=lambda folder: folder is None)
 
 
 class LocalHostReadFileRequest(RuntimeModel):
@@ -349,6 +380,18 @@ async def run_local_host_command(
     env = {**os.environ, **request.env} if request.env else None
     if os.name == "nt":
         env = process_tree.windows_command_env(env)
+    command_groups = _owned_command_groups(request.command_groups)
+    if command_groups is not None:
+        try:
+            await asyncio.to_thread(command_groups.mkdir, parents=True, exist_ok=True)
+        except OSError as error:
+            logger.warning(
+                "The local host sandbox cannot record its command's process groups",
+                error_type=type(error).__name__,
+            )
+            command_groups = None
+    if command_groups is not None:
+        env = {**(env or os.environ), sandbox_helpers.COMMAND_GROUPS_ENV: str(command_groups)}
     process = await asyncio.create_subprocess_exec(
         *_host_shell_args(request.shell),
         # The worker's own interpreter runs the helper: its packages hold this helper version,
@@ -366,7 +409,12 @@ async def run_local_host_command(
     stdout = bytearray()
     reading_stdout = asyncio.create_task(_read_into(process.stdout, stdout))
     stderr = bytearray()
+    refreshing: asyncio.Task[None] | None = None
     try:
+        if command_groups is not None:
+            with suppress(OSError):
+                await asyncio.to_thread((command_groups / str(process.pid)).touch)
+            refreshing = asyncio.create_task(_refresh_when_shell_ends(process, command_groups))
         async with asyncio.timeout(request.timeout_seconds):
             # Read stderr as it arrives: the helper forwards a running command's output there.
             while chunk := await process.stderr.read(_OUTPUT_CHUNK_BYTES):
@@ -377,25 +425,41 @@ async def run_local_host_command(
                     await partial_results.feed_stderr(chunk.decode("utf-8", errors="replace"))
             await process.wait()
             # A process the command started in a session of its own can keep stdout open after the
-            # command ends: the timeout bounds the wait for it.
-            await reading_stdout
+            # command ends: the timeout bounds the wait for it, and leaves the reading on.
+            await asyncio.shield(reading_stdout)
     except TimeoutError:
+        loop = asyncio.get_running_loop()
+        stopping = loop.time()
         await _stop_command(process, job)
         await process.wait()
+        # The helper answers as it stops; the pipe may still hold the end of its answer. A process
+        # that escaped the stop may keep stdout open: the stop's grace bounds the wait for it.
+        await asyncio.wait(
+            {reading_stdout}, timeout=max(stopping + _STOP_GRACE_SECONDS - loop.time(), 0)
+        )
         return SandboxExecuteResult(
             stdout=_decode(bytes(stdout)),
             stderr="Local host sandbox command timed out",
             exit_code=_TIMEOUT_EXIT_CODE,
         )
     finally:
-        # Such a process escapes the stop and may keep stdout open: stop reading what it writes.
-        reading_stdout.cancel()
         # A cancelled activity stops the command instead of leaving it running until its timeout.
+        # The reading goes on meanwhile: the stopped helper writes its answer, which must not wait
+        # on a full pipe until the stop kills it.
         if process.returncode is None:
             await _stop_command(process, job)
+        # A process that escaped the stop may keep stdout open: stop reading what it writes.
+        reading_stdout.cancel()
         if job is not None:
             with suppress(OSError):
                 job.close()
+        if refreshing is not None and command_groups is not None:
+            recorded_at_exit = refreshing.done() and not refreshing.cancelled()
+            refreshing.cancel()
+            with suppress(OSError):
+                if not recorded_at_exit and process.returncode is not None:
+                    await asyncio.to_thread(_refresh_command_groups, command_groups, process.pid)
+                await asyncio.to_thread(_refresh_command_groups, command_groups, None)
     return SandboxExecuteResult(
         stdout=_decode(bytes(stdout)),
         stderr=sandbox_helpers.partial_result_frames.remove_frames(_decode(bytes(stderr))),
@@ -458,7 +522,9 @@ async def _stop_command(
 
     The shell leads its own process group (``start_new_session``), but the helper runs the agent's
     command in a session of its own. So the group first gets SIGTERM, on which the helper stops its
-    command's processes, then SIGKILL for whatever is left.
+    command's processes and writes its answer, then SIGKILL for whatever is left once the grace
+    passes. A shell that does not run the helper in its own process ends on SIGTERM before the
+    helper does: the stop waits for the whole group, as the sandbox's process group stop does.
     """
 
     if os.name == "nt":
@@ -471,9 +537,25 @@ async def _stop_command(
         with suppress(TimeoutError):
             async with asyncio.timeout(_STOP_GRACE_SECONDS):
                 await process.wait()
+                while _process_group_is_alive(process.pid):
+                    await asyncio.sleep(_STOP_POLL_SECONDS)
     finally:
         # Also when a second cancellation cuts the grace short.
         _kill_process_group(process.pid)
+
+
+def _process_group_is_alive(group: int) -> bool:
+    """Whether a process of the group may still run.
+
+    EPERM counts as ended: on macOS it means a group of only exited processes; otherwise a process
+    this worker may not signal, which no wait stops either.
+    """
+
+    try:
+        os.killpg(group, 0)
+    except (ProcessLookupError, PermissionError):
+        return False
+    return True
 
 
 def _kill_process_group(group: int) -> None:
@@ -508,6 +590,237 @@ async def _stop_windows_process_tree(
         # Also when a second cancellation cuts the stop short.
         with suppress(ProcessLookupError):
             process.kill()
+
+
+def _owned_command_groups(folder: str | None) -> Path | None:
+    """Refuse a folder this driver did not name: its groups are stopped when the sandbox ends."""
+
+    if folder is None or os.name == "nt":
+        return None
+    path = Path(folder)
+    if path.parent != _files_parent() or not path.name.endswith(_COMMAND_GROUPS_SUFFIX):
+        raise RuntimeError(f"refusing to use unexpected local host command groups folder {path}")
+    return path
+
+
+class _Process(NamedTuple):
+    pid: int
+    group: int
+    started: str
+
+
+def _list_processes() -> list[_Process] | None:
+    """Every process of the host, or None when `ps` cannot list them."""
+
+    try:
+        listed = subprocess.run(  # noqa: S603
+            ["ps", "-A", "-o", "pid=,pgid=,lstart="],  # noqa: S607
+            capture_output=True,
+            text=True,
+            timeout=_PS_TIMEOUT_SECONDS,
+            check=True,
+            env={**os.environ, "LC_ALL": "C"},
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        logger.warning(
+            "Listing the host's processes failed: leftover command processes are not tracked",
+            error_type=type(error).__name__,
+        )
+        return None
+    processes: list[_Process] = []
+    for line in listed.stdout.splitlines():
+        fields = line.split()
+        if len(fields) > 2 and fields[0].isdigit() and fields[1].isdigit():
+            processes.append(_Process(int(fields[0]), int(fields[1]), " ".join(fields[2:])))
+    return processes
+
+
+def _recorded_group(name: str) -> tuple[int, int] | None:
+    """The command's shell group and the group a record named ``name`` holds, or None.
+
+    The host records a command's shell group as `<group>`, the helper the group it runs the
+    agent's command in as `<shell group>-<group>`.
+    """
+
+    shell, _, group = name.partition("-")
+    if not shell.isdigit() or not (group or shell).isdigit():
+        return None
+    return int(shell), int(group or shell)
+
+
+def _read_members(path: Path, group: int) -> list[_Process] | None:
+    """The members recorded for ``group``, [] for a group not seen yet, or None."""
+
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError):
+        return None
+    members: list[_Process] = []
+    for line in lines:
+        pid, _, started = line.partition("\t")
+        if not pid.isdigit() or not started:
+            return None
+        members.append(_Process(int(pid), group, started))
+    return members
+
+
+def _write_members(path: Path, members: list[_Process]) -> None:
+    written = path.with_name(f".{path.name}.{uuid.uuid4().hex}")
+    written.write_text("".join(f"{pid}\t{started}\n" for pid, _, started in members), "utf-8")
+    os.replace(written, path)
+
+
+def _started_at(process: _Process) -> float | None:
+    try:
+        return time.mktime(time.strptime(process.started, "%a %b %d %H:%M:%S %Y"))
+    except ValueError:
+        return None
+
+
+def _proven_members(
+    group: int, recorded: list[_Process], processes: list[_Process], recorded_at: float | None
+) -> list[_Process]:
+    """The group's members now, when a recorded member still runs, or, for a record with no
+    members yet, a member that started no later than the record was written at ``recorded_at``:
+    no group id is reused while a process of the group runs. Otherwise none, the group being gone
+    or no longer provably the command's."""
+
+    current = [process for process in processes if process.group == group]
+    if any(member in current for member in recorded):
+        return current
+    if not recorded and recorded_at is not None:
+        started = [_started_at(process) for process in current]
+        if any(at is not None and at <= recorded_at for at in started):
+            return current
+    return []
+
+
+def _refresh_command_groups(folder: Path, ended: int | None) -> None:
+    """Record who runs in each group, and forget a group that ended or that is no longer provably
+    a command's.
+
+    Called as the command whose shell group is ``ended`` ends, it takes every process of that
+    group and of each group its helper recorded, whatever an earlier refresh recorded while the
+    command ran: their leaders have just ended, so their ids were not reused in between unless the
+    group ended at that moment.
+    """
+
+    with _COMMAND_GROUPS_LOCK:
+        _refresh_command_groups_locked(folder, ended)
+
+
+def _refresh_command_groups_locked(folder: Path, ended: int | None) -> None:
+    listed_at = time.time()
+    processes = _list_processes()
+    if processes is None:
+        return
+    for name in os.listdir(folder) if folder.is_dir() else []:
+        record = _recorded_group(name)
+        if record is None:
+            continue
+        shell, group = record
+        path = folder / name
+        try:
+            recorded_at = path.stat().st_mtime
+        except OSError:
+            continue
+        if recorded_at > listed_at:
+            # Written after this snapshot: what it holds is newer than the processes listed here.
+            continue
+        recorded = _read_members(path, group)
+        if recorded is None:
+            continue
+        members = _proven_members(group, recorded, processes, recorded_at)
+        current = [process for process in processes if process.group == group]
+        if shell == ended and not any(process.pid == group for process in current):
+            members = current
+        if members:
+            _write_members(path, members)
+        else:
+            with suppress(FileNotFoundError):
+                path.unlink()
+
+
+def _proven_groups(folder: Path) -> dict[int, list[_Process]]:
+    with _COMMAND_GROUPS_LOCK:
+        return _proven_groups_locked(folder)
+
+
+def _proven_groups_locked(folder: Path) -> dict[int, list[_Process]]:
+    processes = _list_processes()
+    if processes is None or not folder.is_dir():
+        return {}
+    groups: dict[int, list[_Process]] = {}
+    for name in os.listdir(folder):
+        record = _recorded_group(name)
+        if record is None:
+            continue
+        path = folder / name
+        recorded = _read_members(path, record[1])
+        try:
+            recorded_at = path.stat().st_mtime
+        except OSError:
+            continue
+        if recorded is not None:
+            members = _proven_members(record[1], recorded, processes, recorded_at)
+            if members:
+                groups[record[1]] = members
+    return groups
+
+
+async def _stop_command_groups(folder: Path) -> None:
+    """Stop what the sandbox's commands left running, as a timeout stops a command.
+
+    Only a group a recorded member still proves is the command's is signalled, before each signal.
+    """
+
+    groups = await asyncio.to_thread(_proven_groups, folder)
+    stopped = len(groups)
+    for group in groups:
+        with suppress(ProcessLookupError, PermissionError):
+            os.killpg(group, signal.SIGTERM)
+    with suppress(TimeoutError):
+        async with asyncio.timeout(_STOP_GRACE_SECONDS):
+            while groups:
+                await asyncio.sleep(0.1)
+                still = await asyncio.to_thread(_still_proven, groups)
+                groups = groups if still is None else still
+    if groups:
+        groups = await asyncio.to_thread(_still_proven, groups) or {}
+    for group in groups:
+        with suppress(ProcessLookupError, PermissionError):
+            os.killpg(group, signal.SIGKILL)
+    if stopped:
+        logger.debug(
+            "Stopped the process groups a local host sandbox's commands left running",
+            stopped=stopped,
+            killed=len(groups),
+        )
+    with suppress(OSError):
+        await asyncio.to_thread(remove_tree, folder)
+
+
+def _still_proven(groups: dict[int, list[_Process]]) -> dict[int, list[_Process]] | None:
+    """The groups a recorded member still proves are the command's, or None when `ps` fails."""
+
+    processes = _list_processes()
+    if processes is None:
+        return None
+    proven = {
+        group: _proven_members(group, members, processes, None) for group, members in groups.items()
+    }
+    return {group: members for group, members in proven.items() if members}
+
+
+async def _refresh_when_shell_ends(
+    process: asyncio.subprocess.Process, command_groups: Path
+) -> None:
+    """Record the command's groups once its shell is reaped: ``wait()`` also waits for its pipes."""
+
+    while process.returncode is None:
+        await asyncio.sleep(_SHELL_EXIT_POLL_SECONDS)
+    with suppress(OSError):
+        await asyncio.to_thread(_refresh_command_groups, command_groups, process.pid)
 
 
 def _returncode(process: asyncio.subprocess.Process) -> int:
@@ -545,8 +858,12 @@ async def read_local_host_file(request: LocalHostReadFileRequest) -> SandboxRead
 
 
 async def delete_local_host(request: LocalHostDeleteRequest) -> None:
-    """Delete the workspace, when the sandbox owns it, and the folders it wrote files to."""
+    """Stop what the sandbox's commands left running, then delete the workspace, when the sandbox
+    owns it, and the folders it wrote files to."""
 
+    command_groups = _owned_command_groups(request.command_groups)
+    if command_groups is not None:
+        await _stop_command_groups(command_groups)
     if request.delete_workspace:
         workspace = _deletable_workspace(request.host_workspace, request.workspace)
         # The workspace holds whatever the agent's commands left, which the worker may be unable

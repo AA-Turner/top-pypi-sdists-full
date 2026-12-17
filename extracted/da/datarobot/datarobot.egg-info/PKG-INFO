@@ -1,7 +1,7 @@
 Metadata-Version: 2.4
 Name: datarobot
-Version: 3.21.0
-Summary: This client library is designed to support the DataRobot API.
+Version: 3.22.0
+Summary: This SDK is designed to support the DataRobot API.
 Home-page: https://datarobot.com
 Author: datarobot
 Author-email: api-maintainer@datarobot.com
@@ -248,7 +248,7 @@ About datarobot
 .. image:: https://img.shields.io/pypi/pyversions/datarobot.svg
 .. image:: https://img.shields.io/pypi/status/datarobot.svg
 
-DataRobot is a client library for working with the `DataRobot`_ platform API. 
+The DataRobot Python SDK is a library for working with the `DataRobot`_ platform API. 
 
 This package is released under the terms of the DataRobot Tool and Utility Agreement, which
 can be found on our `Legal`_ page, along with our privacy policy and more.

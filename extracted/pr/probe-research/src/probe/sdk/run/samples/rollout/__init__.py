@@ -5,7 +5,7 @@ capture"."""
 from .decoded import Decode, add_reply_usage, build_decoded_turns, make_decode
 from .messages import REASONING_KEYS, build_turns, to_tool_call
 from .rollout import ENVIRONMENT_SPAN, RolloutCapture, attach_file, attach_text, get_current_rollout
-from .uploads import UPLOAD_QUEUE_TIMEOUT_S, UPLOAD_TIMEOUT_S, Attachment
+from .uploads import UPLOAD_QUEUE_TIMEOUT_S, UPLOAD_TIMEOUT_S, Attachment, get_file_kind
 
 __all__ = [
     "ENVIRONMENT_SPAN",
@@ -21,6 +21,7 @@ __all__ = [
     "build_decoded_turns",
     "build_turns",
     "get_current_rollout",
+    "get_file_kind",
     "make_decode",
     "to_tool_call",
 ]

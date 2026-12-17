@@ -735,18 +735,21 @@ class FilterOptionNamespace(_message.Message):
     ) -> None: ...
 
 class FilterOption(_message.Message):
-    __slots__ = ("display_name", "kind", "namespaced_values")
+    __slots__ = ("display_name", "kind", "namespaced_values", "comparators")
     DISPLAY_NAME_FIELD_NUMBER: _ClassVar[int]
     KIND_FIELD_NUMBER: _ClassVar[int]
     NAMESPACED_VALUES_FIELD_NUMBER: _ClassVar[int]
+    COMPARATORS_FIELD_NUMBER: _ClassVar[int]
     display_name: str
     kind: _chart_pb2.FilterKind
     namespaced_values: _containers.RepeatedCompositeFieldContainer[FilterOptionNamespace]
+    comparators: _containers.RepeatedScalarFieldContainer[_chart_pb2.ComparatorKind]
     def __init__(
         self,
         display_name: _Optional[str] = ...,
         kind: _Optional[_Union[_chart_pb2.FilterKind, str]] = ...,
         namespaced_values: _Optional[_Iterable[_Union[FilterOptionNamespace, _Mapping]]] = ...,
+        comparators: _Optional[_Iterable[_Union[_chart_pb2.ComparatorKind, str]]] = ...,
     ) -> None: ...
 
 class GroupOption(_message.Message):

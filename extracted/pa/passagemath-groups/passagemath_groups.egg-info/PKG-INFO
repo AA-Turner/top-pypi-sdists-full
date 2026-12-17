@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: passagemath-groups
-Version: 10.8.16
+Version: 10.8.17
 Summary: passagemath: Groups and Invariant Theory
 Author-email: The Sage Developers <sage-support@googlegroups.com>
 Maintainer: Matthias Köppe, passagemath contributors
@@ -28,16 +28,16 @@ Classifier: Programming Language :: Python :: Implementation :: CPython
 Classifier: Topic :: Scientific/Engineering :: Mathematics
 Requires-Python: <3.15,>=3.11
 Description-Content-Type: text/x-rst
-Requires-Dist: passagemath-categories~=10.8.16.0
-Requires-Dist: passagemath-gap~=10.8.16.0
-Requires-Dist: passagemath-modules~=10.8.16.0
+Requires-Dist: passagemath-categories~=10.8.17.0
+Requires-Dist: passagemath-gap~=10.8.17.0
+Requires-Dist: passagemath-modules~=10.8.17.0
 Provides-Extra: test
-Requires-Dist: passagemath-repl~=10.8.16.0; extra == "test"
+Requires-Dist: passagemath-repl~=10.8.17.0; extra == "test"
 Provides-Extra: coxeter3
-Requires-Dist: passagemath-coxeter3~=10.8.16.0; extra == "coxeter3"
+Requires-Dist: passagemath-coxeter3~=10.8.17.0; extra == "coxeter3"
 Provides-Extra: gap
 Provides-Extra: gap3
-Requires-Dist: passagemath-gap3~=10.8.16.0; extra == "gap3"
+Requires-Dist: passagemath-gap3~=10.8.17.0; extra == "gap3"
 Provides-Extra: additive
 Provides-Extra: affine
 Provides-Extra: lie
@@ -45,9 +45,9 @@ Provides-Extra: matrix
 Provides-Extra: permutation
 Provides-Extra: presentation
 Provides-Extra: representations
-Requires-Dist: passagemath-combinat~=10.8.16.0; extra == "representations"
+Requires-Dist: passagemath-combinat~=10.8.17.0; extra == "representations"
 Provides-Extra: semigroups
-Requires-Dist: passagemath-combinat~=10.8.16.0; extra == "semigroups"
+Requires-Dist: passagemath-combinat~=10.8.17.0; extra == "semigroups"
 Provides-Extra: standard
 Requires-Dist: passagemath-groups[additive,matrix,representations,semigroups]; extra == "standard"
 
@@ -68,6 +68,7 @@ Scientific Python Ecosystem and Mathematical Software Communities."
 It was created in October 2024 with the following goals:
 
 -  providing modularized installation with pip from binary wheels,
+
    - this major project was started in May 2020 in the Sage codebase and completed in passagemath 10.5.29 (May 2025),
 
 -  establishing first-class membership in the scientific Python
@@ -95,8 +96,11 @@ It was created in October 2024 with the following goals:
    serverless deployment with Javascript,
 
 -  developing a native Windows port
+
    - passagemath 10.6.1 (July 2025) published the first pip-installable wheel packages for native Windows on x86_64,
-   - passagemath packages became available in the [MSYS2 software distribution](https://packages.msys2.org/search?t=pkg&q=passagemath) in November 2025.
+   - passagemath packages became available in the `MSYS2 software
+     distribution <https://packages.msys2.org/search?t=pkg&q=passagemath>`__
+     in November 2025.
 
 Moreover, the passagemath project:
 
@@ -111,7 +115,7 @@ available online.
 passagemath attempts to support and provides binary wheels suitable for
 all major Linux distributions and recent versions of macOS.
 
-Binary wheels for native Windows (x86_64, ARM) are are available for a subset of
+Binary wheels for native Windows (x86_64, ARM) are available for a subset of
 the passagemath distributions. Use of the full functionality of passagemath
 on Windows currently requires the use of Windows Subsystem for Linux (WSL)
 or virtualization.

@@ -2,6 +2,7 @@ from chalk._gen.chalk.artifacts.v1 import export_pb2 as _export_pb2
 from chalk._gen.chalk.auth.v1 import audit_pb2 as _audit_pb2
 from chalk._gen.chalk.auth.v1 import permissions_pb2 as _permissions_pb2
 from chalk._gen.chalk.graph.v1 import graph_pb2 as _graph_pb2
+from chalk._gen.chalk.graph.v1 import bloom_filters_pb2 as _bloom_filters_pb2
 from chalk._gen.chalk.graph.v1 import source_file_reference_pb2 as _source_file_reference_pb2
 from chalk._gen.chalk.graph.v1 import sql_resolver_retry_policy_pb2 as _sql_resolver_retry_policy_pb2
 from chalk._gen.chalk.lsp.v1 import lsp_pb2 as _lsp_pb2
@@ -14,7 +15,6 @@ from chalk._gen.chalk.server.v1 import environment_pb2 as _environment_pb2
 from chalk._gen.chalk.server.v1 import graph_pb2 as _graph_pb2_1
 from chalk._gen.chalk.server.v1 import log_pb2 as _log_pb2
 from chalk._gen.chalk.usage.v1 import rate_pb2 as _rate_pb2
-from chalk._gen.chalk.utils.v1 import field_change_pb2 as _field_change_pb2
 from chalk._gen.chalk.utils.v1 import large_pb2 as _large_pb2
 from chalk._gen.chalk.utils.v1 import sensitive_pb2 as _sensitive_pb2
 from google.api import field_behavior_pb2 as _field_behavior_pb2
@@ -4150,28 +4150,6 @@ class GetSearchConfigResponse(_message.Message):
     team_api_key: str
     def __init__(self, team_id: _Optional[str] = ..., team_api_key: _Optional[str] = ...) -> None: ...
 
-class UpdateEnvironmentVariablesRequest(_message.Message):
-    __slots__ = ("environment_variables",)
-    class EnvironmentVariablesEntry(_message.Message):
-        __slots__ = ("key", "value")
-        KEY_FIELD_NUMBER: _ClassVar[int]
-        VALUE_FIELD_NUMBER: _ClassVar[int]
-        key: str
-        value: str
-        def __init__(self, key: _Optional[str] = ..., value: _Optional[str] = ...) -> None: ...
-
-    ENVIRONMENT_VARIABLES_FIELD_NUMBER: _ClassVar[int]
-    environment_variables: _containers.ScalarMap[str, str]
-    def __init__(self, environment_variables: _Optional[_Mapping[str, str]] = ...) -> None: ...
-
-class UpdateEnvironmentVariablesResponse(_message.Message):
-    __slots__ = ("field_changes",)
-    FIELD_CHANGES_FIELD_NUMBER: _ClassVar[int]
-    field_changes: _containers.RepeatedCompositeFieldContainer[_field_change_pb2.FieldChange]
-    def __init__(
-        self, field_changes: _Optional[_Iterable[_Union[_field_change_pb2.FieldChange, _Mapping]]] = ...
-    ) -> None: ...
-
 class StartBranchRequest(_message.Message):
     __slots__ = ()
     def __init__(self) -> None: ...
@@ -5017,122 +4995,6 @@ class DeleteClusterBackgroundPersistenceResponse(_message.Message):
     __slots__ = ()
     def __init__(self) -> None: ...
 
-class StreamingKafkaKedaConfig(_message.Message):
-    __slots__ = (
-        "resolver_fqn",
-        "source_name",
-        "integration_id",
-        "resource_group",
-        "enabled",
-        "lag_threshold",
-        "min_instances",
-        "max_instances",
-        "topic",
-        "consumer_group",
-    )
-    RESOLVER_FQN_FIELD_NUMBER: _ClassVar[int]
-    SOURCE_NAME_FIELD_NUMBER: _ClassVar[int]
-    INTEGRATION_ID_FIELD_NUMBER: _ClassVar[int]
-    RESOURCE_GROUP_FIELD_NUMBER: _ClassVar[int]
-    ENABLED_FIELD_NUMBER: _ClassVar[int]
-    LAG_THRESHOLD_FIELD_NUMBER: _ClassVar[int]
-    MIN_INSTANCES_FIELD_NUMBER: _ClassVar[int]
-    MAX_INSTANCES_FIELD_NUMBER: _ClassVar[int]
-    TOPIC_FIELD_NUMBER: _ClassVar[int]
-    CONSUMER_GROUP_FIELD_NUMBER: _ClassVar[int]
-    resolver_fqn: str
-    source_name: str
-    integration_id: str
-    resource_group: str
-    enabled: bool
-    lag_threshold: int
-    min_instances: int
-    max_instances: int
-    topic: str
-    consumer_group: str
-    def __init__(
-        self,
-        resolver_fqn: _Optional[str] = ...,
-        source_name: _Optional[str] = ...,
-        integration_id: _Optional[str] = ...,
-        resource_group: _Optional[str] = ...,
-        enabled: bool = ...,
-        lag_threshold: _Optional[int] = ...,
-        min_instances: _Optional[int] = ...,
-        max_instances: _Optional[int] = ...,
-        topic: _Optional[str] = ...,
-        consumer_group: _Optional[str] = ...,
-    ) -> None: ...
-
-class ListStreamingKafkaKedaConfigsRequest(_message.Message):
-    __slots__ = ("integration_id", "source_name", "deployment_id", "resolver_fqn")
-    INTEGRATION_ID_FIELD_NUMBER: _ClassVar[int]
-    SOURCE_NAME_FIELD_NUMBER: _ClassVar[int]
-    DEPLOYMENT_ID_FIELD_NUMBER: _ClassVar[int]
-    RESOLVER_FQN_FIELD_NUMBER: _ClassVar[int]
-    integration_id: str
-    source_name: str
-    deployment_id: str
-    resolver_fqn: str
-    def __init__(
-        self,
-        integration_id: _Optional[str] = ...,
-        source_name: _Optional[str] = ...,
-        deployment_id: _Optional[str] = ...,
-        resolver_fqn: _Optional[str] = ...,
-    ) -> None: ...
-
-class ListStreamingKafkaKedaConfigsResponse(_message.Message):
-    __slots__ = ("configs",)
-    CONFIGS_FIELD_NUMBER: _ClassVar[int]
-    configs: _containers.RepeatedCompositeFieldContainer[StreamingKafkaKedaConfig]
-    def __init__(self, configs: _Optional[_Iterable[_Union[StreamingKafkaKedaConfig, _Mapping]]] = ...) -> None: ...
-
-class UpdateStreamingKafkaKedaConfigRequest(_message.Message):
-    __slots__ = (
-        "resolver_fqn",
-        "integration_id",
-        "source_name",
-        "enabled",
-        "lag_threshold",
-        "min_instances",
-        "max_instances",
-        "deployment_id",
-    )
-    RESOLVER_FQN_FIELD_NUMBER: _ClassVar[int]
-    INTEGRATION_ID_FIELD_NUMBER: _ClassVar[int]
-    SOURCE_NAME_FIELD_NUMBER: _ClassVar[int]
-    ENABLED_FIELD_NUMBER: _ClassVar[int]
-    LAG_THRESHOLD_FIELD_NUMBER: _ClassVar[int]
-    MIN_INSTANCES_FIELD_NUMBER: _ClassVar[int]
-    MAX_INSTANCES_FIELD_NUMBER: _ClassVar[int]
-    DEPLOYMENT_ID_FIELD_NUMBER: _ClassVar[int]
-    resolver_fqn: str
-    integration_id: str
-    source_name: str
-    enabled: bool
-    lag_threshold: int
-    min_instances: int
-    max_instances: int
-    deployment_id: str
-    def __init__(
-        self,
-        resolver_fqn: _Optional[str] = ...,
-        integration_id: _Optional[str] = ...,
-        source_name: _Optional[str] = ...,
-        enabled: bool = ...,
-        lag_threshold: _Optional[int] = ...,
-        min_instances: _Optional[int] = ...,
-        max_instances: _Optional[int] = ...,
-        deployment_id: _Optional[str] = ...,
-    ) -> None: ...
-
-class UpdateStreamingKafkaKedaConfigResponse(_message.Message):
-    __slots__ = ("config",)
-    CONFIG_FIELD_NUMBER: _ClassVar[int]
-    config: StreamingKafkaKedaConfig
-    def __init__(self, config: _Optional[_Union[StreamingKafkaKedaConfig, _Mapping]] = ...) -> None: ...
-
 class VectorTelemetryPipelineMetricsSpec(_message.Message):
     __slots__ = (
         "enabled",
@@ -5548,22 +5410,90 @@ class KerberosServicePrincipal(_message.Message):
     def __init__(self, host: _Optional[str] = ..., service_principal: _Optional[str] = ...) -> None: ...
 
 class SetTelemetryDeploymentManagementModeRequest(_message.Message):
-    __slots__ = ("telemetry_deployment_id", "management_mode", "release_ownership")
+    __slots__ = (
+        "telemetry_deployment_id",
+        "management_mode",
+        "release_ownership",
+        "skip_snapshot",
+        "confirm_replacement",
+    )
     TELEMETRY_DEPLOYMENT_ID_FIELD_NUMBER: _ClassVar[int]
     MANAGEMENT_MODE_FIELD_NUMBER: _ClassVar[int]
     RELEASE_OWNERSHIP_FIELD_NUMBER: _ClassVar[int]
+    SKIP_SNAPSHOT_FIELD_NUMBER: _ClassVar[int]
+    CONFIRM_REPLACEMENT_FIELD_NUMBER: _ClassVar[int]
     telemetry_deployment_id: str
     management_mode: TelemetryManagementMode
     release_ownership: bool
+    skip_snapshot: bool
+    confirm_replacement: str
     def __init__(
         self,
         telemetry_deployment_id: _Optional[str] = ...,
         management_mode: _Optional[_Union[TelemetryManagementMode, str]] = ...,
         release_ownership: bool = ...,
+        skip_snapshot: bool = ...,
+        confirm_replacement: _Optional[str] = ...,
     ) -> None: ...
 
 class SetTelemetryDeploymentManagementModeResponse(_message.Message):
-    __slots__ = ("deployment",)
+    __slots__ = ("deployment", "click_house_move_phase", "click_house_move_message")
     DEPLOYMENT_FIELD_NUMBER: _ClassVar[int]
+    CLICK_HOUSE_MOVE_PHASE_FIELD_NUMBER: _ClassVar[int]
+    CLICK_HOUSE_MOVE_MESSAGE_FIELD_NUMBER: _ClassVar[int]
     deployment: TelemetryDeployment
-    def __init__(self, deployment: _Optional[_Union[TelemetryDeployment, _Mapping]] = ...) -> None: ...
+    click_house_move_phase: str
+    click_house_move_message: str
+    def __init__(
+        self,
+        deployment: _Optional[_Union[TelemetryDeployment, _Mapping]] = ...,
+        click_house_move_phase: _Optional[str] = ...,
+        click_house_move_message: _Optional[str] = ...,
+    ) -> None: ...
+
+class StartClickhouseSystemLogCleanupRequest(_message.Message):
+    __slots__ = ("telemetry_deployment_id", "request_id", "apply")
+    TELEMETRY_DEPLOYMENT_ID_FIELD_NUMBER: _ClassVar[int]
+    REQUEST_ID_FIELD_NUMBER: _ClassVar[int]
+    APPLY_FIELD_NUMBER: _ClassVar[int]
+    telemetry_deployment_id: str
+    request_id: str
+    apply: bool
+    def __init__(
+        self, telemetry_deployment_id: _Optional[str] = ..., request_id: _Optional[str] = ..., apply: bool = ...
+    ) -> None: ...
+
+class StartClickhouseSystemLogCleanupResponse(_message.Message):
+    __slots__ = ("job_name",)
+    JOB_NAME_FIELD_NUMBER: _ClassVar[int]
+    job_name: str
+    def __init__(self, job_name: _Optional[str] = ...) -> None: ...
+
+class GetClickhouseSystemLogCleanupRequest(_message.Message):
+    __slots__ = ("telemetry_deployment_id", "request_id")
+    TELEMETRY_DEPLOYMENT_ID_FIELD_NUMBER: _ClassVar[int]
+    REQUEST_ID_FIELD_NUMBER: _ClassVar[int]
+    telemetry_deployment_id: str
+    request_id: str
+    def __init__(self, telemetry_deployment_id: _Optional[str] = ..., request_id: _Optional[str] = ...) -> None: ...
+
+class GetClickhouseSystemLogCleanupResponse(_message.Message):
+    __slots__ = ("job_name", "complete", "failed", "status", "output")
+    JOB_NAME_FIELD_NUMBER: _ClassVar[int]
+    COMPLETE_FIELD_NUMBER: _ClassVar[int]
+    FAILED_FIELD_NUMBER: _ClassVar[int]
+    STATUS_FIELD_NUMBER: _ClassVar[int]
+    OUTPUT_FIELD_NUMBER: _ClassVar[int]
+    job_name: str
+    complete: bool
+    failed: bool
+    status: str
+    output: str
+    def __init__(
+        self,
+        job_name: _Optional[str] = ...,
+        complete: bool = ...,
+        failed: bool = ...,
+        status: _Optional[str] = ...,
+        output: _Optional[str] = ...,
+    ) -> None: ...

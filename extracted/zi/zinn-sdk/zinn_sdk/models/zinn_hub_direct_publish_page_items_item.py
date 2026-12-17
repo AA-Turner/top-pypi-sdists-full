@@ -8,9 +8,18 @@ from uuid import UUID
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.zinn_hub_direct_publish_page_items_item_grey_niches_item import (
+    ZinnHubDirectPublishPageItemsItemGreyNichesItem,
+)
+from ..models.zinn_hub_direct_publish_page_items_item_refused_niches_item import (
+    ZinnHubDirectPublishPageItemsItemRefusedNichesItem,
+)
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.zinn_hub_direct_publish_page_items_item_grey_price_type_0 import (
+        ZinnHubDirectPublishPageItemsItemGreyPriceType0,
+    )
     from ..models.zinn_hub_direct_publish_page_items_item_metrics import ZinnHubDirectPublishPageItemsItemMetrics
     from ..models.zinn_hub_direct_publish_page_items_item_price import ZinnHubDirectPublishPageItemsItemPrice
 
@@ -40,6 +49,12 @@ class ZinnHubDirectPublishPageItemsItem:
             updated_at (datetime.datetime):
             links_per_post (int | None | Unset): Links allowed in one post; null = not stated.
             mixed_targets (bool | None | Unset): Links may point at different sites; null = not stated.
+            refused_niches (list[ZinnHubDirectPublishPageItemsItemRefusedNichesItem] | Unset): Niches the vendor refuses:
+                never offer the listing for these, at search or checkout.
+            grey_niches (list[ZinnHubDirectPublishPageItemsItemGreyNichesItem] | Unset): The grey-niche vocabulary (same on
+                every item): the checkout asks the buyer whether the order is one of these.
+            grey_price (None | Unset | ZinnHubDirectPublishPageItemsItemGreyPriceType0): The buyer price for a grey-niche
+                order (vendor grey cost +25%, USD like `price`); null = no grey surcharge, a grey order pays `price`.
             replaces_listing (str | Unset): Present only when this direct listing replaces a Zinn Hub® house reseller
                 listing (s<N>): Zinn Hub® pauses that listing when this one publishes (owner 12-14).
             replaces_domain (str | Unset): Present with replaces_listing: the domain of that house reseller listing, so Zinn
@@ -61,11 +76,18 @@ class ZinnHubDirectPublishPageItemsItem:
     updated_at: datetime.datetime
     links_per_post: int | None | Unset = UNSET
     mixed_targets: bool | None | Unset = UNSET
+    refused_niches: list[ZinnHubDirectPublishPageItemsItemRefusedNichesItem] | Unset = UNSET
+    grey_niches: list[ZinnHubDirectPublishPageItemsItemGreyNichesItem] | Unset = UNSET
+    grey_price: None | Unset | ZinnHubDirectPublishPageItemsItemGreyPriceType0 = UNSET
     replaces_listing: str | Unset = UNSET
     replaces_domain: str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.zinn_hub_direct_publish_page_items_item_grey_price_type_0 import (
+            ZinnHubDirectPublishPageItemsItemGreyPriceType0,  # noqa: PLC0415
+        )
+
         publisher_uid = str(self.publisher_uid)
 
         listing_label = self.listing_label
@@ -108,6 +130,28 @@ class ZinnHubDirectPublishPageItemsItem:
         else:
             mixed_targets = self.mixed_targets
 
+        refused_niches: list[str] | Unset = UNSET
+        if not isinstance(self.refused_niches, Unset):
+            refused_niches = []
+            for refused_niches_item_data in self.refused_niches:
+                refused_niches_item = refused_niches_item_data.value
+                refused_niches.append(refused_niches_item)
+
+        grey_niches: list[str] | Unset = UNSET
+        if not isinstance(self.grey_niches, Unset):
+            grey_niches = []
+            for grey_niches_item_data in self.grey_niches:
+                grey_niches_item = grey_niches_item_data.value
+                grey_niches.append(grey_niches_item)
+
+        grey_price: dict[str, Any] | None | Unset
+        if isinstance(self.grey_price, Unset):
+            grey_price = UNSET
+        elif isinstance(self.grey_price, ZinnHubDirectPublishPageItemsItemGreyPriceType0):
+            grey_price = self.grey_price.to_dict()
+        else:
+            grey_price = self.grey_price
+
         replaces_listing = self.replaces_listing
 
         replaces_domain = self.replaces_domain
@@ -135,6 +179,12 @@ class ZinnHubDirectPublishPageItemsItem:
             field_dict["links_per_post"] = links_per_post
         if mixed_targets is not UNSET:
             field_dict["mixed_targets"] = mixed_targets
+        if refused_niches is not UNSET:
+            field_dict["refused_niches"] = refused_niches
+        if grey_niches is not UNSET:
+            field_dict["grey_niches"] = grey_niches
+        if grey_price is not UNSET:
+            field_dict["grey_price"] = grey_price
         if replaces_listing is not UNSET:
             field_dict["replaces_listing"] = replaces_listing
         if replaces_domain is not UNSET:
@@ -144,6 +194,9 @@ class ZinnHubDirectPublishPageItemsItem:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.zinn_hub_direct_publish_page_items_item_grey_price_type_0 import (
+            ZinnHubDirectPublishPageItemsItemGreyPriceType0,  # noqa: PLC0415
+        )
         from ..models.zinn_hub_direct_publish_page_items_item_metrics import ZinnHubDirectPublishPageItemsItemMetrics  # noqa: PLC0415
         from ..models.zinn_hub_direct_publish_page_items_item_price import ZinnHubDirectPublishPageItemsItemPrice  # noqa: PLC0415
 
@@ -205,6 +258,41 @@ class ZinnHubDirectPublishPageItemsItem:
 
         mixed_targets = _parse_mixed_targets(d.pop("mixed_targets", UNSET))
 
+        _refused_niches = d.pop("refused_niches", UNSET)
+        refused_niches: list[ZinnHubDirectPublishPageItemsItemRefusedNichesItem] | Unset = UNSET
+        if _refused_niches is not UNSET:
+            refused_niches = []
+            for refused_niches_item_data in _refused_niches:
+                refused_niches_item = ZinnHubDirectPublishPageItemsItemRefusedNichesItem(refused_niches_item_data)
+
+                refused_niches.append(refused_niches_item)
+
+        _grey_niches = d.pop("grey_niches", UNSET)
+        grey_niches: list[ZinnHubDirectPublishPageItemsItemGreyNichesItem] | Unset = UNSET
+        if _grey_niches is not UNSET:
+            grey_niches = []
+            for grey_niches_item_data in _grey_niches:
+                grey_niches_item = ZinnHubDirectPublishPageItemsItemGreyNichesItem(grey_niches_item_data)
+
+                grey_niches.append(grey_niches_item)
+
+        def _parse_grey_price(data: object) -> None | Unset | ZinnHubDirectPublishPageItemsItemGreyPriceType0:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                grey_price_type_0 = ZinnHubDirectPublishPageItemsItemGreyPriceType0.from_dict(data)
+
+                return grey_price_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | Unset | ZinnHubDirectPublishPageItemsItemGreyPriceType0, data)
+
+        grey_price = _parse_grey_price(d.pop("grey_price", UNSET))
+
         replaces_listing = d.pop("replaces_listing", UNSET)
 
         replaces_domain = d.pop("replaces_domain", UNSET)
@@ -225,6 +313,9 @@ class ZinnHubDirectPublishPageItemsItem:
             updated_at=updated_at,
             links_per_post=links_per_post,
             mixed_targets=mixed_targets,
+            refused_niches=refused_niches,
+            grey_niches=grey_niches,
+            grey_price=grey_price,
             replaces_listing=replaces_listing,
             replaces_domain=replaces_domain,
         )

@@ -169,6 +169,7 @@ def run(directory: str | None = None) -> int:
     """The worker loop. Exit codes: 0 empty (or asked to stop by a newer
     producer, plan 1.11), 3 auth-blocked, 4 paused."""
     from ..journal.journal import Journal
+    from .. import sink  # noqa: F401 -- sets the home's helper (`run_on_home`) before the first look: the open's spool look
 
     journal = Journal(directory)
     journal._ensure()

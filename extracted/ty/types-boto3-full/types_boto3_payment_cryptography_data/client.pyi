@@ -264,7 +264,7 @@ class PaymentCryptographyDataPlaneClient(BaseClient):
     ) -> VerifyPinDataOutputTypeDef:
         """
         Verifies pin-related data such as PIN and PIN Offset using algorithms including
-        VISA PVV and IBM3624.
+        VISA PVV, IBM3624, and stored PIN block comparison.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/payment-cryptography-data/client/verify_pin_data.html)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_payment_cryptography_data/client/#verify_pin_data)

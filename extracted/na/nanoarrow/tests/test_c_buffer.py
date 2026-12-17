@@ -20,9 +20,9 @@ import sys
 from datetime import date, datetime, timezone
 
 import pytest
-from nanoarrow._buffer import CBuffer, CBufferBuilder
 
 import nanoarrow as na
+from nanoarrow._buffer import CBuffer, CBufferBuilder
 
 
 def test_buffer_invalid():
@@ -197,6 +197,41 @@ def test_c_buffer_fixed_size_binary():
     assert list(buffer) == items
 
 
+@pytest.mark.parametrize(
+    "schema,items",
+    [
+        (na.float16(), [1.0, 2.0, 3.0]),
+        (na.fixed_size_binary(2), [b"aa", b"bb", b"cc"]),
+        (na.interval_day_time(), [(1, 2), (3, 4), (5, 6)]),
+        (na.interval_month_day_nano(), [(1, 2, 3), (4, 5, 6), (7, 8, 9)]),
+        (na.decimal128(10, 0), [bytes([i]) * 16 for i in range(3)]),
+        (na.decimal256(10, 0), [bytes([i]) * 32 for i in range(3)]),
+    ],
+)
+def test_c_buffer_struct_elements_slice(schema, items):
+    view = na.c_buffer(items, schema).view()
+    assert memoryview(view).readonly
+    assert list(view) == items
+    assert list(view.elements()) == items
+    assert list(na.c_buffer([], schema).view().elements()) == []
+
+    for offset in range(len(items) + 1):
+        for length in range(len(items) - offset + 1):
+            assert (
+                list(view.elements(offset, length)) == items[offset : offset + length]
+            )
+
+    for offset, length in [(-1, 1), (0, -1), (len(items), 1)]:
+        with pytest.raises(IndexError, match="do not describe a valid slice"):
+            view.elements(offset, length)
+
+    # The iterator must keep the underlying buffer alive after the view is deleted.
+    iterator = view.elements(1, 2)
+    assert next(iterator) == items[1]
+    del view
+    assert list(iterator) == items[2:]
+
+
 def test_c_buffer_builder():
     builder = CBufferBuilder()
     assert builder.size_bytes == 0
@@ -220,6 +255,29 @@ def test_c_buffer_builder():
 
     with pytest.raises(IndexError):
         builder.advance(114)
+
+
+def test_c_buffer_buffer_protocol_release():
+    import platform
+
+    buffer = na.c_buffer([1, 2, 3], na.int64())
+
+    with memoryview(buffer) as mv:
+        assert mv.obj is buffer
+        assert buffer._get_buffer_count == 1
+
+        with pytest.raises(
+            RuntimeError,
+            match=r"CBuffer already open \(1 references\)",
+        ):
+            buffer.view()
+
+    if platform.python_implementation() == "PyPy":
+        pytest.skip("memoryview() release is not guaranteed on PyPy")
+
+    # Releasing the memoryview releases the CBuffer, which can then be consumed
+    assert buffer._get_buffer_count == 0
+    assert list(buffer.view()) == [1, 2, 3]
 
 
 def test_c_buffer_builder_buffer_protocol():
@@ -319,6 +377,20 @@ def test_c_buffer_from_decimal256_iterable():
     assert list(buffer) == [bytes64[0:32], bytes64[32:64]]
 
 
+def test_c_buffer_from_decimal32_decimal64_iterable():
+    buffer = na.c_buffer([1, -2, 3], na.decimal32(5, 2))
+    assert buffer.element_size_bits == 32
+    assert buffer.itemsize == 4
+    assert buffer.format == "i"
+    assert list(buffer) == [1, -2, 3]
+
+    buffer = na.c_buffer([1, -2, 3], na.decimal64(15, 2))
+    assert buffer.element_size_bits == 64
+    assert buffer.itemsize == 8
+    assert buffer.format == "q"
+    assert list(buffer) == [1, -2, 3]
+
+
 def test_c_buffer_bitmap_from_iterable():
     # Check something less than one byte
     buffer = na.c_buffer([True, False, False, True], na.bool_())
@@ -369,7 +441,10 @@ def test_c_buffer_from_timestamp_iterable():
     d1 = int(round(datetime(1970, 1, 1, tzinfo=timezone.utc).timestamp() * 1e3))
     d2 = int(round(datetime(1985, 12, 31, tzinfo=timezone.utc).timestamp() * 1e3))
     d3 = int(round(datetime(2005, 3, 4, tzinfo=timezone.utc).timestamp() * 1e3))
-    with pytest.raises(ValueError):
+    with pytest.raises(
+        ValueError,
+        match="Can't create buffer from iterable for type timestamp",
+    ):
         na.c_buffer([d1, d2, d3], na.timestamp("ms"))
 
 
@@ -377,7 +452,10 @@ def test_c_buffer_from_date64_iterable():
     unix_epoch = date(1970, 1, 1)
     d1 = date(1970, 1, 2)
     diff_in_milliseconds = int(round((d1 - unix_epoch).total_seconds() * 1e3))
-    with pytest.raises(ValueError):
+    with pytest.raises(
+        ValueError,
+        match="Can't create buffer from iterable for type date64",
+    ):
         na.c_buffer([diff_in_milliseconds], na.date64())
 
 
@@ -385,7 +463,10 @@ def test_c_buffer_from_date32_iterable():
     unix_epoch = date(1970, 1, 1)
     d1 = date(1970, 1, 2)
     diff_in_days = (d1 - unix_epoch).days
-    with pytest.raises(ValueError):
+    with pytest.raises(
+        ValueError,
+        match="Can't create buffer from iterable for type date32",
+    ):
         na.c_buffer([diff_in_days], na.date32())
 
 
@@ -393,5 +474,8 @@ def test_c_buffer_from_duration_iterable():
     unix_epoch = date(1970, 1, 1)
     d1 = date(1970, 1, 2)
     diff_in_milliseconds = int(round((d1 - unix_epoch).total_seconds() * 1e3))
-    with pytest.raises(ValueError):
+    with pytest.raises(
+        ValueError,
+        match="Can't create buffer from iterable for type duration",
+    ):
         na.c_buffer([diff_in_milliseconds], na.duration("ms"))

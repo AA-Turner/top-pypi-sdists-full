@@ -8,7 +8,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from typing import Any
 
-from probe.generated.samples import AttemptPhase
+from probe.generated.samples import AttemptOutcome, AttemptPhase
 
 from .._live import LiveAttempts
 
@@ -57,7 +57,16 @@ class LiveBatch:
         live.end(ends)
 
     def end_rest(self, error: BaseException | None = None) -> None:
-        """Rows not ended yet: broken with ``error`` (TRL raised), else `ungraded` (their record failed)."""
+        """Rows not ended yet: broken with ``error`` (TRL raised), else `dropped`: their record failed or left them
+        out (past TRL's log buffer), so no sample of them reaches Probe and no step ever holds them (D33)."""
+        self._end_open(error, AttemptOutcome.DROPPED)
+
+    def end_ungraded(self, error: BaseException | None = None) -> None:
+        """Rows not ended yet: broken with ``error`` (TRL raised), else `ungraded`: generated, and the loss grades
+        them as each is recorded later (GOLD's buffered slices)."""
+        self._end_open(error, AttemptOutcome.UNGRADED)
+
+    def _end_open(self, error: BaseException | None, outcome: AttemptOutcome) -> None:
         live = self._live
         if live is None:
             return
@@ -65,4 +74,4 @@ class LiveBatch:
         if error is not None:
             live.end_error(rest, error)
         else:
-            live.end({"key": key, "outcome": live.get_outcome(None)} for key in rest)
+            live.end({"key": key, "outcome": outcome} for key in rest)

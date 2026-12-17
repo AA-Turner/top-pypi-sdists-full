@@ -211,6 +211,13 @@ def _resolve_single(name: str) -> Any:
         return _resolve_totp(parts[1])
     if parts[0] == "smart" and len(parts) == 2:
         return record_read(name, _resolve_smart(parts[1]))
+    # {{inbox.x}} → the run's Test Inbox address. A value already in the store (a host that
+    # made it first) wins, and a user variable named "inbox" keeps its meaning; otherwise
+    # the inbox provider makes the address on first use.
+    if (parts[0] == "inbox" and len(parts) == 2
+            and "inbox" not in _variable_store and name not in _variable_store):
+        from testmu_appium import _inbox
+        return record_read(name, _inbox.address(parts[1]))
     return _SENTINEL
 
 

@@ -1,6 +1,6 @@
 """NumericAL — a generic, header-only numerical library, exposed to Python (see the module's docstring)."""
 from collections.abc import Callable, Iterable, Sequence
-from typing import Any, Literal, SupportsIndex, overload
+from typing import Any, Literal, NamedTuple, SupportsIndex, overload
 
 from numerical import fft as fft
 from numerical import linalg as linalg
@@ -68,7 +68,7 @@ __all__ = [
     "setdiff1d", "setxor1d", "isin", "pi", "e", "inf", "nan", "newaxis", "finfo", "iinfo", "trapezoid", "gradient",
     "diagflat", "indices", "ix_", "ravel_multi_index", "unravel_index", "correlate", "convolve",
     "bincount", "histogram", "histogram_bin_edges", "interp", "hamming", "hanning", "blackman", "bartlett", "kaiser",
-    "i0", "polyval", "polyder", "polyint", "polyadd", "polysub", "polymul", "polydiv", "roots", "polyfit",
+    "i0", "polyval", "polyder", "polyint", "polyadd", "polysub", "polymul", "polydiv", "roots", "poly", "polyfit",
     "histogramdd", "histogram2d", "compress", "extract", "choose", "isdtype", "result_type", "can_cast", "empty",
     "from_dlpack", "__array_namespace_info__", "array", "asanyarray", "ascontiguousarray", "exp2", "ldexp", "frexp",
     "modf", "spacing", "fix", "sinc", "lexsort", "partition", "argpartition", "apply_along_axis", "fromfunction",
@@ -95,7 +95,23 @@ def solve(a: _ArrayLike, b: _ArrayLike, /, lower: bool = False, overwrite_a: boo
           check_finite: bool = True, assume_a: str | None = None, transposed: bool = False) -> Tensor: ...
 def determinant(a: _ArrayLike, /, *, overwrite_a: bool = False, check_finite: bool = True) -> Tensor: ...
 det = determinant
-def slogdet(a: _ArrayLike, /) -> tuple[_Number, float] | tuple[Tensor, Tensor]: ...
+class _SlogdetResult(NamedTuple):
+    sign: Tensor
+    logabsdet: Tensor
+class _EigResult(NamedTuple):
+    eigenvalues: Tensor
+    eigenvectors: Tensor
+class _EighResult(NamedTuple):
+    eigenvalues: Tensor
+    eigenvectors: Tensor
+class _QRResult(NamedTuple):
+    Q: Tensor
+    R: Tensor
+class _SVDResult(NamedTuple):
+    U: Tensor
+    S: Tensor
+    Vh: Tensor
+def slogdet(a: _ArrayLike, /) -> _SlogdetResult: ...
 def inverse(a: _ArrayLike, /, *, overwrite_a: bool = False, check_finite: bool = True) -> Tensor: ...
 inv = inverse
 _Uplo = Literal["L", "U", "l", "u"]
@@ -202,7 +218,7 @@ def ldl(A: _ArrayLike, lower: bool = True, hermitian: bool = True, overwrite_a: 
         check_finite: bool = True) -> tuple[Tensor, Tensor, tuple[int, ...]]: ...
 @overload
 def qr(a: _ArrayLike, mode: Literal["reduced", "complete", "economic", "full"] = "reduced", *, pivoting: Literal[False] = False,
-       overwrite_a: bool = False, lwork: int | None = None, check_finite: bool = True) -> tuple[Tensor, Tensor]: ...
+       overwrite_a: bool = False, lwork: int | None = None, check_finite: bool = True) -> _QRResult: ...
 @overload
 def qr(a: _ArrayLike, mode: Literal["r"], *, pivoting: Literal[False] = False, overwrite_a: bool = False,
        lwork: int | None = None, check_finite: bool = True) -> Tensor: ...
@@ -228,7 +244,7 @@ def eigh(
     type: int = 1,
     check_finite: bool = True,
     driver: _EighDriver | None = None,
-) -> tuple[Tensor, Tensor]: ...
+) -> _EighResult: ...
 @overload
 def eigh(
     a: _ArrayLike,
@@ -258,7 +274,7 @@ def svd(
     overwrite_a: bool = False,
     check_finite: bool = True,
     lapack_driver: Literal["gesdd", "gesvd"] | None = None,
-) -> tuple[Tensor, Tensor, Tensor]: ...
+) -> _SVDResult: ...
 @overload
 def svd(
     a: _ArrayLike,
@@ -482,6 +498,7 @@ def polysub(a1: _ArrayLike, a2: _ArrayLike) -> Tensor: ...
 def polymul(a1: _ArrayLike, a2: _ArrayLike) -> Tensor: ...
 def polydiv(u: _ArrayLike, v: _ArrayLike) -> tuple[Tensor, Tensor]: ...
 def roots(p: _ArrayLike) -> Tensor: ...
+def poly(seq_of_zeros: _ArrayLike) -> Tensor | float: ...
 def polyfit(x: _ArrayLike, y: _ArrayLike, deg: int, rcond: float | None = None, full: bool = False,
             w: _ArrayLike | None = None, cov: Any = False) -> Any: ...
 def histogramdd(sample: Any, bins: Any = 10, range: Any = None, density: bool | None = None,

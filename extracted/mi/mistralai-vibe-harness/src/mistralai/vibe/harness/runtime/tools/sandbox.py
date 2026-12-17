@@ -6,11 +6,14 @@ context and perform the local or managed-sandbox effect.
 """
 
 import asyncio
+import os
 import time
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator, Iterator, Mapping
+from contextlib import asynccontextmanager, contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
+from types import MappingProxyType
 from typing import Annotated, Literal, Protocol, cast
 
 from pydantic import Field, JsonValue, StringConstraints, TypeAdapter, ValidationError
@@ -43,6 +46,41 @@ UNSET_BASH_TIMEOUT_SECONDS = 300
 so Core filled none in. Not a maximum: Core rejects a call above the Host's."""
 
 
+_allow_outside_default_scope: ContextVar[bool] = ContextVar(
+    "allow_outside_default_scope", default=False
+)
+_authorized_outside_default_scope_path: ContextVar[Path | None] = ContextVar(
+    "authorized_outside_default_scope_path", default=None
+)
+
+
+@contextmanager
+def allow_outside_default_scope_for_call(
+    authorized_path: Path,
+) -> Iterator[None]:
+    """Allow the one local file tool call executed inside this block outside default scope."""
+
+    allow_token = _allow_outside_default_scope.set(True)
+    path_token = _authorized_outside_default_scope_path.set(authorized_path)
+    try:
+        yield
+    finally:
+        _authorized_outside_default_scope_path.reset(path_token)
+        _allow_outside_default_scope.reset(allow_token)
+
+
+def call_allows_outside_default_scope() -> bool:
+    """Whether the currently executing local file call carries a one-call outside-scope opt-in."""
+
+    return _allow_outside_default_scope.get()
+
+
+def call_authorized_outside_default_scope_path() -> Path | None:
+    """Canonical target path bound at approval time for the active opted-in local file call."""
+
+    return _authorized_outside_default_scope_path.get()
+
+
 class SandboxToolRequest(RuntimeModel):
     """Validated tool data and execution intent passed to a host adapter."""
 
@@ -50,6 +88,9 @@ class SandboxToolRequest(RuntimeModel):
     arguments: dict[str, JsonValue]
     # Names a bash call while it runs, so `SandboxToolExecutor.stop_call` can stop it.
     call_key: str | None = None
+    # Trusted host-only authorization from one explicit local approval answer; never from the model.
+    allow_outside_default_scope: bool = False
+    authorized_path: str | None = None
 
     @property
     def operation(self) -> SandboxToolOperation:
@@ -193,7 +234,8 @@ class _FileWriteLocks:
 
     @asynccontextmanager
     async def hold(self, path: str) -> AsyncIterator[None]:
-        key = PurePosixPath(path.strip()).name
+        stripped = path.strip()
+        key = PureWindowsPath(stripped).name if os.name == "nt" else PurePosixPath(stripped).name
         lock = self._locks.setdefault(key, asyncio.Lock())
         self._holders[key] = self._holders.get(key, 0) + 1
         try:
@@ -210,6 +252,15 @@ _WRITE_PATH_ARGUMENT: dict[FilesystemToolName, str] = {
     "file_system.write_file": "path",
     "file_system.edit": "file_path",
 }
+# Explicit single-path allowlist for one-call outside-default-scope opt-in, kept
+# separate from _WORKSPACE_FILE_TOOL_NAMES so new workspace tools fail closed.
+OUTSIDE_DEFAULT_SCOPE_FILE_TOOL_PATH_ARGUMENTS: Mapping[str, str] = MappingProxyType(
+    {
+        "file_system.read_file": "path",
+        "file_system.write_file": "path",
+        "file_system.edit": "file_path",
+    }
+)
 
 
 class SandboxToolHandler(BuiltinToolHandler):
@@ -230,6 +281,33 @@ class SandboxToolHandler(BuiltinToolHandler):
         self._write_locks = write_locks or _FileWriteLocks()
         self._running_bash_calls: set[str] = set()
 
+    @property
+    def supports_outside_default_scope(self) -> bool:
+        """Whether this handler runs a local host file tool that can honor a one-call opt-in."""
+        return self._name in OUTSIDE_DEFAULT_SCOPE_FILE_TOOL_PATH_ARGUMENTS and bool(
+            getattr(self._executor, "supports_outside_default_scope", False)
+        )
+
+    def resolve_outside_default_scope_path(self, requested: str) -> Path | None:
+        """Resolve an opted-in file path at approval time through this handler's executor."""
+        if not self.supports_outside_default_scope:
+            return None
+        resolver = getattr(self._executor, "resolve_outside_default_scope_path", None)
+        if not callable(resolver):
+            return None
+        resolved = resolver(requested)
+        return resolved if isinstance(resolved, Path) else None
+
+    def is_outside_default_scope_path(self, requested: str, resolved: Path) -> bool | None:
+        """Whether plain default-scope resolution would not reach ``resolved``."""
+        if not self.supports_outside_default_scope:
+            return None
+        checker = getattr(self._executor, "is_outside_default_scope_path", None)
+        if not callable(checker):
+            return None
+        result = checker(requested, resolved)
+        return result if isinstance(result, bool) else None
+
     async def execute(
         self,
         action: core_protocol.RuntimeBuiltinToolCallAction,
@@ -238,9 +316,11 @@ class SandboxToolHandler(BuiltinToolHandler):
             raise ValueError(f"{self._name} handler cannot execute {action.call.name}")
 
         model_arguments = dict(action.call.arguments)
-        # Workspace is trusted host context, not a model argument. Remove an
-        # injected value before strict validation so it can never override the host.
+        # Workspace, extra_roots, and outside-scope authorization are trusted host context,
+        # never model inputs.
         model_arguments.pop("workspace", None)
+        model_arguments.pop("extra_roots", None)
+        model_arguments.pop("allow_outside_default_scope", None)
         try:
             parsed = self._spec.arguments_model.model_validate(model_arguments)
         except ValidationError as error:
@@ -290,11 +370,22 @@ class SandboxToolHandler(BuiltinToolHandler):
                 )
             finally:
                 self._running_bash_calls.discard(call_key)
-        request = SandboxToolRequest(name=self._name, arguments=arguments)
+        authorized = (
+            call_authorized_outside_default_scope_path()
+            if self.supports_outside_default_scope and call_allows_outside_default_scope()
+            else None
+        )
+        allow_outside = authorized is not None
+        request = SandboxToolRequest(
+            name=self._name,
+            arguments=arguments,
+            allow_outside_default_scope=allow_outside,
+            authorized_path=str(authorized) if authorized is not None else None,
+        )
         path_argument = _WRITE_PATH_ARGUMENT.get(self._name)
         if path_argument is None:
             return await self._executor.execute(request)
-        path = arguments[path_argument]
+        path = request.authorized_path or arguments[path_argument]
         if not isinstance(path, str):
             raise TypeError(f"validated {path_argument} must be a string")
         async with self._write_locks.hold(path):
@@ -406,6 +497,7 @@ def build_workspace_file_handlers(
 
 __all__ = [
     "BashCommandGuard",
+    "OUTSIDE_DEFAULT_SCOPE_FILE_TOOL_PATH_ARGUMENTS",
     "SandboxToolExecutor",
     "SandboxFilesystemHandler",
     "SandboxToolHandler",
@@ -413,9 +505,11 @@ __all__ = [
     "SandboxToolRequest",
     "SandboxToolRetryMode",
     "UNSET_BASH_TIMEOUT_SECONDS",
+    "allow_outside_default_scope_for_call",
     "bash_call_key",
     "build_sandbox_tool_handlers",
     "builtin_tool_changes_sandbox",
     "builtin_tool_retry_mode",
+    "call_allows_outside_default_scope",
     "build_workspace_file_handlers",
 ]

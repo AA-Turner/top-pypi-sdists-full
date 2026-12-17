@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: comfyui_workflow_templates
-Version: 0.11.138
+Version: 0.11.139
 Summary: ComfyUI workflow templates package
 Author: Comfy-Org
 License: MIT
@@ -9,21 +9,21 @@ Classifier: Operating System :: OS Independent
 Requires-Python: >=3.9
 Description-Content-Type: text/markdown
 License-File: LICENSE
-Requires-Dist: comfyui-workflow-templates-core==0.3.427
-Requires-Dist: comfyui-workflow-templates-json==0.1.162
+Requires-Dist: comfyui-workflow-templates-core==0.3.428
+Requires-Dist: comfyui-workflow-templates-json==0.1.163
 Requires-Dist: comfyui-workflow-templates-media-api==0.3.84
 Requires-Dist: comfyui-workflow-templates-media-video==0.3.101
 Requires-Dist: comfyui-workflow-templates-media-image==0.3.160
 Requires-Dist: comfyui-workflow-templates-media-other==0.3.229
 Requires-Dist: comfyui-workflow-templates-media-assets-01==0.1.48
 Requires-Dist: comfyui-workflow-templates-media-assets-02==0.1.36
-Requires-Dist: comfyui-workflow-templates-media-assets-03==0.1.18
+Requires-Dist: comfyui-workflow-templates-media-assets-03==0.1.19
 Provides-Extra: json
-Requires-Dist: comfyui-workflow-templates-json==0.1.162; extra == "json"
+Requires-Dist: comfyui-workflow-templates-json==0.1.163; extra == "json"
 Provides-Extra: assets
 Requires-Dist: comfyui-workflow-templates-media-assets-01==0.1.48; extra == "assets"
 Requires-Dist: comfyui-workflow-templates-media-assets-02==0.1.36; extra == "assets"
-Requires-Dist: comfyui-workflow-templates-media-assets-03==0.1.18; extra == "assets"
+Requires-Dist: comfyui-workflow-templates-media-assets-03==0.1.19; extra == "assets"
 Provides-Extra: api
 Requires-Dist: comfyui-workflow-templates-media-api==0.3.84; extra == "api"
 Provides-Extra: video
@@ -33,10 +33,10 @@ Requires-Dist: comfyui-workflow-templates-media-image==0.3.160; extra == "image"
 Provides-Extra: other
 Requires-Dist: comfyui-workflow-templates-media-other==0.3.229; extra == "other"
 Provides-Extra: all
-Requires-Dist: comfyui-workflow-templates-json==0.1.162; extra == "all"
+Requires-Dist: comfyui-workflow-templates-json==0.1.163; extra == "all"
 Requires-Dist: comfyui-workflow-templates-media-assets-01==0.1.48; extra == "all"
 Requires-Dist: comfyui-workflow-templates-media-assets-02==0.1.36; extra == "all"
-Requires-Dist: comfyui-workflow-templates-media-assets-03==0.1.18; extra == "all"
+Requires-Dist: comfyui-workflow-templates-media-assets-03==0.1.19; extra == "all"
 Requires-Dist: comfyui-workflow-templates-media-api==0.3.84; extra == "all"
 Requires-Dist: comfyui-workflow-templates-media-video==0.3.101; extra == "all"
 Requires-Dist: comfyui-workflow-templates-media-image==0.3.160; extra == "all"
@@ -46,6 +46,9 @@ Dynamic: license-file
 # workflow_templates
 
 This repo hosts the official ComfyUI **workflow templates** and **subgraph blueprints**.
+
+New to the process? Start with [docs/PROCESS.md](docs/PROCESS.md) — the end-to-end map, who can own
+which stage, and the definition of done. The step-by-step instructions are further down.
 
 ## Overview
 
@@ -526,19 +529,16 @@ For detailed instructions, see [scripts/I18N_GUIDE.md](scripts/I18N_GUIDE.md).
 4. Clone the fork to your system (if not a collaborator)
 5. Copy your new workflow and thumbnail(s) into the `templates` folder
 6. Add your changes to the `templates/index.json` file
-7. **Bump the version in the root `pyproject.toml`** ([example](https://github.com/Comfy-Org/workflow_templates/pull/32))
-8. Commit and push changes
-9. Create a PR on https://github.com/Comfy-Org/workflow_templates
+7. Commit and push changes
+8. Create a PR on https://github.com/Comfy-Org/workflow_templates
 
-Version bumping and package building are automated via CI/CD. Bumping the root `pyproject.toml` version automatically:
-- Detects which subpackages have changed since their last release
-- Bumps versions only for affected packages
-- Updates all dependency references
-- Builds and publishes packages to PyPI
+Do **not** bump the root `pyproject.toml` version for a template-only PR. CI regenerates the derived
+index files and commits them back to your PR, and merging publishes a GitHub Release only. A version
+bump is a deliberate release: change the root `pyproject.toml` version and add the `release` label to
+the PR, which regenerates the manifests, bumps the affected subpackages and publishes the wheels to
+PyPI. See [docs/PUBLISHING.md](docs/PUBLISHING.md).
 
 Here is the PR I made for the Wan template: https://github.com/Comfy-Org/workflow_templates/pull/16
-
-Once the PR is merged, if you followed step 6 correctly, a new version will be published to the [comfyui-workflow-templates PyPi package](https://pypi.org/project/comfyui-workflow-templates).
 
 ---
 

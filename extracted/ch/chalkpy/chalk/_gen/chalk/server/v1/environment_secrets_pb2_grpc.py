@@ -25,11 +25,6 @@ class EnvironmentSecretsServiceStub(object):
             request_serializer=chalk_dot_server_dot_v1_dot_environment__secrets__pb2.GetSecretValueRequest.SerializeToString,
             response_deserializer=chalk_dot_server_dot_v1_dot_environment__secrets__pb2.GetSecretValueResponse.FromString,
         )
-        self.GetAllSecretValues = channel.unary_unary(
-            "/chalk.server.v1.EnvironmentSecretsService/GetAllSecretValues",
-            request_serializer=chalk_dot_server_dot_v1_dot_environment__secrets__pb2.GetAllSecretValuesRequest.SerializeToString,
-            response_deserializer=chalk_dot_server_dot_v1_dot_environment__secrets__pb2.GetAllSecretValuesResponse.FromString,
-        )
         self.UpsertSecret = channel.unary_unary(
             "/chalk.server.v1.EnvironmentSecretsService/UpsertSecret",
             request_serializer=chalk_dot_server_dot_v1_dot_environment__secrets__pb2.UpsertSecretRequest.SerializeToString,
@@ -52,12 +47,6 @@ class EnvironmentSecretsServiceServicer(object):
         raise NotImplementedError("Method not implemented!")
 
     def GetSecretValue(self, request, context):
-        """Missing associated documentation comment in .proto file."""
-        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
-        context.set_details("Method not implemented!")
-        raise NotImplementedError("Method not implemented!")
-
-    def GetAllSecretValues(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details("Method not implemented!")
@@ -87,11 +76,6 @@ def add_EnvironmentSecretsServiceServicer_to_server(servicer, server):
             servicer.GetSecretValue,
             request_deserializer=chalk_dot_server_dot_v1_dot_environment__secrets__pb2.GetSecretValueRequest.FromString,
             response_serializer=chalk_dot_server_dot_v1_dot_environment__secrets__pb2.GetSecretValueResponse.SerializeToString,
-        ),
-        "GetAllSecretValues": grpc.unary_unary_rpc_method_handler(
-            servicer.GetAllSecretValues,
-            request_deserializer=chalk_dot_server_dot_v1_dot_environment__secrets__pb2.GetAllSecretValuesRequest.FromString,
-            response_serializer=chalk_dot_server_dot_v1_dot_environment__secrets__pb2.GetAllSecretValuesResponse.SerializeToString,
         ),
         "UpsertSecret": grpc.unary_unary_rpc_method_handler(
             servicer.UpsertSecret,
@@ -162,35 +146,6 @@ class EnvironmentSecretsService(object):
             "/chalk.server.v1.EnvironmentSecretsService/GetSecretValue",
             chalk_dot_server_dot_v1_dot_environment__secrets__pb2.GetSecretValueRequest.SerializeToString,
             chalk_dot_server_dot_v1_dot_environment__secrets__pb2.GetSecretValueResponse.FromString,
-            options,
-            channel_credentials,
-            insecure,
-            call_credentials,
-            compression,
-            wait_for_ready,
-            timeout,
-            metadata,
-        )
-
-    @staticmethod
-    def GetAllSecretValues(
-        request,
-        target,
-        options=(),
-        channel_credentials=None,
-        call_credentials=None,
-        insecure=False,
-        compression=None,
-        wait_for_ready=None,
-        timeout=None,
-        metadata=None,
-    ):
-        return grpc.experimental.unary_unary(
-            request,
-            target,
-            "/chalk.server.v1.EnvironmentSecretsService/GetAllSecretValues",
-            chalk_dot_server_dot_v1_dot_environment__secrets__pb2.GetAllSecretValuesRequest.SerializeToString,
-            chalk_dot_server_dot_v1_dot_environment__secrets__pb2.GetAllSecretValuesResponse.FromString,
             options,
             channel_credentials,
             insecure,

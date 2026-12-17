@@ -5,6 +5,7 @@ from collections.abc import Iterable, Iterator, Mapping, Sequence
 import contextlib
 import dataclasses
 import gc
+import json
 import logging
 import os
 import random
@@ -20,6 +21,7 @@ import warnings
 import jax
 import jax.extend.backend as jax_backend
 import pathwaysutils
+from pathwaysutils import tpu_utils
 from pathwaysutils.experimental.shared_pathways_service import gke_utils
 from pathwaysutils.experimental.shared_pathways_service import metrics_collector
 from pathwaysutils.experimental.shared_pathways_service import validators
@@ -36,6 +38,10 @@ PROXY_FILEPATH = os.path.join(
 # proxy YAML limits us to one proxy server pod per node. Consider alternative
 # networking configurations to allow multiple proxies per node if needed.
 PROXY_SERVER_PORT = 29_000
+
+# Maximum time in seconds to wait for the placement thread to stop during
+# cleanup, after its log stream has been terminated.
+_PLACEMENT_THREAD_JOIN_TIMEOUT_S = 5
 
 _JAX_PLATFORMS_KEY = "jax_platforms"
 _JAX_PLATFORM_PROXY = "proxy"
@@ -57,10 +63,21 @@ class ProxyOptions:
       proxy server.
     xla_flags: A list of XLA flags to pass to the proxy server.
     sidecar: Whether to use the worker sidecar or not.
+    metrics_regex: RE2 regular expression that selects the Pathways metrics
+      that the proxy server exports, or None to not export metrics.
+    metrics_endpoint: Optional OTLP endpoint of the collector that the proxy
+      server exports the metrics to.
   """
   use_insecure_credentials: bool = False
   xla_flags: list[str] = dataclasses.field(default_factory=list)
   sidecar: bool = False
+  metrics_regex: str | None = None
+  metrics_endpoint: str | None = None
+
+  def __post_init__(self):
+    validators.validate_metrics_options(
+        self.metrics_regex, self.metrics_endpoint
+    )
 
   @classmethod
   def from_list(cls, options: Iterable[str] | None) -> "ProxyOptions":
@@ -96,6 +113,57 @@ class ProxyOptions:
         xla_flags=xla_flags,
         sidecar=use_sidecar,
     )
+
+
+def _yaml_quote(value: str) -> str:
+  """Returns `value` as a double-quoted YAML scalar on a single line.
+
+  JSON strings are valid YAML double-quoted scalars. With `ensure_ascii`,
+  `json.dumps` escapes all control and non-ASCII characters (e.g., carriage
+  returns), so the value can't break the line or the document structure.
+  Callers must pass ASCII values (see `validators.validate_metrics_options`):
+  `json.dumps` escapes code points above U+FFFF as UTF-16 surrogate pairs,
+  which YAML parsers don't combine.
+
+  Args:
+    value: The string to quote.
+  """
+  return json.dumps(value, ensure_ascii=True)
+
+
+def _metrics_env_str(metrics_endpoint: str | None) -> str:
+  """Returns the proxy container env entries for exporting metrics.
+
+  Mirrors `PathwaysJobSet.with_metrics`: identifies the metrics source through
+  `OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES`, and optionally sets the
+  collector endpoint through `OTEL_EXPORTER_OTLP_ENDPOINT`.
+
+  Args:
+    metrics_endpoint: Optional OTLP endpoint of the collector.
+  """
+  # Kubernetes expands $(K8S_POD_NAME) and $(K8S_POD_UID) only in the variables
+  # after them, so OTEL_RESOURCE_ATTRIBUTES comes after them.
+  env_str = (
+      "        - name: OTEL_SERVICE_NAME\n"
+      "          value: pathways-proxy\n"
+      "        - name: K8S_POD_NAME\n"
+      "          valueFrom:\n"
+      "            fieldRef:\n"
+      "              fieldPath: metadata.name\n"
+      "        - name: K8S_POD_UID\n"
+      "          valueFrom:\n"
+      "            fieldRef:\n"
+      "              fieldPath: metadata.uid\n"
+      "        - name: OTEL_RESOURCE_ATTRIBUTES\n"
+      "          value:"
+      ' "k8s.pod.name=$(K8S_POD_NAME),k8s.pod.uid=$(K8S_POD_UID)"\n'
+  )
+  if metrics_endpoint is not None:
+    env_str += (
+        "        - name: OTEL_EXPORTER_OTLP_ENDPOINT\n"
+        f"          value: {_yaml_quote(metrics_endpoint)}\n"
+    )
+  return env_str
 
 
 def _deploy_pathways_proxy_server(
@@ -154,6 +222,17 @@ def _deploy_pathways_proxy_server(
   if proxy_options.sidecar:
     proxy_args_str += "\n        - --sidecar_name=external"
 
+  # Validate again: the fields may have changed since __post_init__, and
+  # _yaml_quote needs ASCII values.
+  validators.validate_metrics_options(
+      proxy_options.metrics_regex, proxy_options.metrics_endpoint
+  )
+  if proxy_options.metrics_regex is not None:
+    proxy_args_str += "\n        - " + _yaml_quote(
+        f"--metrics_regex={proxy_options.metrics_regex}"
+    )
+    proxy_env_str += _metrics_env_str(proxy_options.metrics_endpoint)
+
   escaped_proxy_server_image = (
       proxy_server_image.replace("\\", "\\\\")
       .replace('"', '\\"')
@@ -185,8 +264,22 @@ def _wait_for_placement(
     metrics_collector_inst: Any = None,
     start_time: float | None = None,
     total_chips: int = 0,
+    placement_complete: threading.Event | None = None,
 ) -> None:
-  """Waits for the placement to be complete by checking proxy logs."""
+  """Waits for the placement to be complete by checking proxy logs.
+
+  Args:
+    log_process: The process streaming the proxy pod logs.
+    num_slices: The number of slices to wait for.
+    metrics_collector_inst: The metrics collector to report placement to.
+    start_time: The time at which the capacity request started.
+    total_chips: The total number of chips requested.
+    placement_complete: If given, set once all slices are placed and the
+      placement metrics are recorded.
+
+  Raises:
+    RuntimeError: If the log streaming process has no stdout.
+  """
   _logger.info("Streaming proxy logs until the placement is complete...")
   keywords = [
       "placement",
@@ -221,12 +314,15 @@ def _wait_for_placement(
         )
       else:
         _logger.info("TPU placement for %d slice(s) complete!", num_slices)
+        metrics_collector_inst.record_user_waiting(False)
         metrics_collector_inst.record_active_user(True)
         metrics_collector_inst.record_capacity_in_use(total_chips)
         if start_time:
           duration = time.time() - start_time
           metrics_collector_inst.record_assignment_time(duration)
           metrics_collector_inst.record_successful_request()
+        if placement_complete is not None:
+          placement_complete.set()
         break
 
 
@@ -262,6 +358,7 @@ class _ISCPathways:
     metrics_collector: The metrics collector instance if enabled.
     start_time: The start time of the TPU assignment.
     total_chips: The total number of TPU chips expected across all instances.
+    placement_complete: Set once all TPU slices are placed.
   """
 
   def __init__(
@@ -290,6 +387,7 @@ class _ISCPathways:
     self.proxy_pod_name: str = ""
     self._port_forward_process = None
     self._log_process = None
+    self._placement_thread: threading.Thread | None = None
     self._proxy_port = None
     self.proxy_server_image = proxy_server_image
     self.proxy_options = proxy_options or ProxyOptions()
@@ -311,6 +409,7 @@ class _ISCPathways:
     self._old_jax_backend_target_config = None
     self.total_chips = self._get_total_chips()
     self._proxy_deployed = False
+    self.placement_complete = threading.Event()
     self._cleaned_up = False
     self._cleanup_lock = threading.Lock()
     self._original_signal_handlers: dict[signal.Signals, Any] = {}
@@ -371,14 +470,38 @@ class _ISCPathways:
     """Calculates total chips from expected_tpu_instances."""
     total_chips = 0
     for tpu_type, count in self.expected_tpu_instances.items():
-      parts = tpu_type.split(":")
-      topology = parts[1]
-      dimensions = [int(d) for d in topology.split("x")]
-      chips_per_instance = 1
-      for d in dimensions:
-        chips_per_instance *= d
-      total_chips += chips_per_instance * count
+      _, topology = tpu_type.split(":", 1)
+      total_chips += tpu_utils.parse_topology(topology) * count
     return total_chips
+
+  @property
+  def proxy_job_name(self) -> str:
+    """The name of the GKE job that runs this session's Pathways proxy."""
+    return self._proxy_job_name
+
+  @property
+  def proxy_port(self) -> int | None:
+    """The local port forwarded to the proxy, or None if not connected."""
+    return self._proxy_port
+
+  @property
+  def backend_target(self) -> str | None:
+    """The JAX backend target (`grpc://127.0.0.1:<port>`), or None."""
+    if self._proxy_port is None:
+      return None
+    return f"{_JAX_BACKEND_TARGET_HOSTNAME}:{self._proxy_port}"
+
+  def is_alive(self) -> bool:
+    """Returns True if the session is connected and port forwarding is running.
+
+    Long-lived callers that keep one session open across many workloads can use
+    this to detect a dropped port-forward (e.g. after the proxy pod restarts)
+    and reconnect.
+    """
+    return (
+        self._port_forward_process is not None
+        and self._port_forward_process.poll() is None
+    )
 
   def __enter__(self):
     """Enters the context manager, ensuring cluster exists."""
@@ -503,6 +626,15 @@ class _ISCPathways:
         finally:
           self._log_process = None
 
+      # Ending the log stream stops `_wait_for_placement`. Wait for it so that
+      # it cannot record placement metrics after the final ones below.
+      if (
+          self._placement_thread is not None
+          and self._placement_thread is not threading.current_thread()
+      ):
+        self._placement_thread.join(timeout=_PLACEMENT_THREAD_JOIN_TIMEOUT_S)
+      self._record_final_metrics()
+
       # Delete the proxy GKE job.
       if self._proxy_job_name and self._proxy_deployed:
         _logger.info("Deleting Pathways proxy...")
@@ -525,6 +657,23 @@ class _ISCPathways:
           _JAX_BACKEND_TARGET_KEY, self._old_jax_backend_target_config
       )
       _logger.info("JAX variables restored.")
+
+      # Send the buffered metrics last, since this can wait for the Cloud
+      # Monitoring sampling window and should not delay releasing resources.
+      self.metrics_collector.close()
+
+  def _record_final_metrics(self) -> None:
+    """Records the metric values for the end of this session.
+
+    Gauges keep their last value until the time series goes stale, so reset
+    the ones that this session set to a non-zero value.
+    """
+    if self.placement_complete.is_set():
+      self.metrics_collector.record_active_user(False)
+      self.metrics_collector.record_capacity_in_use(0)
+    elif self._proxy_deployed:
+      # The user was waiting for capacity and never got it.
+      self.metrics_collector.record_user_waiting(False)
 
 
 def _get_username() -> str:
@@ -556,6 +705,8 @@ def connect(
     proxy_options: Sequence[str] | None = None,
     collect_service_metrics: bool = False,
     proxy_ready_timeout: int = gke_utils.DEFAULT_POD_READY_TIMEOUT_S,
+    metrics_regex: str | None = None,
+    metrics_endpoint: str | None = None,
 ) -> Iterator["_ISCPathways"]:
   """Connects to a Pathways server if the cluster exists. If not, creates it.
 
@@ -580,6 +731,20 @@ def connect(
     proxy_ready_timeout: The maximum time in seconds to wait for the proxy pod
       to become ready. This includes the time the cluster autoscaler needs to
       add a node when no existing node has room for the proxy pod.
+    metrics_regex: If set, the proxy exports the Pathways metrics whose public
+      names (e.g., `pathways_pipe_message_latency_milliseconds`) contain a
+      match of this RE2 regular expression (e.g.,
+      `"compilation|chip_seconds|errors"`, or `"."` for all of them) over
+      OTLP/gRPC, like `PathwaysJobSet.with_metrics`. By default, it pushes them
+      to the Google-Built OpenTelemetry Collector at
+      `http://opentelemetry-collector.opentelemetry.svc.cluster.local:4317`,
+      which writes them to Cloud Monitoring. Also sets `OTEL_SERVICE_NAME` and
+      `OTEL_RESOURCE_ATTRIBUTES` on the proxy to identify where the metrics
+      come from. Requires Pathways images built on or after 2026-12-04.
+    metrics_endpoint: Optional OTLP endpoint of another collector, an
+      `http://` or `https://` URL (e.g.,
+      `"http://my-collector.monitoring:4317"`). Sets
+      `OTEL_EXPORTER_OTLP_ENDPOINT` on the proxy. Requires `metrics_regex`.
 
   Yields:
     The Pathways manager.
@@ -596,6 +761,7 @@ def connect(
   validators.validate_pathways_service(pathways_service)
   validators.validate_tpu_instances(expected_tpu_instances)
   validators.validate_proxy_options(proxy_options)
+  validators.validate_metrics_options(metrics_regex, metrics_endpoint)
   gke_utils.ensure_cluster_credentials(
       cluster=cluster, project=project, location=region
   )
@@ -619,7 +785,11 @@ def connect(
     )
   proxy_server_image = compatible_proxy_image
 
-  proxy_options_obj = ProxyOptions.from_list(proxy_options)
+  proxy_options_obj = dataclasses.replace(
+      ProxyOptions.from_list(proxy_options),
+      metrics_regex=metrics_regex,
+      metrics_endpoint=metrics_endpoint,
+  )
   if sidecar_image:
     jobset_name = gke_utils.extract_jobset_name(pathways_service)
     _, sidecar_versions = gke_utils.get_sidecar_versions(
@@ -669,10 +839,12 @@ def connect(
               t.metrics_collector,
               t.start_time,
               t.total_chips,
+              t.placement_complete,
           ),
           daemon=True,
       )
       placement_thread.start()
+      t._placement_thread = placement_thread  # pylint: disable=protected-access
     else:
       _logger.warning(
           "proxy_pod_name not set on _ISCPathways instance, skipping background"

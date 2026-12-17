@@ -39,7 +39,11 @@ from tabpfn.settings import settings
 from tabpfn.utils import as_tensor_to_read, get_autocast_context
 
 if TYPE_CHECKING:
-    from tabpfn.architectures.interface import Architecture, PerformanceOptions
+    from tabpfn.architectures.interface import (
+        Architecture,
+        AttentionReadout,
+        PerformanceOptions,
+    )
     from tabpfn.architectures.kv_cache import KVCache
     from tabpfn.preprocessing import EnsembleConfig
     from tabpfn.preprocessing.ensemble import (
@@ -98,8 +102,13 @@ def _model_forward_kwargs(
     task_type: str,
     estimator_ids: list[int],
     additional_model_input: Any,
+    attention_readout: AttentionReadout | None = None,
 ) -> dict[str, Any]:
-    """Return the metadata arguments accepted by the architecture."""
+    """Return the metadata arguments accepted by the architecture.
+
+    ``attention_readout`` is passed as a forward argument, never set on the shared
+    model, so concurrent calls on one fitted estimator do not see each other's.
+    """
     parameters = _forward_parameters(model)
     kwargs: dict[str, Any] = {}
     if "task_type" in parameters:
@@ -108,6 +117,8 @@ def _model_forward_kwargs(
         kwargs["estimator_ids"] = estimator_ids
     if additional_model_input is not None:
         kwargs["additional_input"] = additional_model_input
+    if attention_readout is not None:
+        kwargs["attention_readout"] = attention_readout
     return kwargs
 
 
@@ -176,7 +187,7 @@ def _prepare_member_inputs(
     """
     X, y = _prepare_model_inputs(
         device,
-        force_inference_dtype,
+        _preprocessing_dtype(force_inference_dtype),
         member.X_train,
         X_test,
         member.y_train,
@@ -195,9 +206,23 @@ def _prepare_member_inputs(
         compute_device=device,
     )
     if force_inference_dtype is not None:
-        # A step may compute and return float32 under a lower precision.
         X = X.type(force_inference_dtype)
+        y = y.type(force_inference_dtype)
     return X, y, feature_schema.indices_for(FeatureModality.CATEGORICAL)
+
+
+def _preprocessing_dtype(force_inference_dtype: torch.dtype | None) -> torch.dtype:
+    """The dtype the GPU preprocessing reads the rows in.
+
+    bfloat16 rows go in as float32: bfloat16 keeps only 8 significant bits, and
+    numpy, which the row-hashing step uses, has no bfloat16. float16 rows stay
+    float16: a feature too large for float16 turns NaN in its preprocessing, which
+    the model imputes, but preprocessed in float32 it reaches the model finite and
+    overflows its float16 forward.
+    """
+    if force_inference_dtype in (None, torch.bfloat16):
+        return torch.float32
+    return force_inference_dtype
 
 
 def _member_rows(
@@ -708,6 +733,7 @@ class InferenceEngineOnDemand(MultiDeviceInferenceEngine):
         autocast: bool,
         task_type: str,
         only_return_standard_out: bool = True,
+        attention_readout: AttentionReadout | None = None,
     ) -> Iterator[tuple[torch.Tensor | dict, EnsembleConfig]]:
         devices = self.get_devices()
         save_peak_mem = should_save_peak_mem(
@@ -765,6 +791,7 @@ class InferenceEngineOnDemand(MultiDeviceInferenceEngine):
                         X_tests=[em.transform_X_test(X) for em in members],
                         autocast=autocast,
                         only_return_standard_out=only_return_standard_out,
+                        attention_readout=attention_readout,
                         save_peak_mem=save_peak_mem,
                         task_type=task_type,
                     )
@@ -799,6 +826,7 @@ class InferenceEngineOnDemand(MultiDeviceInferenceEngine):
         only_return_standard_out: bool,
         save_peak_mem: bool,
         task_type: str,
+        attention_readout: AttentionReadout | None = None,
     ) -> _MemberOutputs:
         """Run the members' forward passes on the given device, batched when possible.
 
@@ -819,6 +847,7 @@ class InferenceEngineOnDemand(MultiDeviceInferenceEngine):
             task_type=task_type,
             sample_weight_mode=self.ensemble_preprocessor.sample_weight_mode,
             additional_model_input=self.ensemble_preprocessor.additional_model_input,
+            attention_readout=attention_readout,
         )
 
 
@@ -1043,6 +1072,7 @@ class InferenceEngineCachePreprocessing(MultiDeviceInferenceEngine):
         autocast: bool,
         task_type: str,
         only_return_standard_out: bool = True,
+        attention_readout: AttentionReadout | None = None,
     ) -> Iterator[tuple[torch.Tensor | dict, EnsembleConfig]]:
         devices = self.get_devices()
 
@@ -1086,6 +1116,7 @@ class InferenceEngineCachePreprocessing(MultiDeviceInferenceEngine):
                 X_tests=[_transform_X_test(members[i]) for i in group],
                 autocast=autocast,
                 only_return_standard_out=only_return_standard_out,
+                attention_readout=attention_readout,
                 save_peak_mem=save_peak_mem,
                 task_type=task_type,
             )
@@ -1122,6 +1153,7 @@ class InferenceEngineCachePreprocessing(MultiDeviceInferenceEngine):
         only_return_standard_out: bool,
         save_peak_mem: bool,
         task_type: str,
+        attention_readout: AttentionReadout | None = None,
     ) -> _MemberOutputs:
         """Run the members' forward passes on the given device, batched when possible.
 
@@ -1142,6 +1174,7 @@ class InferenceEngineCachePreprocessing(MultiDeviceInferenceEngine):
             task_type=task_type,
             sample_weight_mode=self.ensemble_preprocessor.sample_weight_mode,
             additional_model_input=self.ensemble_preprocessor.additional_model_input,
+            attention_readout=attention_readout,
         )
 
     @override
@@ -1632,6 +1665,7 @@ class InferenceEngineExplicitKVCache(MultiDeviceInferenceEngine):
         autocast: bool,
         task_type: str,
         only_return_standard_out: bool = True,
+        attention_readout: AttentionReadout | None = None,
     ) -> Iterator[tuple[torch.Tensor | dict, EnsembleConfig]]:
         devices = self.get_devices()
 
@@ -1657,6 +1691,7 @@ class InferenceEngineExplicitKVCache(MultiDeviceInferenceEngine):
                 X_tests=[members[i].transform_X_test(X) for i in group],
                 autocast=autocast,
                 only_return_standard_out=only_return_standard_out,
+                attention_readout=attention_readout,
                 save_peak_mem=save_peak_mem,
                 task_type=task_type,
             )
@@ -1692,6 +1727,7 @@ class InferenceEngineExplicitKVCache(MultiDeviceInferenceEngine):
         only_return_standard_out: bool,
         save_peak_mem: bool,
         task_type: str,
+        attention_readout: AttentionReadout | None = None,
     ) -> _MemberOutputs:
         """Predict the test rows of the members sharing ``kv_caches[cache_index]``.
 
@@ -1706,7 +1742,7 @@ class InferenceEngineExplicitKVCache(MultiDeviceInferenceEngine):
         """
         members = [self.ensemble_members[i] for i in self.cache_groups[cache_index]]
         model = self.model_caches[members[0].config._model_index].get(device)
-        dtype = self.force_inference_dtype or torch.float32
+        dtype = _preprocessing_dtype(self.force_inference_dtype)
 
         xs: list[torch.Tensor] = []
         ys: list[torch.Tensor] = []
@@ -1726,9 +1762,6 @@ class InferenceEngineExplicitKVCache(MultiDeviceInferenceEngine):
                 use_fitted_cache=True,
                 feature_schema=member.feature_schema,
             )
-            # Cast post-preproc tensors back to force_inference_dtype if set —
-            # GPU preprocessing may emit fp32 internally (SVD/quantile for
-            # numerical stability) even under a fp16 run.
             if self.force_inference_dtype is not None:
                 X_test_tensor = X_test_tensor.type(self.force_inference_dtype)
                 y_train = y_train.type(self.force_inference_dtype)
@@ -1756,6 +1789,7 @@ class InferenceEngineExplicitKVCache(MultiDeviceInferenceEngine):
             task_type,
             [member.config.estimator_id for member in members],
             self.ensemble_preprocessor.additional_model_input,
+            attention_readout,
         )
         row_weight_kwargs = _row_weight_kwargs(
             members, self.ensemble_preprocessor.sample_weight_mode, X.device, X.dtype
@@ -1849,7 +1883,7 @@ def _concat_test_chunks(
     """Reassemble the outputs of a forward that was run in test-row chunks."""
     if not isinstance(outputs[0], dict):
         return torch.cat(outputs)  # type: ignore[arg-type]
-    concat_keys = {"standard", "test_embeddings"}
+    concat_keys = {"standard", "test_embeddings", "attention_readout"}
     shared_keys = {"train_embeddings"}
     unexpected = outputs[0].keys() - concat_keys - shared_keys
     if unexpected:
@@ -1879,6 +1913,7 @@ def _call_model_on_members(  # noqa: PLR0913
     task_type: str,
     sample_weight_mode: str | None,
     additional_model_input: Any,
+    attention_readout: AttentionReadout | None = None,
 ) -> _MemberOutputs:
     """Forward the members, which share a model, from their train and test rows.
 
@@ -1927,6 +1962,7 @@ def _call_model_on_members(  # noqa: PLR0913
             task_type,
             [members[i].config.estimator_id for i in positions],
             additional_model_input,
+            attention_readout,
         )
         with (
             get_autocast_context(device, enabled=autocast),
@@ -2023,7 +2059,7 @@ def _model_input_device(
     """
     if "x_host" not in _forward_parameters(model) or device.type == "cpu":
         return device
-    dtype = force_inference_dtype if force_inference_dtype else torch.float32
+    dtype = _preprocessing_dtype(force_inference_dtype)
     num_columns = X_train.shape[1] if len(X_train) else X_test.shape[1]
     nbytes = (len(X_train) + len(X_test)) * num_columns * dtype.itemsize
     if nbytes >= settings.tabpfn.host_model_input_min_bytes:

@@ -6,4 +6,6 @@ export const getLoad3dSceneRevision = window.comfyAPI.useLoad3d.getLoad3dSceneRe
 export const isLoad3dSceneDirty = window.comfyAPI.useLoad3d.isLoad3dSceneDirty;
 export const getLoad3dOutputCache = window.comfyAPI.useLoad3d.getLoad3dOutputCache;
 export const setLoad3dOutputCache = window.comfyAPI.useLoad3d.setLoad3dOutputCache;
+export const waitForLoad3d = window.comfyAPI.useLoad3d.waitForLoad3d;
+export const onLoad3dReady = window.comfyAPI.useLoad3d.onLoad3dReady;
 export const useLoad3d = window.comfyAPI.useLoad3d.useLoad3d;

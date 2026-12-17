@@ -5,6 +5,7 @@ import polars as pl
 import polars.selectors as cs
 import pytest
 import statsmodels.formula.api as smf
+from scipy.stats import t as student_t
 from sklearn.linear_model import ElasticNet, Ridge
 from statsmodels.regression.rolling import RollingOLS
 
@@ -42,13 +43,33 @@ def _make_data(
     if add_missing:
 
         def insert_nulls(val):
-            return None if rng.random() < 0.1 else val
+            return None if rng.random() < 0.1 else float(val)
 
         columns = missing_columns or df.columns
         df = df.with_columns(
             *(pl.col(c).map_elements(insert_nulls, return_dtype=pl.Float64) for c in columns)
         )
     return df
+
+
+@pytest.mark.parametrize("rcond", [1e-6, 1e-12])
+def test_svd_rank_deficient_cutoff(rcond):
+    # Duplicate columns require a minimum-norm solution. The smaller singular
+    # value should survive only the lower cutoff.
+    x = np.array([[1.0, 1.0, 0.0], [0.0, 0.0, 1e-8], [0.0, 0.0, 0.0]])
+    y = np.array([4.0, 3e-8, 0.0])
+    df = pl.DataFrame({"a": x[:, 0], "b": x[:, 1], "c": x[:, 2], "y": y})
+    coefficients = (
+        df.select(
+            pl.col("y").least_squares.ols(
+                "a", "b", "c", mode="coefficients", solve_method="svd", rcond=rcond
+            )
+        )
+        .to_series()
+        .struct.unnest()
+    )
+    expected = np.linalg.lstsq(x, y, rcond=rcond)[0]
+    np.testing.assert_allclose(coefficients.select("a", "b", "c").row(0), expected, atol=1e-10)
 
 
 @pytest.mark.parametrize("solve_method", ("qr", "svd", "chol", "lu", None))
@@ -69,7 +90,7 @@ def test_ols(solve_method: SolveMethod):
         for _ in range(1_000):
             x, y = df.select("x1", "x2").to_numpy(), df.select("y").to_numpy().flatten()
             coef = np.linalg.lstsq(x, y, rcond=None)[0]
-            df = df.with_columns(predictions2=pl.lit(x @ coef).flatten())
+            df = df.with_columns(predictions2=pl.lit(x @ coef))
     assert np.allclose(df["predictions"], df["predictions2"], atol=1.0e-4, rtol=1.0e-4)
 
 
@@ -274,8 +295,7 @@ def test_fit_wide(n_features: int):
     df = _make_data(n_samples=10, n_features=n_features, scale=1.0e-4)
     features = [pl.col(f) for f in df.columns if f.startswith("x")]
     df = df.with_columns(
-        # for p > k: OLS implementation will automatically use LAPACK SVD which should handle
-        # over-determined problems
+        # OLS uses SVD for underdetermined systems.
         pl.col("y").least_squares.ols(*features, mode="coefficients").alias("coef_ols"),
         # p >> k, cholesky of X.T @ X may fail: ridge will gracefully
         # fall back to LU with partial pivoting - which should handle over-determined problems
@@ -348,9 +368,9 @@ def test_fit_multi_collinear(n_features: int, solve_method: str):
     coef_expected = np.linalg.lstsq(x, y, rcond=1.0e-16)[0]  # similar to -1 (machine precision)
 
     if solve_method == "svd":
-        assert np.allclose(
-            coef, coef_expected, rtol=1.0e-2, atol=1.0e-2
-        ), f"norm coef={np.linalg.norm(coef)}, norm expected: {np.linalg.norm(coef_expected)}"
+        assert np.allclose(coef, coef_expected, rtol=1.0e-2, atol=1.0e-2), (
+            f"norm coef={np.linalg.norm(coef)}, norm expected: {np.linalg.norm(coef_expected)}"
+        )
         assert np.allclose(x @ coef, x @ coef_expected, rtol=1.0e-4, atol=1.0e-4)
     else:
         assert ~np.isnan(coef).any()
@@ -635,7 +655,7 @@ def test_recursive_least_squares():
     rng = np.random.default_rng(0)
 
     def insert_nulls(val):
-        return None if rng.random() < 0.1 else val
+        return None if rng.random() < 0.1 else float(val)
 
     df = df.with_columns(
         *(pl.col(c).map_elements(insert_nulls, return_dtype=pl.Float64) for c in df.columns)
@@ -772,6 +792,341 @@ def test_rolling_least_squares(window_size: int, min_periods: int, use_woodbury:
     )
 
 
+def _window_residuals_expected(
+    df: pl.DataFrame,
+    *,
+    window_size: int,
+    feature_columns: Tuple[str, ...],
+    add_intercept: bool = False,
+):
+    regression_columns = ["y", *feature_columns]
+    is_valid = df.select(
+        pl.all_horizontal(pl.col(regression_columns).is_not_null()).alias("_is_valid")
+    )["_is_valid"].to_list()
+    y = np.array(df["y"].to_list(), dtype=float)
+    x = np.column_stack([np.array(df[column].to_list(), dtype=float) for column in feature_columns])
+    if add_intercept:
+        x = np.column_stack([x, np.ones(len(df))])
+
+    expected = [None] * len(df)
+    for end in range(window_size - 1, len(df)):
+        start = end + 1 - window_size
+        if not all(is_valid[start : end + 1]):
+            continue
+        x_window = x[start : end + 1]
+        y_window = y[start : end + 1]
+        beta = np.linalg.lstsq(x_window, y_window, rcond=None)[0]
+        expected[end] = y_window - x_window @ beta
+    return expected
+
+
+def _assert_window_residuals_match(actual, expected, window_size: int):
+    assert len(actual) == len(expected)
+    for index in range(len(actual)):
+        actual_window = actual[index]
+        expected_window = expected[index]
+        if expected_window is None:
+            assert actual_window is None, f"expected row {index} to be null"
+        else:
+            assert actual_window is not None, f"expected row {index} to contain residuals"
+            assert len(actual_window) == window_size
+            assert np.allclose(actual_window, expected_window, rtol=1.0e-10, atol=1.0e-10)
+
+
+def test_rolling_window_residuals_exact_vectors():
+    window_size = 4
+    df = pl.DataFrame(
+        {
+            "y": [1.0, 2.5, 0.7, 4.2, 3.8, 7.1, 6.4, 9.9, 13.2, 11.7],
+            "x1": [0.0, 1.0, 2.0, 3.0, 5.0, 8.0, 13.0, 21.0, 34.0, 55.0],
+            "x2": [1.0, 0.0, 1.0, 0.0, 1.5, 0.5, 2.0, 1.0, 3.0, 2.5],
+        }
+    )
+
+    actual = df.select(
+        pl.col("y")
+        .least_squares.rolling_ols(
+            "x1",
+            "x2",
+            window_size=window_size,
+            min_periods=window_size,
+            null_policy="ignore",
+            mode="window_residuals",
+        )
+        .alias("window_residuals")
+    )["window_residuals"]
+
+    assert actual.dtype == pl.List(pl.Float64)
+    expected = _window_residuals_expected(df, window_size=window_size, feature_columns=("x1", "x2"))
+    _assert_window_residuals_match(actual.to_list(), expected, window_size)
+
+
+def test_rolling_window_residuals_intercept():
+    window_size = 4
+    df = pl.DataFrame(
+        {
+            "y": [3.0, 2.0, 5.5, 4.1, 8.2, 7.4, 9.3, 12.0, 10.8, 15.1],
+            "x1": [-2.0, -1.0, 0.5, 1.5, 2.5, 4.0, 6.5, 7.5, 9.0, 11.0],
+            "x2": [4.0, 1.0, 3.0, 2.0, 5.0, 4.5, 8.0, 7.0, 9.5, 11.0],
+        }
+    )
+
+    actual = df.select(
+        pl.col("y")
+        .least_squares.rolling_ols(
+            "x1",
+            "x2",
+            add_intercept=True,
+            window_size=window_size,
+            min_periods=window_size,
+            null_policy="ignore",
+            mode="window_residuals",
+        )
+        .alias("window_residuals")
+    )["window_residuals"]
+
+    expected = _window_residuals_expected(
+        df,
+        window_size=window_size,
+        feature_columns=("x1", "x2"),
+        add_intercept=True,
+    )
+    _assert_window_residuals_match(actual.to_list(), expected, window_size)
+
+
+def test_rolling_window_residuals_over_groups():
+    window_size = 4
+    df = pl.DataFrame(
+        {
+            "group": ["a"] * 6 + ["b"] * 6,
+            "y": [1.0, 2.0, 1.4, 4.2, 3.6, 5.0, 10.0, 8.5, 11.2, 13.4, 12.1, 15.8],
+            "x1": [0.0, 1.0, 2.0, 4.0, 7.0, 11.0, -3.0, -1.0, 0.0, 2.0, 5.0, 9.0],
+            "x2": [1.0, 0.5, 1.5, 2.5, 4.0, 5.5, 3.0, 2.0, 4.5, 5.0, 7.0, 8.5],
+        }
+    )
+
+    out = df.with_columns(
+        pl.col("y")
+        .least_squares.rolling_ols(
+            "x1",
+            "x2",
+            add_intercept=True,
+            window_size=window_size,
+            min_periods=window_size,
+            null_policy="ignore",
+            mode="window_residuals",
+        )
+        .over("group")
+        .alias("window_residuals")
+    )
+
+    assert out.height == df.height
+    assert out["window_residuals"].dtype == pl.List(pl.Float64)
+    for group in ("a", "b"):
+        group_df = df.filter(pl.col("group") == group)
+        group_out = out.filter(pl.col("group") == group)
+        expected = _window_residuals_expected(
+            group_df,
+            window_size=window_size,
+            feature_columns=("x1", "x2"),
+            add_intercept=True,
+        )
+        _assert_window_residuals_match(
+            group_out["window_residuals"].to_list(), expected, window_size
+        )
+
+
+def test_rolling_window_residuals_drop_window_nulls():
+    window_size = 4
+    df = pl.DataFrame(
+        {
+            "group": ["a"] * 7 + ["b"] * 6,
+            "y": [1.0, 2.0, None, 4.2, 3.6, 5.0, 6.1, 10.0, 8.5, 11.2, 13.4, 12.1, 15.8],
+            "x1": [0.0, 1.0, 2.0, 4.0, 7.0, 11.0, 16.0, -3.0, -1.0, 0.0, 2.0, 5.0, 9.0],
+            "x2": [1.0, 0.5, 1.5, 2.5, 4.0, 5.5, 7.0, 3.0, 2.0, 4.5, 5.0, 7.0, 8.5],
+        }
+    )
+
+    out = df.with_columns(
+        pl.col("y")
+        .least_squares.rolling_ols(
+            "x1",
+            "x2",
+            add_intercept=True,
+            window_size=window_size,
+            min_periods=window_size,
+            null_policy="drop_window",
+            mode="window_residuals",
+        )
+        .over("group")
+        .alias("window_residuals")
+    )
+
+    assert out["window_residuals"].dtype == pl.List(pl.Float64)
+    assert [
+        None if residuals is None else len(residuals)
+        for residuals in out["window_residuals"].to_list()
+    ] == [None, None, None, None, None, None, 4, None, None, None, 4, 4, 4]
+
+    for group in ("a", "b"):
+        group_df = df.filter(pl.col("group") == group)
+        group_out = out.filter(pl.col("group") == group)
+        expected = _window_residuals_expected(
+            group_df,
+            window_size=window_size,
+            feature_columns=("x1", "x2"),
+            add_intercept=True,
+        )
+        _assert_window_residuals_match(
+            group_out["window_residuals"].to_list(), expected, window_size
+        )
+
+
+def test_rolling_window_residuals_drop_window_all_null_group_dtype():
+    df = pl.DataFrame(
+        {
+            "group": ["a"] * 4 + ["b"] * 4,
+            "y": [None, 2.0, 3.0, 4.0, 10.0, 8.5, 11.2, 13.4],
+            "x1": [0.0, 1.0, 2.0, 4.0, -3.0, -1.0, 0.0, 2.0],
+            "x2": [1.0, 0.5, 1.5, 2.5, 3.0, 2.0, 4.5, 5.0],
+        }
+    )
+
+    out = df.with_columns(
+        pl.col("y")
+        .least_squares.rolling_ols(
+            "x1",
+            "x2",
+            add_intercept=True,
+            window_size=4,
+            min_periods=4,
+            null_policy="drop_window",
+            mode="window_residuals",
+        )
+        .over("group")
+        .alias("window_residuals")
+    )
+
+    assert out["window_residuals"].dtype == pl.List(pl.Float64)
+    assert out.filter(pl.col("group") == "a")["window_residuals"].to_list() == [
+        None,
+        None,
+        None,
+        None,
+    ]
+
+
+def test_rolling_ols_existing_modes_unchanged():
+    window_size = 4
+    df = pl.DataFrame(
+        {
+            "y": [1.0, 2.5, 0.7, 4.2, 3.8, 7.1, 6.4, 9.9, 13.2, 11.7],
+            "x1": [0.0, 1.0, 2.0, 3.0, 5.0, 8.0, 13.0, 21.0, 34.0, 55.0],
+            "x2": [1.0, 0.0, 1.0, 0.0, 1.5, 0.5, 2.0, 1.0, 3.0, 2.5],
+        }
+    )
+
+    predictions = df.select(
+        pl.col("y")
+        .least_squares.rolling_ols(
+            "x1",
+            "x2",
+            window_size=window_size,
+            min_periods=window_size,
+            null_policy="ignore",
+            mode="predictions",
+        )
+        .alias("predictions")
+    )["predictions"]
+    residuals = df.select(
+        pl.col("y")
+        .least_squares.rolling_ols(
+            "x1",
+            "x2",
+            window_size=window_size,
+            min_periods=window_size,
+            null_policy="ignore",
+            mode="residuals",
+        )
+        .alias("residuals")
+    )["residuals"]
+    coefficients = (
+        df.select(
+            pl.col("y")
+            .least_squares.rolling_ols(
+                "x1",
+                "x2",
+                window_size=window_size,
+                min_periods=window_size,
+                null_policy="ignore",
+                mode="coefficients",
+            )
+            .alias("coefficients")
+        )
+        .unnest("coefficients")
+        .to_numpy()
+    )
+
+    y = df["y"].to_numpy()
+    x = df.select("x1", "x2").to_numpy()
+    expected_predictions = np.full(len(df), np.nan)
+    expected_residuals = np.full(len(df), np.nan)
+    expected_coefficients = np.full((len(df), 2), np.nan)
+    for end in range(window_size - 1, len(df)):
+        start = end + 1 - window_size
+        beta = np.linalg.lstsq(x[start : end + 1], y[start : end + 1], rcond=None)[0]
+        expected_coefficients[end] = beta
+        expected_predictions[end] = x[end] @ beta
+        expected_residuals[end] = y[end] - expected_predictions[end]
+
+    assert predictions.dtype == pl.Float64
+    assert residuals.dtype == pl.Float64
+    assert np.allclose(predictions.to_numpy(), expected_predictions, equal_nan=True)
+    assert np.allclose(residuals.to_numpy(), expected_residuals, equal_nan=True)
+    assert np.allclose(coefficients, expected_coefficients, equal_nan=True)
+
+
+def test_rolling_window_residuals_rejects_unsupported_options():
+    df = pl.DataFrame({"y": [1.0, 2.0, 3.0, 4.0], "x": [1.0, 2.0, 4.0, 8.0]})
+
+    with pytest.raises(NotImplementedError, match="sample_weights=None"):
+        df.select(
+            pl.col("y").least_squares.rolling_ols(
+                "x",
+                sample_weights=pl.lit(1.0),
+                window_size=4,
+                min_periods=4,
+                null_policy="ignore",
+                mode="window_residuals",
+            )
+        )
+
+    with pytest.raises(
+        NotImplementedError,
+        match="null_policy='ignore' or null_policy='drop_window'",
+    ):
+        df.select(
+            pl.col("y").least_squares.rolling_ols(
+                "x",
+                window_size=4,
+                min_periods=4,
+                null_policy="drop",
+                mode="window_residuals",
+            )
+        )
+
+    with pytest.raises(NotImplementedError, match="min_periods to equal window_size"):
+        df.select(
+            pl.col("y").least_squares.rolling_ols(
+                "x",
+                window_size=4,
+                min_periods=3,
+                null_policy="ignore",
+                mode="window_residuals",
+            )
+        )
+
+
 @pytest.mark.parametrize(
     "min_periods,expected",
     [
@@ -886,7 +1241,13 @@ def test_moving_window_regressions_over():
 
     # As of the last sample per group: RLS & rolling regression should behave identically
     # to full sample OLS per group (the way they were set up above)
-    df_last = df.group_by("group").last()
+    df_indexed = df.with_row_index()
+    df_last = (
+        df_indexed.group_by("group")
+        .agg(pl.col("index").max())
+        .join(df_indexed, on=["group", "index"])
+        .drop("index")
+    )
 
     assert np.allclose(
         df_last.unnest("coef_ols_group").select("x1", "x2"),
@@ -920,7 +1281,7 @@ def test_predict():
     # compute predictions as a rust expression
     predictions = (
         df_test.lazy()
-        .join(df_coefficients, on="group")
+        .join(df_coefficients, on="group", maintain_order="left")
         .select(
             pl.col("coefficients").least_squares.predict(
                 pl.col("x1"),
@@ -1027,6 +1388,220 @@ def test_least_squares_statistics():
     assert np.allclose(df_stats["standard_errors"], res.bse)
     assert np.allclose(df_stats["t_values"], res.tvalues)
     assert np.allclose(df_stats["p_values"], res.pvalues)
+
+
+@pytest.mark.parametrize("constant_weights", (True, False))
+@pytest.mark.parametrize("null_policy", ("ignore", "drop", "drop_y_zero_x", "zero"))
+def test_least_squares_statistics_weighted(constant_weights: bool, null_policy: NullPolicy):
+    df = _make_data(n_samples=1_000, scale=2.0, add_missing=null_policy != "ignore")
+    rng = np.random.default_rng(1)
+    weights = np.full(len(df), 3.0) if constant_weights else np.exp(2.0 * rng.normal(size=len(df)))
+    # a target far from zero: r2 must be relative to its weighted variance about the weighted mean
+    df = df.with_columns(pl.col("y") + 100.0, weights=pl.lit(weights))
+
+    def compute_statistics(sample_weights: Optional[pl.Expr]) -> pl.DataFrame:
+        return df.select(
+            pl.col("y").least_squares.ols(
+                cs.starts_with("x"),
+                sample_weights=sample_weights,
+                add_intercept=True,
+                null_policy=null_policy,
+                mode="statistics",
+            )
+        ).unnest("statistics")
+
+    if null_policy == "drop":
+        df_fit = df.drop_nulls()
+    elif null_policy == "drop_y_zero_x":
+        df_fit = df.drop_nulls("y").fill_null(0.0)
+    else:
+        df_fit = df.fill_null(0.0)
+    res = smf.wls("y ~ x1 + x2", data=df_fit, weights=df_fit["weights"].to_numpy()).fit()
+
+    statistics = compute_statistics(pl.col("weights"))
+    assert statistics["r2"].item() == pytest.approx(res.rsquared)
+    params = res.params.rename({"Intercept": "const"})
+    assert np.allclose(
+        statistics["coefficients"].item(), params[statistics["feature_names"].item().to_list()]
+    )
+    if constant_weights:
+        r2_unweighted = compute_statistics(None)["r2"].item()
+        assert statistics["r2"].item() == pytest.approx(r2_unweighted)
+        assert compute_statistics(pl.lit(3.0))["r2"].item() == pytest.approx(r2_unweighted)
+
+
+@pytest.mark.parametrize("method", [None, "svd", "lu", "chol"])
+@pytest.mark.parametrize("weighted", [False, True])
+def test_ridge_intercept(method, weighted):
+    rng = np.random.default_rng(2)
+    x = rng.normal(size=200)
+    y = 50 + 2 * x + rng.normal(size=200)
+    w = rng.uniform(0.1, 3, len(y)) if weighted else None
+    df = pl.DataFrame({"x": x, "y": y, "w": w if weighted else 1.0})
+    model = Ridge(alpha=100).fit(x[:, None], y, sample_weight=w)
+    kwargs = {
+        "alpha": 100,
+        "add_intercept": True,
+        "solve_method": method,
+        "sample_weights": pl.col("w") if weighted else None,
+    }
+    ridge = pl.col("y").least_squares.ridge
+    beta = df.select(ridge("x", mode="coefficients", **kwargs)).item()
+    np.testing.assert_allclose([beta["x"], beta["const"]], [model.coef_[0], model.intercept_])
+    np.testing.assert_allclose(
+        df.select(ridge("x", **kwargs)).to_series(), model.predict(x[:, None])
+    )
+    stats = df.select(ridge("x", mode="statistics", **kwargs)).item()
+    np.testing.assert_allclose(stats["coefficients"], [model.coef_[0], model.intercept_])
+
+
+def test_ridge_intercept_compatibility():
+    df = _make_data(n_samples=20).with_columns(pl.col("y") + 50, const=pl.lit(1.0))
+    x, y = df.select("x1", "const").to_numpy(), df["y"].to_numpy()
+    penalized = Ridge(alpha=10, fit_intercept=False).fit(x, y).predict(x)
+    unpenalized = Ridge(alpha=10).fit(x[:, :1], y).predict(x[:, :1])
+    ls = pl.col("y").least_squares
+    for expr in (
+        ls.ridge("x1", "const", alpha=10),
+        ls.ridge("x1", "const", alpha=10, add_intercept=True),
+        ls.ols("x1", alpha=10, add_intercept=True, penalize_intercept=True),
+    ):
+        np.testing.assert_allclose(df.select(expr).to_series(), penalized)
+    np.testing.assert_allclose(df.select(ls.from_formula("x1", alpha=10)).to_series(), unpenalized)
+
+
+def test_multi_target_weighted_ridge_intercept():
+    df = _make_data(n_samples=30).with_columns(y2=50 - pl.col("y"), w=pl.col("x1").abs() + 1)
+    result = df.select(
+        compute_multi_target_least_squares(
+            pl.struct("y", "y2"),
+            "x1",
+            "x2",
+            add_intercept=True,
+            sample_weights="w",
+            ols_kwargs=OLSKwargs(alpha=20),
+        ).alias("fit")
+    ).unnest("fit")
+    x = df.select("x1", "x2").to_numpy()
+    expected = Ridge(alpha=20).fit(
+        x, df.select("y", "y2").to_numpy(), sample_weight=df["w"].to_numpy()
+    )
+    np.testing.assert_allclose(result.to_numpy(), expected.predict(x))
+
+
+@pytest.mark.parametrize("woodbury", [True, False])
+def test_rolling_ridge_intercept(woodbury):
+    df = _make_data(n_samples=20).with_columns(pl.col("y") + 50)
+    x, y = df.select("x1", "x2").to_numpy(), df["y"].to_numpy()
+    kwargs = {
+        "window_size": 8,
+        "min_periods": 8,
+        "add_intercept": True,
+        "alpha": 10,
+        "use_woodbury": woodbury,
+    }
+    rolling = pl.col("y").least_squares.rolling_ols
+    result = df.select(rolling("x1", "x2", **kwargs)).to_series()
+    residuals = df.select(
+        rolling("x1", "x2", mode="window_residuals", null_policy="ignore", **kwargs)
+    ).to_series()
+    for end in range(8, len(df) + 1):
+        window = slice(end - 8, end)
+        pred = Ridge(alpha=10).fit(x[window], y[window]).predict(x[window])
+        assert result[end - 1] == pytest.approx(pred[-1])
+        np.testing.assert_allclose(residuals[end - 1], y[window] - pred)
+
+
+@pytest.mark.parametrize("scale,alpha", [(1.0, 1e-6), (1e-3, 1e-6), (1.0, 100.0)])
+@pytest.mark.parametrize("weighted", [False, True])
+@pytest.mark.parametrize("penalize", [False, True])
+def test_ridge_statistics(scale, alpha, weighted, penalize):
+    rng = np.random.default_rng(0)
+    x = rng.normal(size=100)
+    y = 2 * x + rng.normal(size=100) * 0.1
+    w = rng.uniform(0.1, 2, size=100) if weighted else np.ones(100)
+    df = pl.DataFrame({"x": scale * x, "y": y, "w": w})
+    stats = df.select(
+        pl.col("y").least_squares.ols(
+            "x",
+            add_intercept=True,
+            alpha=alpha,
+            penalize_intercept=penalize,
+            mode="statistics",
+            sample_weights=pl.col("w") if weighted else None,
+        )
+    ).item()
+
+    design = np.column_stack([scale * x, np.ones(len(x))]) * np.sqrt(w[:, None])
+    target = y * np.sqrt(w)
+    gram = design.T @ design
+    inverse = np.linalg.inv(gram + alpha * np.diag([1.0, float(penalize)]))
+    beta = inverse @ design.T @ target
+    dof = len(x) - np.trace(inverse @ gram)
+    variance = np.sum((target - design @ beta) ** 2) / dof
+    se = np.sqrt(variance * np.diag(inverse @ gram @ inverse))
+    np.testing.assert_allclose(stats["coefficients"], beta)
+    np.testing.assert_allclose(stats["standard_errors"], se)
+    np.testing.assert_allclose(stats["t_values"], beta / se)
+    np.testing.assert_allclose(stats["p_values"], 2 * student_t.sf(abs(beta / se), dof))
+
+
+@pytest.mark.parametrize("window", [False, True])
+def test_statistics_degenerate_groups(window):
+    df = pl.DataFrame(
+        {
+            "group": ["valid"] * 4 + ["singular"] * 3 + ["zero"] * 3 + ["square"] * 2 + ["wide"],
+            "x": [1.0, 2.0, 3.0, 4.0, 1.0, 1.0, 1.0, 1.0, 2.0, 3.0, 1.0, 2.0, 1.0],
+            "y": [1.0, 3.0, 2.0, 5.0, 1.0, 2.0, 3.0, 0.0, 0.0, 0.0, 1.0, 2.0, 2.0],
+        }
+    )
+    expr = pl.col("y").least_squares.ols("x", add_intercept=True, mode="statistics")
+    if window:
+        result = df.select("group", expr.over("group"))
+    else:
+        result = df.group_by("group").agg(expr)
+    for group, stats in result.iter_rows():
+        sample = df.filter(pl.col("group") == group)
+        design = np.column_stack([sample["x"], np.ones(len(sample))])
+        expected = np.linalg.lstsq(design, sample["y"].to_numpy(), rcond=None)[0]
+        np.testing.assert_allclose(stats["coefficients"], expected, atol=1e-12)
+        if group == "valid":
+            fit = smf.ols("y ~ x", data=sample).fit()
+            np.testing.assert_allclose(stats["standard_errors"], fit.bse[["x", "Intercept"]])
+        else:
+            assert np.isnan(stats["p_values"]).all()
+            assert np.isnan(stats["t_values"]).all()
+            if group == "zero":
+                assert np.isnan(stats["r2"])
+                assert stats["mse"] == 0
+            else:
+                assert np.isnan(stats["standard_errors"]).all()
+
+
+@pytest.mark.parametrize("weighted", [True, False])
+@pytest.mark.parametrize("value", [0.1, None])
+def test_statistics_constant_or_empty(value, weighted):
+    df = pl.DataFrame(
+        {"x": [1.0, 2.0, 3.0], "y": [value] * 3, "w": [1.0, 2.0, 3.0]},
+        schema_overrides={"y": pl.Float64},
+    )
+    stats = df.select(
+        pl.col("y").least_squares.ols(
+            "x",
+            mode="statistics",
+            add_intercept=True,
+            null_policy="drop",
+            sample_weights=pl.col("w") if weighted else None,
+        )
+    ).item()
+    assert np.isnan(stats["r2"])
+    for field in ("standard_errors", "t_values", "p_values"):
+        assert np.isnan(stats[field]).all()
+    if value is None:
+        assert np.isnan(stats["coefficients"]).all()
+        assert np.isnan(stats["mse"])
+    else:
+        np.testing.assert_allclose(stats["coefficients"], [0.0, value], atol=1e-12)
 
 
 def test_predict_formula():

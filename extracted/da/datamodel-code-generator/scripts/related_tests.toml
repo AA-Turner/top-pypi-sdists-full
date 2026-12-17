@@ -70,7 +70,6 @@ paths = [
   "src/datamodel_code_generator/preset.py",
   "src/datamodel_code_generator/cli_options.py",
   "src/datamodel_code_generator/config.py",
-  "scripts/pass_decls.py",
   "src/datamodel_code_generator/parser/_passes/*",
   "src/datamodel_code_generator/_recommend/*",
   "src/datamodel_code_generator/resources/*",
@@ -99,7 +98,6 @@ incident = "a new decision module imported a backend and added a store writer th
 paths = ["src/*"]
 tests = [
   "tests/test_architecture_boundaries.py",
-  "tests/test_build_heki_contracts_script.py::test_heki_contracts_are_written_from_the_records",
   "tests/checks/test_checks.py::test_check_seams",
   "tests/test_legacy_rows.py",
 ]
@@ -236,6 +234,7 @@ paths = [
   "scripts/_change_units.py",
   "scripts/_decision_home_reads.py",
   "scripts/_import_cycles.py",
+  "scripts/_package_classes.py",
   "scripts/_package_layers.py",
   "scripts/_source_model.py",
   "scripts/check_generation_store_usage.py",
@@ -480,3 +479,9 @@ prs = [7515]
 incident = "the move to heki 0.4.0 passed the local quick check and failed seven tests that run heki on seeded packages in CI: a pin rewrites scripts/heki.toml, and no row selected those tests"
 paths = ["scripts/heki.toml", "scripts/heki_contracts/*"]
 tests = ["tests/test_build_heki_contracts_script.py"]
+
+[[rule]]
+id = "environment-facts"
+incident = "adding the httpx2 environment fact to tests/units.py FACTS passed the local quick check while 33 tests of the expected-output payloads failed: those tests build fact dicts from the module-level table, and a module-level change selects only the changed module's own tests"
+paths = ["tests/units.py", "tests/capabilities.py", "scripts/_ci_lanes.py"]
+tests = ["tests/test_conftest_helpers.py", "tests/test_capabilities.py"]

@@ -1,7 +1,10 @@
 """Saved Sessions that a manager does not hold: find, read, list and check them for a reopen."""
 
 import asyncio
-from collections import deque
+import math
+import stat
+import threading
+from collections import OrderedDict, deque
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -28,6 +31,7 @@ from ...runtime.session.definition import SessionDefinition
 from ...runtime.session.journal import SessionJournal
 from ...runtime.session.state import RuntimeSessionState
 from ...runtime.session.transaction import export_checkpoint_conversation
+from .cold_history import ColdHistory
 from .local_listing import (
     ListingContext,
     decode_listing_cursor,
@@ -36,14 +40,19 @@ from .local_listing import (
 )
 from .local_record import LocalSessionProcedureError, LocalSessionRecord
 from .local_store import (
+    DEFAULT_FENCE_METADATA_BYTES,
+    DEFAULT_MAX_SAVED_EVENTS_BYTES,
     LocalSessionLock,
     LocalSessionSnapshot,
+    SavedSessionFence,
     SnapshotVersion,
     load_fresh_summary,
+    load_saved_resident_snapshot,
     load_saved_session,
     load_saved_snapshot,
     load_snapshot,
     read_delete_plan,
+    read_saved_fence_with_stat,
     refuse_saved_by_newer_build,
     saved_by_newer_build,
     saved_snapshot_stat,
@@ -55,6 +64,40 @@ from .procedures.session import CatalogListParams, CatalogListResponse
 logger = get_logger(__name__)
 
 
+DEFAULT_FENCE_CACHE_ENTRIES = 256
+_DEFAULT_SAVED_EVENT_POLL_INTERVAL_SECONDS = 0.05
+_DEFAULT_SAVED_EVENT_MAX_BATCH_SIZE = 1000
+_DEFAULT_SAVED_WINDOW_RETRIES = 3
+
+
+@dataclass(frozen=True, slots=True)
+class SavedEventsReadPolicy:
+    """Bounds and polling policy for lock-free reading and tailing of saved event files."""
+
+    poll_interval_seconds: float = _DEFAULT_SAVED_EVENT_POLL_INTERVAL_SECONDS
+    max_batch_size: int = _DEFAULT_SAVED_EVENT_MAX_BATCH_SIZE
+    window_retries: int = _DEFAULT_SAVED_WINDOW_RETRIES
+    max_event_file_bytes: int = DEFAULT_MAX_SAVED_EVENTS_BYTES
+
+    def __post_init__(self) -> None:
+        if (
+            isinstance(self.poll_interval_seconds, bool)
+            or not math.isfinite(self.poll_interval_seconds)
+            or self.poll_interval_seconds <= 0
+        ):
+            raise ValueError("Saved events poll_interval_seconds must be finite and positive")
+        for name, value in (
+            ("max_batch_size", self.max_batch_size),
+            ("window_retries", self.window_retries),
+            ("max_event_file_bytes", self.max_event_file_bytes),
+        ):
+            if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+                raise ValueError(f"Saved events {name} must be an integer of at least 1")
+
+
+DEFAULT_SAVED_EVENTS_READ_POLICY = SavedEventsReadPolicy()
+
+
 @dataclass(frozen=True, slots=True)
 class SavedSessionsPolicy:
     """Serve the root Sessions saved under the manager's file journals, held or not.
@@ -62,11 +105,12 @@ class SavedSessionsPolicy:
     The manager then lists saved Sessions (``session_ids`` names them), reads them without
     their lock, reopens one on its first command or subscription, and lets an idle one that no
     client follows leave memory. ``lock_factory`` replaces the default ``FileSessionLock`` per
-    Session.
+    Session. ``events_read_policy`` bounds lock-free reading and tailing of saved event files.
     """
 
     session_ids: Callable[[], Iterable[str]]
     lock_factory: Callable[[str], LocalSessionLock] | None = None
+    events_read_policy: SavedEventsReadPolicy = DEFAULT_SAVED_EVENTS_READ_POLICY
 
 
 class SessionStorage:
@@ -93,6 +137,18 @@ class SessionStorage:
         """The read model saved for a Session this manager does not hold, or ``None``."""
         return None
 
+    async def read_fence(
+        self, session_id: str, *, check_journal: bool = True
+    ) -> SavedSessionFence | None:
+        """Lightweight saved event-log fence metadata for a Session not held in memory."""
+        return None
+
+    async def read_saved(
+        self, session_id: str, resident_history_bytes: int | None
+    ) -> tuple[LocalSessionSnapshot | None, ColdHistory | None]:
+        """``snapshot``, and the history entries it left in the file, if any."""
+        return await self.snapshot(session_id), None
+
     async def list_roots(
         self, params: CatalogListParams, records: Mapping[str, LocalSessionRecord], owner: str
     ) -> CatalogListResponse:
@@ -110,17 +166,23 @@ class SavedSessions(SessionStorage):
     serves_saved_sessions = True
 
     def __init__(
-        self,
-        journal_factory: Callable[[str], SessionJournal],
-        policy: SavedSessionsPolicy,
-        resident_history_bytes: int | None = None,
+        self, journal_factory: Callable[[str], SessionJournal], policy: SavedSessionsPolicy
     ) -> None:
         self._journal_factory = journal_factory
         self._policy = policy
-        self._resident_history_bytes = resident_history_bytes
         # Each listed catalog entry with the read model version it was read from, so a listing
         # parses only the read models saved since the last one.
         self._entries: dict[str, tuple[SnapshotVersion, Session]] = {}
+        # Stat-cached lightweight fence metadata for concurrent lock-free event-log tails.
+        self._fences_lock = threading.Lock()
+        self._fences: OrderedDict[
+            str,
+            tuple[
+                tuple[int, int, int, int, int] | None,
+                tuple[int, int, int, int, int],
+                SavedSessionFence,
+            ],
+        ] = OrderedDict()
 
     def lock(self, session_id: str) -> LocalSessionLock | None:
         factory = self._policy.lock_factory
@@ -132,11 +194,118 @@ class SavedSessions(SessionStorage):
         Both the journal and the read model must exist, as ``reopen`` requires, so a read never
         serves a Session that a command could not reopen.
         """
+        snapshot, _cold = await self.read_saved(session_id, None)
+        return snapshot
+
+    async def read_saved(
+        self, session_id: str, resident_history_bytes: int | None
+    ) -> tuple[LocalSessionSnapshot | None, ColdHistory | None]:
+        """``snapshot`` with only the newest history entries within ``resident_history_bytes``
+        (``None`` reads the whole history), and the older entries left in the file, read from the
+        file this read took. The caller retires them when it is done with them.
+
+        An older entry that cannot be decoded refuses the read, as the whole read does.
+        """
         journal = await asyncio.to_thread(saved_journal, self._journal_factory, session_id)
         if journal is None:
-            return None
+            return None, None
         await asyncio.to_thread(refuse_saved_by_newer_build, journal.path, session_id)
-        return await load_saved_snapshot(journal.path, session_id)
+        if resident_history_bytes is None:
+            return await load_saved_snapshot(journal.path, session_id), None
+        return await load_saved_resident_snapshot(
+            journal.path, session_id, resident_history_bytes, check_cold=True, pin=True
+        )
+
+    async def read_fence(
+        self, session_id: str, *, check_journal: bool = True
+    ) -> SavedSessionFence | None:
+        """Read stat-cached lightweight fence metadata for ``session_id`` without locking."""
+        return await asyncio.to_thread(
+            self._read_fence_sync, session_id, check_journal=check_journal
+        )
+
+    def _read_fence_sync(
+        self, session_id: str, *, check_journal: bool = True
+    ) -> SavedSessionFence | None:
+        journal = file_journal(self._journal_factory, session_id)
+        if journal is None:
+            return None
+        try:
+            journal_stat = journal.path.lstat()
+        except FileNotFoundError:
+            with self._fences_lock:
+                self._fences.pop(session_id, None)
+            return None
+        except OSError as error:
+            with self._fences_lock:
+                self._fences.pop(session_id, None)
+            raise SessionControlPlaneError(
+                SESSION_UNREADABLE,
+                f"The saved local Session {session_id!r} cannot be read",
+            ) from error
+        if not stat.S_ISREG(journal_stat.st_mode):
+            with self._fences_lock:
+                self._fences.pop(session_id, None)
+            raise SessionControlPlaneError(
+                SESSION_UNREADABLE,
+                f"The saved local Session {session_id!r} cannot be read",
+            )
+        snapshot_stat = saved_snapshot_stat(journal.path)
+        if snapshot_stat is None:
+            with self._fences_lock:
+                self._fences.pop(session_id, None)
+            return None
+        journal_key = (
+            journal_stat.st_dev,
+            journal_stat.st_ino,
+            journal_stat.st_mtime_ns,
+            journal_stat.st_ctime_ns,
+            journal_stat.st_size,
+        )
+        snapshot_key = (
+            snapshot_stat.st_dev,
+            snapshot_stat.st_ino,
+            snapshot_stat.st_mtime_ns,
+            snapshot_stat.st_ctime_ns,
+            snapshot_stat.st_size,
+        )
+        cached_journal_key: tuple[int, int, int, int, int] | None = None
+        with self._fences_lock:
+            cached = self._fences.get(session_id)
+            if cached is not None:
+                cached_journal_key, cached_snapshot_key, cached_fence = cached
+                if cached_snapshot_key == snapshot_key and (
+                    not check_journal or cached_journal_key == journal_key
+                ):
+                    self._fences.move_to_end(session_id)
+                    return cached_fence
+            need_journal_check = check_journal and cached_journal_key != journal_key
+        loaded = read_saved_fence_with_stat(
+            journal.path,
+            session_id,
+            check_journal=need_journal_check,
+            max_metadata_bytes=DEFAULT_FENCE_METADATA_BYTES,
+            journal_stat=journal_stat,
+            snapshot_stat=snapshot_stat,
+        )
+        with self._fences_lock:
+            if loaded is None:
+                self._fences.pop(session_id, None)
+                return None
+            fence, read_stat = loaded
+            read_snapshot_key = (
+                read_stat.st_dev,
+                read_stat.st_ino,
+                read_stat.st_mtime_ns,
+                read_stat.st_ctime_ns,
+                read_stat.st_size,
+            )
+            verified_journal_key = journal_key if need_journal_check else cached_journal_key
+            self._fences[session_id] = (verified_journal_key, read_snapshot_key, fence)
+            self._fences.move_to_end(session_id)
+            while len(self._fences) > DEFAULT_FENCE_CACHE_ENTRIES:
+                self._fences.popitem(last=False)
+        return fence
 
     async def list_roots(
         self, params: CatalogListParams, records: Mapping[str, LocalSessionRecord], owner: str
@@ -215,10 +384,7 @@ class SavedSessions(SessionStorage):
     ) -> Session | None:
         """The catalog entry of one saved Session, parsed again only when its read model changed."""
         entry, next_cached = read_session_summary(
-            journal_path,
-            session_id,
-            self._entries.get(session_id),
-            resident_history_bytes=self._resident_history_bytes,
+            journal_path, session_id, self._entries.get(session_id)
         )
         if next_cached is not None:
             cache[session_id] = next_cached
@@ -229,14 +395,11 @@ def read_session_summary(
     journal_path: Path,
     session_id: str,
     cached: tuple[SnapshotVersion, Session] | None = None,
-    *,
-    resident_history_bytes: int | None = None,
 ) -> tuple[Session | None, tuple[SnapshotVersion, Session] | None]:
     """Read one saved Session's catalog entry from its summary sidecar or snapshot fallback.
 
-    Reuses ``cached`` when the read model's stat version matches. The fallback reads a read
-    model larger than ``resident_history_bytes`` without its history (see ``load_saved_session``).
-    Blocking.
+    Reuses ``cached`` when the read model's stat version matches. The fallback reads the entry
+    from the head of the read model (see ``load_saved_session``). Blocking.
     """
     snapshot_stat = saved_snapshot_stat(journal_path)
     if snapshot_stat is None:
@@ -245,13 +408,7 @@ def read_session_summary(
     if version is not None and cached is not None and cached[0] == version:
         return cached[1], cached
     summary = load_fresh_summary(journal_path, session_id, snapshot_stat)
-    entry = (
-        summary.session
-        if summary is not None
-        else load_saved_session(
-            journal_path, session_id, resident_history_bytes=resident_history_bytes
-        )
-    )
+    entry = summary.session if summary is not None else load_saved_session(journal_path, session_id)
     next_cached = (version, entry) if version is not None and entry is not None else None
     return entry, next_cached
 
@@ -273,7 +430,6 @@ class InspectedUnloadedChild:
 def inspect_unloaded_children(
     journal_factory: Callable[[str], SessionJournal],
     children: Sequence[IdleChild | FailedChild],
-    resident_history_bytes: int | None = None,
 ) -> dict[str, InspectedUnloadedChild]:
     """Read lightweight summaries for deferred children and detect the subtrees that run a Turn.
 
@@ -282,14 +438,11 @@ def inspect_unloaded_children(
 
     Reads ``<stem>.summary.json`` (falling back to ``<stem>.record.json``) without acquiring
     locks or restoring Core. Reads ``session.json`` only when ``has_children`` is not ``False``.
-    A record larger than ``resident_history_bytes`` is read without its history (see
-    ``load_saved_session``). Blocking: call from a worker thread.
+    Blocking: call from a worker thread.
     """
     seen: set[str] = set()
     return {
-        str(child.session_id): _inspect_unloaded_child(
-            journal_factory, child, seen, resident_history_bytes
-        )
+        str(child.session_id): _inspect_unloaded_child(journal_factory, child, seen)
         for child in children
     }
 
@@ -298,15 +451,12 @@ def _inspect_unloaded_child(
     journal_factory: Callable[[str], SessionJournal],
     child: IdleChild | FailedChild,
     seen: set[str],
-    resident_history_bytes: int | None,
 ) -> InspectedUnloadedChild:
     child_id = str(child.session_id)
     if child_id in seen:
         return InspectedUnloadedChild(child=child, session=None, subtree_running=False)
     seen.add(child_id)
-    session, _, has_children = _read_saved_status(
-        journal_factory, child_id, resident_history_bytes=resident_history_bytes
-    )
+    session, _, has_children = _read_saved_status(journal_factory, child_id)
     # A child can run a Turn while its parent still holds it as idle or failed: work it
     # started woke it (builtins.wake_idle_on_commands). A stale summary falls back to the
     # snapshot, so only a stop after the journal commit that starts the Turn and before the
@@ -319,7 +469,7 @@ def _inspect_unloaded_child(
     if any(isinstance(entry, RunningChild) for entry in saved):
         return InspectedUnloadedChild(child=child, session=session, subtree_running=True)
     descendants = tuple(
-        _inspect_unloaded_child(journal_factory, entry, seen, resident_history_bytes)
+        _inspect_unloaded_child(journal_factory, entry, seen)
         for entry in saved
         if isinstance(entry, IdleChild | FailedChild)
     )
@@ -377,7 +527,6 @@ def _read_saved_status(
     session_id: str,
     *,
     need_turn_id: bool = False,
-    resident_history_bytes: int | None = None,
 ) -> tuple[Session | None, str | None, bool | None]:
     """The Session entry, the ID of its running Turn and whether it has children, lock-free.
 
@@ -395,10 +544,7 @@ def _read_saved_status(
     try:
         if not need_turn_id:
             # Only the catalog entry is wanted, not the active Turn's ID.
-            entry = load_saved_session(
-                journal.path, session_id, resident_history_bytes=resident_history_bytes
-            )
-            return entry, None, None
+            return load_saved_session(journal.path, session_id), None, None
         snapshot = load_snapshot(journal.path, session_id)
     except (OSError, SessionControlPlaneError) as error:
         logger.warning("local_session_entry_unreadable", session_id=session_id, error=str(error))
@@ -636,9 +782,7 @@ def check_reopen(
         )
 
 
-def check_saved_root(
-    journal_path: Path, session_id: str, resident_history_bytes: int | None = None
-) -> None:
+def check_saved_root(journal_path: Path, session_id: str) -> None:
     """Refuse to reopen a saved subagent on its own, from its files read without its lock.
 
     Only the process holding its tree takes a subagent's lock, so another process's reopen of
@@ -647,9 +791,7 @@ def check_saved_root(
     # A newer build's read model may not parse here: refuse it before reading it, as the locked
     # read does.
     refuse_saved_by_newer_build(journal_path, session_id)
-    session, _ = read_session_summary(
-        journal_path, session_id, resident_history_bytes=resident_history_bytes
-    )
+    session, _ = read_session_summary(journal_path, session_id)
     if session is not None and session.parent_session_id is not None:
         raise child_reopen_refusal(session_id, session.root_session_id)
 
@@ -720,7 +862,9 @@ def _decode_cursor_key(cursor: str) -> tuple[int, str]:
 
 
 __all__ = [
+    "DEFAULT_SAVED_EVENTS_READ_POLICY",
     "InspectedUnloadedChild",
+    "SavedEventsReadPolicy",
     "SavedSessions",
     "SavedSessionsPolicy",
     "SessionStorage",

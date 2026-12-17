@@ -218,7 +218,7 @@ class IonQClient:
         exceptions.IonQAPIError.raise_for_status(res)
         return res.json()
 
-    @retry(exceptions=IonQRetriableError, max_delay=60, backoff=2, jitter=1)
+    @retry(exceptions=IonQRetriableError, tries=3, jitter=1)
     def get_calibration_data(
         self, backend_name: str, limit: int | None = None
     ) -> list[Characterization]:
@@ -261,6 +261,7 @@ class IonQClient:
         results_url: str,
         sharpen: bool | None = None,
         extra_query_params: dict | None = None,
+        aggregation: str | None = None,
     ) -> dict:
         """Retrieve job results from the IonQ API.
 
@@ -268,9 +269,12 @@ class IonQClient:
 
         Args:
             results_url (str): The URL of the job results to retrieve.
-            sharpen (bool): Supported if the job is debiased,
-            allows you to filter out physical qubit bias from the results.
+            sharpen (bool | None): Deprecated; use ``aggregation`` instead.
+                ``sharpen=True`` maps to ``aggregation="majority"``.
             extra_query_params (dict): Specify any parameters to include in the request
+            aggregation (str | None): Aggregation method for debiased jobs. One of
+                ``"average"`` (default), ``"voting"``, ``"dnl"``, or ``"majority"``
+                (alias for ``sharpen=true``).
 
         Raises:
             IonQAPIError: When the API returns a non-200 status code.
@@ -279,11 +283,20 @@ class IonQClient:
         Returns:
             dict: A :mod:`requests <requests>` response :meth:`json <requests.Response.json>` dict.
         """
+        if sharpen is not None:
+            warn(
+                "The sharpen parameter is deprecated and will be removed in March 2027. "
+                'Use aggregation="majority" instead of sharpen=True. '
+                "Omit sharpen if you currently pass sharpen=False.",
+                DeprecationWarning,
+            )
+            if sharpen is True and aggregation is None:
+                aggregation = "majority"
 
         params = {}
 
-        if sharpen is not None:
-            params["sharpen"] = sharpen
+        if aggregation is not None:
+            params["aggregation"] = aggregation
 
         if extra_query_params is not None:
             warn(
@@ -310,18 +323,27 @@ class IonQClient:
     ) -> dict | list | str | bytes:
         """GET a result artifact by id (``/jobs/{id}/artifacts/{aid}``).
 
-        JSON artifacts decode to order-preserving objects; binary ones (the
-        ``ionq.mir.v1`` compiled circuit, ``application/octet-stream``) return
-        as raw ``bytes``.
+        Decodes by content type: JSON (``ionq.native.v1``, ``ionq.ore.v*``,
+        result artifacts) to order-preserving objects, text (``ionq.qasm3.v1``
+        compiled circuit, ``text/plain``) to ``str``, and binary
+        (``ionq.mir.v1``, ``application/octet-stream``) to raw ``bytes``.
         """
         req_path = self.make_path("jobs", job_id, "artifacts", artifact_id)
         res = self.get_with_retry(
             req_path, headers=self.api_headers, params=extra_query_params or None
         )
         exceptions.IonQAPIError.raise_for_status(res)
-        if "octet-stream" in res.headers.get("Content-Type", "").lower():
+        content_type = res.headers.get("Content-Type", "").lower()
+        if "octet-stream" in content_type:
             return res.content
-        return json.loads(res.text, object_pairs_hook=OrderedDict)
+        if content_type.startswith("text/"):
+            return res.text
+        try:
+            return json.loads(res.text, object_pairs_hook=OrderedDict)
+        except ValueError:
+            # Content type was missing or unrecognized and the body isn't
+            # JSON; return the raw text rather than raising.
+            return res.text
 
     def estimate_job(
         self,

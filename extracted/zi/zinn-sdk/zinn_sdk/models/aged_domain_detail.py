@@ -55,9 +55,12 @@ class AgedDomainDetail:
             outside 1985..this year: the V1 feed's legacy column held a count, which is dropped.
         has_wiki (bool | Unset):
         has_gnews (bool | Unset):
-        transfer_fee (AgedDomainDetailTransferFeeType0 | None | Unset): AGEDORDER r6: the transfer-in fee line "move it
-            into my Zinn® account" adds at checkout (our standard transfer-in price for the TLD, cart currency). Null: the
-            TLD has no transfer price, so the domain can only be delivered by transfer code.
+        managed (bool | Unset): IDDOMAINS: true for a `.id` name — it is held for the buyer in our managed account
+            (checkout destination `managed` only, no transfer fee, we renew it).
+        transfer_fee (AgedDomainDetailTransferFeeType0 | None | Unset): AGEDORDER r6 (null for a managed `.id` name):
+            the transfer-in fee line "move it into my Zinn® account" adds at checkout (our standard transfer-in price for
+            the TLD, cart currency). Null: the TLD has no transfer price, so the domain can only be delivered by transfer
+            code.
     """
 
     id: UUID
@@ -88,6 +91,7 @@ class AgedDomainDetail:
     added_year: int | None | Unset = UNSET
     has_wiki: bool | Unset = UNSET
     has_gnews: bool | Unset = UNSET
+    managed: bool | Unset = UNSET
     transfer_fee: AgedDomainDetailTransferFeeType0 | None | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -190,6 +194,8 @@ class AgedDomainDetail:
 
         has_gnews = self.has_gnews
 
+        managed = self.managed
+
         transfer_fee: dict[str, Any] | None | Unset
         if isinstance(self.transfer_fee, Unset):
             transfer_fee = UNSET
@@ -245,6 +251,8 @@ class AgedDomainDetail:
             field_dict["has_wiki"] = has_wiki
         if has_gnews is not UNSET:
             field_dict["has_gnews"] = has_gnews
+        if managed is not UNSET:
+            field_dict["managed"] = managed
         if transfer_fee is not UNSET:
             field_dict["transfer_fee"] = transfer_fee
 
@@ -394,6 +402,8 @@ class AgedDomainDetail:
 
         has_gnews = d.pop("has_gnews", UNSET)
 
+        managed = d.pop("managed", UNSET)
+
         def _parse_transfer_fee(data: object) -> AgedDomainDetailTransferFeeType0 | None | Unset:
             if data is None:
                 return data
@@ -440,6 +450,7 @@ class AgedDomainDetail:
             added_year=added_year,
             has_wiki=has_wiki,
             has_gnews=has_gnews,
+            managed=managed,
             transfer_fee=transfer_fee,
         )
 

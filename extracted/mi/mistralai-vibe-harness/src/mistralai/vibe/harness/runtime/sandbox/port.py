@@ -557,6 +557,8 @@ class SandboxHelperRoute(SandboxToolExecutor):
 
     async def _execute(self, request: SandboxToolRequest) -> ToolExecutionResult:
         effective_arguments = dict(request.arguments)
+        effective_arguments.pop("workspace", None)
+        effective_arguments.pop("extra_roots", None)
         execution_timeout_seconds: int | None = None
         helper_timeout_seconds = request.timeout_seconds
         if request.operation == "bash" and helper_timeout_seconds is None:
@@ -712,6 +714,9 @@ class SandboxHelperRoute(SandboxToolExecutor):
         if result.exit_code != 0:
             if result.exit_code in _HELPER_NOT_STARTED_EXIT_CODES:
                 return _build_helper_not_started_failure(result)
+            answer = _answer_at_host_limit(result)
+            if answer is not None:
+                return fail_invalid_image_data(answer)
             return _build_helper_exit_failure(
                 result,
                 retry_mode=request.retry_mode,
@@ -743,7 +748,7 @@ class SandboxHelperRoute(SandboxToolExecutor):
             if not_started is None:
                 raise
             result = not_started
-        if result.exit_code != 0:
+        if result.exit_code != 0 and _answer_at_host_limit(result) is None:
             logger.warning(
                 "Sandbox helper exited before reporting a result",
                 exit_code=result.exit_code,
@@ -1851,6 +1856,9 @@ def build_helper_command(
 
 
 _HELPER_NOT_STARTED_EXIT_CODES = frozenset({126, 127})
+# The exit code a host reports when its own limit for a command stopped it, as `timeout(1)` does:
+# the local host and Local Docker sandboxes report it.
+_HOST_LIMIT_EXIT_CODE = 124
 _SHELL_SIGNAL_EXIT_OFFSET = 128
 _UNNAMED_SIGNAL_EXIT_CODE = -1
 _HELPER_STDERR_TAIL_CHARS = 2_000
@@ -1995,6 +2003,25 @@ def _shell_signal_name(signal_number: int) -> str | None:
         return signal.Signals(signal_number).name
     except ValueError:
         return None
+
+
+def _answer_at_host_limit(result: SandboxExecuteResult) -> ToolExecutionResult | None:
+    """The answer of a helper that the host stopped at its own limit for the call, or None.
+
+    The host's limit counts the helper's start too, so it can pass before the helper's own timeout
+    does. The host then stops the helper with SIGTERM, and the helper still prints its answer whole:
+    for `bash`, the command's output so far, as a timeout. A helper stopped any other way, as by a
+    command that killed it, also answers, but its exit code is not the host's limit: it stays a
+    helper failure.
+    """
+
+    if result.exit_code != _HOST_LIMIT_EXIT_CODE:
+        return None
+    try:
+        answer = ToolExecutionResultAdapter.validate_json(result.stdout)
+    except ValueError:
+        return None
+    return answer.model_copy(update={"process_state_update": None})
 
 
 def _build_helper_exit_failure(

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: testmuai-playwright-bindings
-Version: 0.1.66
+Version: 0.1.67
 Summary: TestMu binding for Playwright Python — thin test runtime for TestMu-exported tests on the LambdaTest grid
 Author-email: TestMu AI <engineering@testmu.ai>
 License-Expression: MIT
@@ -95,6 +95,7 @@ Configuration is sourced from environment variables. See [`.env.example`](.env.e
 | `TESTMU_HEADLESS` | `true` (default) or `false`           | No                 |
 | `TESTMU_SMART`    | `1` to enable vision/heal AI features | No                 |
 | `TESTMU_READ_SETTLE_MS` | How long a recorded read whose answer differs from its expected answer keeps re-reading (ms, default 15000, max 30000) | No |
+| `TEST_INBOX_URL` | Test Inbox service URL (default `https://api.lambdatest.com/test-inbox`). Exports set it for the run's region | No |
 
 Test-level metadata (build, name, variables, etc.) can be passed via
 `testmu.configure(...)` at the top of generated test files.
@@ -127,6 +128,7 @@ layer, so a change to one mode can't change the other:
 | `testmu/_condition_enums.py`, `_devtools_types.py`, `_clipboard_store.py` | shared classes identical in both modes (`PossibleCondition`, `NetworkEntry`, `ClipboardStore`, …): `testmu.<name>` is the real class |
 | `testmu/_aliases.py` | keeps old private paths working (below) |
 | `testmu/_v4/` | the v4 implementation |
+| `testmu/_v4/_helpers/inbox/` | Test Inbox: service client, rule, wait, email page (`opener`), `email_page` block and its provider. `inbox_golden_vectors.json` at the repo root pins the email page and rule picks the TS binding must match; `inbox_parity_vectors.json` pins attachment sizes, email order and the blocked addresses |
 | `testmu/_v3/` | the v3 implementation |
 
 `_v4/` and `_v3/` never import each other; each imports only itself and the
@@ -158,6 +160,7 @@ class is identical in both modes and is exported as the real class.
 - **SmartUI snapshots** — `smartui_snapshot(page, name)` captures through a running SmartUI server (`npx smartui exec:start`) at `SMARTUI_SERVER_ADDRESS` (default `http://localhost:49152`). With no server answering, the step skips with a warning; a SmartUI error is logged and never fails the step
 - **Reporters** — local console reporter and TestMu cloud reporter (LambdaTest dashboard)
 - **Self-healing locators** — automatic locator recovery via heal patch (when smart mode enabled)
+- **Test Inbox (v4)** — a step that types `{{inbox.<name>}}` gets this test's own address in that inbox (made on first use, one per inbox per test). A read from an email runs inside `async with testmu.email_page(page, inbox=..., rule=..., wait_seconds=..., read_id=..., viewport=...) as email:`, where `email` is a Playwright page showing the email. The block waits for the newest email that matches the recorded rule and that this test has not already read: up to 60 s (as V2 Test Inbox), checking every 2.5 s. With no match it fails with the rule it looked for. The email opens in a local headless Chromium (Playwright's installed Chromium), not in the test's browser, so it never shows in the session video; its links never navigate away. If Playwright's own build is not installed, the newest Chromium already in Playwright's browser folder is used (HyperExecute runners have build 1194, which Playwright 1.57 cannot replace there). Requests from the email to loopback, private, link-local, shared (100.64.0.0/10), multicast and other special-range addresses are blocked (one explicit list, the same in the TS binding), and so is every WebSocket. A request that is let through is fetched by the binding and its redirects followed one hop at a time, each `Location` checked the same way. Each host is looked up once, a failed lookup blocks, and DNS rebinding is not covered. With no matching email (or no address yet), the block does not raise on entry: `email` is a stand-in that raises the failure (`InboxRuleMiss` or `InboxError`) on first use, inside the read's `testmu.step`, so the step's `on_failure` applies and the failure is reported on that step. The email counts as read only if the block's body passed and no step in it swallowed a failure (`fail-continue` / `warn-continue`). The test's addresses are ended when the test ends (also at process exit and on SIGTERM; a killed process leaves them for the service to keep). Needs `LT_USERNAME` and `LT_ACCESS_KEY`. A user variable named `inbox` keeps its own meaning
 - **Replayed reads** — `textual_analyzer` re-reads an answer that disagrees with its expected answer until it holds (budget above), and a drift heal re-derives the extraction from the query. Its optional `variables={name: value}` fills `{{name}}` references in the recorded code (JS-escaped) and in the query, condition and expected value before the read runs
 
 ## Requirements

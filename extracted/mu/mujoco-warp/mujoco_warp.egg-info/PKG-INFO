@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: mujoco-warp
-Version: 4.1.0
+Version: 4.2.0
 Summary: MuJoCo Warp (MJWarp)
 Author-email: Newton Developers <mujoco@deepmind.com>
 License-Expression: Apache-2.0
@@ -24,13 +24,13 @@ License-File: LICENSE
 License-File: AUTHORS
 Requires-Dist: absl-py
 Requires-Dist: etils[epath]
-Requires-Dist: mujoco-core>=4.0.0
+Requires-Dist: mujoco-core>=4.1.0
 Requires-Dist: numpy
-Requires-Dist: warp-lang>=1.15
+Requires-Dist: warp-lang>=1.20
 Provides-Extra: viewer
-Requires-Dist: mujoco-core[rendering]>=4.0.0; extra == "viewer"
-Requires-Dist: mujoco-studio>=4.0.0; extra == "viewer"
-Requires-Dist: mujoco-studio-wasm>=4.0.0; extra == "viewer"
+Requires-Dist: mujoco-core[rendering]>=4.1.0; extra == "viewer"
+Requires-Dist: mujoco-studio>=4.1.0; extra == "viewer"
+Requires-Dist: mujoco-studio-wasm>=4.1.0; extra == "viewer"
 Requires-Dist: pillow; extra == "viewer"
 Provides-Extra: dev
 Requires-Dist: pre-commit; extra == "dev"
@@ -40,7 +40,7 @@ Requires-Dist: ruff; extra == "dev"
 Requires-Dist: pygls<2.0.0,>=1.0.0; extra == "dev"
 Requires-Dist: lsprotocol<2024.0.0,>=2023.0.1; extra == "dev"
 Requires-Dist: mujoco-warp[viewer]; extra == "dev"
-Requires-Dist: warp-lang>=1.15; extra == "dev"
+Requires-Dist: warp-lang>=1.20; extra == "dev"
 Provides-Extra: cpu
 Requires-Dist: jax; extra == "cpu"
 Provides-Extra: cuda
@@ -176,8 +176,8 @@ If you prefer the [JAX](https://github.com/jax-ml/jax) ecosystem, you can use MJ
 MuJoCo Warp supports the same features as MuJoCo with the following exceptions:
 
 - **Integrator**: `IMPLICITFAST` midpoint integrator feature is not supported
-- **Solver**: `PGS` not yet supported (`noslip` not supported with `discrete` integrator)
-- **Actuator / Sensors**: `PLUGIN` types not yet supported
+- **Solver**: `PGS` not yet supported (dual `noslip` post-pass not supported with `discrete` integrator or with capstan friction; opt-in `primalnoslip` works with `Newton` and `CG` across all integrators)
+- **Actuator / Sensors**: `PLUGIN` types and sites in collision sensors (`distance`, `normal`, `fromto`) not yet supported
 - **Flex**: experimental — not all features are implemented or optimized yet
 
 [Differentiability via Warp](https://nvidia.github.io/warp/user_guide/differentiability.html) is not yet available. See [#500](https://github.com/google-deepmind/mujoco_warp/issues/500) for progress.
@@ -193,6 +193,7 @@ Key capabilities:
 - Flex deformable rendering
 - Gaussian splat rendering
 - Heterogeneous multi-camera support (different resolutions/FOV/intrinsics for each camera)
+- Fisheye camera projection and lens distortion, including fields of view of 180° or more
 - Lighting and shadow support
 
 The renderer can optionally use OptiX hardware ray tracing in place of Warp's BVH: install it with `pip install mujoco-warp[optix]` (Python 3.12) and pass `backend="optix"` to `create_render_context`. OptiX rendering cannot be recorded into CUDA graphs.

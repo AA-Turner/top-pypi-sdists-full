@@ -22,6 +22,7 @@ from .protocol import (
     CLEAN_ENV_LANG,
     CLEAN_ENV_NETWORK_NAMES,
     CLEAN_ENV_PATH,
+    POSIX_PTY_BOOTSTRAP_MARKER,
     PROCESS_STOP_GRACE_SECONDS,
     STDERR_TAIL_BYTES,
     ProcessCommandEnvironment,
@@ -335,8 +336,12 @@ class PosixProcessBackend(ProcessBackend):
             with self._registry_lock:
                 self._starting += 1
             try:
+                if getattr(sys, "frozen", False):
+                    launch_command = [sys.executable, POSIX_PTY_BOOTSTRAP_MARKER, shell, command]
+                else:
+                    launch_command = helper_python_command("-c", _CHILD_BOOTSTRAP, shell, command)
                 process = subprocess.Popen(
-                    helper_python_command("-c", _CHILD_BOOTSTRAP, shell, command),
+                    launch_command,
                     cwd=cwd or None,
                     env=child_env,
                     stdin=slave_fd,

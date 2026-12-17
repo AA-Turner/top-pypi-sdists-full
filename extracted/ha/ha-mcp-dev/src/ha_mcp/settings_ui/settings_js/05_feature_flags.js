@@ -25,7 +25,7 @@ const FEATURE_META = {
   },
   redact_secrets: {
     label: "Redact Secrets",
-    help: "Redacts secrets from tool responses before they reach the AI assistant. These are replaced with a set/empty marker (so \"is this credential configured?\" stays answerable): app (add-on) options and integration fields marked as passwords, private keys in app options, the app option names listed below, webhook ids and the Home Assistant backup encryption key. No other secret is detected. A password or key redacted this way is also removed from every later tool response (values shorter than 6 characters are skipped, since replacing tiny fragments would corrupt unrelated output). Direct file access tools may not honor Redact Secrets or entity visibility consistently, as they are considered escape-hatch style tools. A file read returns file text as stored, webhook ids included, minus the passwords and keys the server has already redacted. Off by default.",
+    help: "Redacts secrets from tool responses before they reach the AI assistant. These are replaced with a set/empty marker (so \"is this credential configured?\" stays answerable): app (add-on) options and integration fields marked as passwords, private keys in app options, the app option names listed below, webhook ids and the Home Assistant backup encryption key. No other secret is detected. Integration options that are no secrets can be replaced as well, with a warning in the response, when the form that marks the password fields cannot be read in advance. A password or key redacted this way is also removed from every later tool response (values shorter than 6 characters are skipped, since replacing tiny fragments would corrupt unrelated output). Direct file access tools may not honor Redact Secrets or entity visibility consistently, as they are considered escape-hatch style tools. A file read returns file text as stored, webhook ids included, minus the passwords and keys the server has already redacted. Off by default.",
   },
   legacy_component_fallback: {
     label: "Legacy component fallback",
@@ -275,7 +275,7 @@ function renderFeatureFlags(flags) {
     control.className = 'feature-control';
     // Beta sub-flags are disabled at the input level when the master
     // is off, in addition to the .dimmed class on the row. Server-
-    // side rejection (409 in _save_feature_flags) is the
+    // side rejection (409 in apply_feature_flags) is the
     // authoritative guard; this is UX feedback.
     const lockedByMaster = isBetaSub && !masterOn;
     if (f.type === 'bool') {
@@ -622,7 +622,7 @@ async function saveFeatureFlag(fieldName, value) {
     // success. Both are ambiguous in exactly the way a rejected fetch is.
     //
     // File mode stays unambiguous - every failure path in
-    // _write_feature_flag_overrides_file returns before or from the atomic
+    // write_settings_overrides returns before or from the atomic
     // write - and a supervisor validation refusal keeps its real status
     // code, so it lands as `false` and still reverts.
     if (data?.error?.code === 'CONNECTION_FAILED') return null;

@@ -19,12 +19,12 @@ import array
 from datetime import date, datetime, timezone
 
 import pytest
-from nanoarrow._array import CArrayBuilder
-from nanoarrow._utils import NanoarrowException
-from nanoarrow.c_schema import c_schema_view
 
 import nanoarrow as na
 from nanoarrow import device
+from nanoarrow._array import CArrayBuilder
+from nanoarrow._utils import NanoarrowException
+from nanoarrow.c_schema import c_schema_view
 
 
 def test_c_array_from_c_array():
@@ -73,11 +73,12 @@ def test_c_array_from_old_pyarrow():
 
     assert list(c_array.view().buffer(1)) == [1, 2, 3]
 
+    not_array = pa.int32()
+    assert hasattr(not_array, "_export_to_c")
+
     # Make sure that this heuristic won't result in trying to import
     # something else that has an _export_to_c method
     with pytest.raises(TypeError, match="Can't resolve ArrayBuilder"):
-        not_array = pa.int32()
-        assert hasattr(not_array, "_export_to_c")
         na.c_array(not_array)
 
 
@@ -131,6 +132,24 @@ def test_c_array_slice():
     array2 = array[-2:]
     assert array2.offset == 1
     assert array2.length == 2
+
+
+def test_c_array_slice_null_count():
+    array = na.c_array([1, None, 3, None], na.int64())
+    assert array.null_count == 2
+
+    # A full slice has the same null count as its parent
+    assert array[:].null_count == 2
+
+    # A null count of zero applies to any slice
+    no_nulls = na.c_array([1, 2, 3, 4], na.int64())
+    assert no_nulls[1:3].null_count == 0
+
+    # Otherwise, the null count of a slice is unknown until computed
+    array2 = array[2:3]
+    assert array2.null_count == -1
+    assert array2.view().null_count == 0
+    assert array[1:3].view().null_count == 1
 
 
 def test_c_array_slice_errors():
@@ -273,6 +292,47 @@ def test_c_array_from_iterable_empty():
     assert len(array_view.buffer(2)) == 0
 
 
+def test_c_array_from_iterable_fixed_size_list():
+    schema = na.fixed_size_list(na.int32(), 2)
+    arr = na.c_array(iter([iter([1, None]), None, range(2, 4)]), schema)
+    assert arr.null_count == 1
+    assert arr.child(0).length == 6
+    assert na.Array(arr).to_pylist() == [[1, None], None, [2, 3]]
+    assert na.Array(na.c_array(iter(()), schema)).to_pylist() == []
+
+
+def test_c_array_from_iterable_nested_fixed_size_list():
+    schema = na.fixed_size_list(na.fixed_size_list(na.string(nullable=False), 2), 1)
+    assert na.array([None, [None], [["a", "b"]]], schema).to_pylist() == [
+        None,
+        [None],
+        [["a", "b"]],
+    ]
+
+
+def test_c_array_from_iterable_zero_width_fixed_size_list():
+    rows = [[]] * 8 + [None, []]
+    arr = na.c_array(iter(rows), na.fixed_size_list(na.int32(), 0))
+    assert arr.child(0).length == 0
+    assert arr.null_count == 1
+    assert na.Array(arr).to_pylist() == rows
+
+
+@pytest.mark.parametrize("row", [[1], [1, 2, 3]])
+def test_c_array_from_iterable_fixed_size_list_wrong_length(row):
+    with pytest.raises(ValueError, match="Expected 2 items"):
+        na.c_array([iter(row)], na.fixed_size_list(na.int32(), 2))
+
+
+def test_c_array_from_iterable_fixed_size_list_non_nullable():
+    schema = na.fixed_size_list(na.int32(nullable=False), 2)
+    assert na.array([None, [1, 2]], schema).to_pylist() == [None, [1, 2]]
+    with pytest.raises(ValueError, match="non-nullable list item"):
+        na.c_array([[1, None]], schema)
+    with pytest.raises(ValueError, match="non-nullable fixed-size list"):
+        na.c_array([None], na.fixed_size_list(na.int32(), 2, nullable=False))
+
+
 def test_c_array_from_iterable_string():
     string = na.c_array(["abc", None, "defg"], na.string())
     assert string.length == 3
@@ -284,7 +344,10 @@ def test_c_array_from_iterable_string():
     assert len(array_view.buffer(2)) == 7
 
     # Check an item that is not a str()
-    with pytest.raises(ValueError):
+    with pytest.raises(
+        ValueError,
+        match="bad argument type for built-in operation",
+    ):
         na.c_array([b"1234"], na.string())
 
 
@@ -324,7 +387,10 @@ def test_c_array_from_iterable_bytes():
     assert len(array_view.buffer(1)) == 4
     assert len(array_view.buffer(2)) == 7
 
-    with pytest.raises(ValueError):
+    with pytest.raises(
+        ValueError,
+        match="a bytes-like object is required, not 'str'",
+    ):
         na.c_array(["1234"], na.binary())
 
     buf_not_bytes = na.c_buffer([1, 2, 3], na.int32())

@@ -36,7 +36,8 @@ type HarnessApiCause = Literal[
 ``cancelled`` outcome, so the metric label is never empty.
 
 - ``model_unavailable``: the model API failed, was unavailable or gave a reply the Harness
-  cannot use, and retrying did not help.
+  cannot use, and retrying did not help. A reply Core refused is the Harness's own failure
+  (``runtime_error``, see `TURN_FAILURE_REASONS`).
 - ``model_rejected``: the model API refused the request itself, or the credentials.
 - ``context_overflow``: the conversation no longer fits the model, or compacting it failed.
 - ``hook_contract``: the agent's Hooks or capabilities are wired against their contract.
@@ -170,6 +171,19 @@ TURN_FAILURES: Mapping[str, TurnFailure] = {
 }
 
 
+UNUSABLE_REPLY_REASON = "unusable_reply"
+"""The `details.reason` of a `completion_failed_permanently` Turn whose model reply Core refused."""
+
+# A Turn failure whose code and `details.reason` are listed here counts against the Turn SLA
+# with this outcome and cause, not its code's: the code, and so its kind in `TURN_FAILURES`,
+# stays the one clients word, and the cause names what really failed.
+TURN_FAILURE_REASONS: Mapping[tuple[str, str], tuple[HarnessApiOutcome, HarnessApiCause]] = {
+    # The model answered, and the Runtime handed Core a reply it should have made valid (a
+    # finish that disagrees with its tool calls, a tool call with no name): the Harness failed.
+    ("completion_failed_permanently", UNUSABLE_REPLY_REASON): ("failure", "runtime_error"),
+}
+
+
 def report_unlisted_turn_failure(code: str) -> None:
     """Log a failed Turn's code that this table does not list, so the failure gets listed.
 
@@ -182,7 +196,9 @@ def report_unlisted_turn_failure(code: str) -> None:
 
 __all__ = [
     "INTERNAL_ERROR_CODE",
+    "UNUSABLE_REPLY_REASON",
     "TURN_FAILURES",
+    "TURN_FAILURE_REASONS",
     "HarnessApiCause",
     "HarnessApiOutcome",
     "TurnFailure",

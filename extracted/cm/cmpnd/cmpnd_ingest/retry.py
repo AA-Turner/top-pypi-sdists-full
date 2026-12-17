@@ -54,9 +54,8 @@ RETRYABLE_STATUSES = frozenset({502, 503, 504})
 MAX_ATTEMPTS = 10
 BUDGET_SECONDS = 90.0
 
-# The longest single wait, and so also the most of a `Retry-After` hint we will
-# honour. Honouring the hint unbounded would hand any hop on the path the power
-# to stall the client for as long as it likes.
+# Ordinary backoff cap. A trace upload can wait longer for its byte allowance
+# to refill, within BUDGET_SECONDS.
 MAX_DELAY_SECONDS = 15.0
 
 _FIRST_DELAY_SECONDS = 0.5
@@ -179,6 +178,14 @@ def delay_for(attempt: int, response: httpx.Response | None = None) -> float:
     return min(delay, MAX_DELAY_SECONDS)
 
 
+def is_trace_throttle(response: httpx.Response) -> bool:
+    """Serve refused the upload before writing and will replenish the allowance."""
+    if response.status_code != 429:
+        return False
+    body = _json_body(response)
+    return isinstance(body, dict) and body.get("error_code") == "trace_rate_limit" and body.get("retryable") is True
+
+
 def is_downtime(response: httpx.Response) -> bool:
     """Whether this answer says the platform is in scheduled downtime."""
     body = _json_body(response)
@@ -248,6 +255,17 @@ class TransientTally:
 
     def exhausted(self, now: float) -> bool:
         return self.count >= MAX_ATTEMPTS or self.elapsed(now) >= BUDGET_SECONDS
+
+    def export_delay(self, now: float, response: httpx.Response | None) -> float | None:
+        """Stop if the next upload cannot fit rather than retry before the refill."""
+        if self.exhausted(now):
+            return None
+        delay = delay_for(self.count - 1, response)
+        if response is not None and is_trace_throttle(response):
+            delay = max(delay, retry_after_seconds(response) or 0.0)
+            if self.elapsed(now) + delay >= BUDGET_SECONDS:
+                return None
+        return delay
 
     def describe(self, now: float) -> str:
         """e.g. ``7 transient responses over 63.4s (503=6, ConnectError=1)``."""

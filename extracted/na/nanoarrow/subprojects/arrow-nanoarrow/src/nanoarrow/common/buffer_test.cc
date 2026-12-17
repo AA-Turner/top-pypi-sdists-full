@@ -54,6 +54,18 @@ static void TestAllocatorFree(struct ArrowBufferAllocator* allocator, uint8_t* p
 static struct ArrowBufferAllocator test_allocator = {&TestAllocatorReallocate,
                                                      &TestAllocatorFree, nullptr};
 
+TEST(BufferTest, BufferRangeIsValid) {
+  EXPECT_TRUE(_ArrowBufferRangeIsValid(0, 0, 0));
+  EXPECT_TRUE(_ArrowBufferRangeIsValid(8, 2, 6));
+  EXPECT_TRUE(_ArrowBufferRangeIsValid(8, 8, 0));
+  EXPECT_FALSE(_ArrowBufferRangeIsValid(8, -1, 1));
+  EXPECT_FALSE(_ArrowBufferRangeIsValid(8, 0, -1));
+  EXPECT_FALSE(_ArrowBufferRangeIsValid(8, 9, 0));
+  EXPECT_FALSE(_ArrowBufferRangeIsValid(8, 2, 7));
+  EXPECT_TRUE(_ArrowBufferRangeIsValid(INT64_MAX, INT64_MAX - 1, 1));
+  EXPECT_FALSE(_ArrowBufferRangeIsValid(INT64_MAX, INT64_MAX, 1));
+}
+
 TEST(BufferTest, BufferTestBasic) {
   struct ArrowBuffer buffer;
 
@@ -647,6 +659,16 @@ TEST(BitmapTest, BitmapTestAppendInt8Unsafe) {
     EXPECT_EQ(ArrowBitGet(bitmap.buffer.data, i), test_values[i - 136]);
   }
 
+  // Append fewer values than are needed to complete the current byte
+  int8_t short_values[] = {1, 0, 1};
+  ASSERT_EQ(ArrowBitmapReserve(&bitmap, 3), NANOARROW_OK);
+  ArrowBitmapAppendInt8Unsafe(&bitmap, short_values, 3);
+  EXPECT_EQ(bitmap.size_bits, 207);
+  EXPECT_EQ(bitmap.buffer.size_bytes, 26);
+  for (int i = 0; i < 3; i++) {
+    EXPECT_EQ(ArrowBitGet(bitmap.buffer.data, 204 + i), short_values[i]);
+  }
+
   ArrowBitmapReset(&bitmap);
 }
 
@@ -700,6 +722,16 @@ TEST(BitmapTest, BitmapTestAppendInt32Unsafe) {
   }
   for (int i = 136; i < 204; i++) {
     EXPECT_EQ(ArrowBitGet(bitmap.buffer.data, i), test_values[i - 136]);
+  }
+
+  // Append fewer values than are needed to complete the current byte
+  int32_t short_values[] = {1, 0, 1};
+  ASSERT_EQ(ArrowBitmapReserve(&bitmap, 3), NANOARROW_OK);
+  ArrowBitmapAppendInt32Unsafe(&bitmap, short_values, 3);
+  EXPECT_EQ(bitmap.size_bits, 207);
+  EXPECT_EQ(bitmap.buffer.size_bytes, 26);
+  for (int i = 0; i < 3; i++) {
+    EXPECT_EQ(ArrowBitGet(bitmap.buffer.data, 204 + i), short_values[i]);
   }
 
   ArrowBitmapReset(&bitmap);

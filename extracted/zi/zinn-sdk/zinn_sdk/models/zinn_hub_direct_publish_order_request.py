@@ -28,6 +28,10 @@ class ZinnHubDirectPublishOrderRequest:
         article_title (str | Unset):
         article_body (str | Unset):
         language (str | Unset):  Default: 'en'.
+        niche (str | Unset): The order's niche, ideally one of the feed's `grey_niches` codes (free text is read too). A
+            niche in the listing's `refused_niches` is refused (`niche_refused`); a grey niche on a listing with a
+            `grey_price` must pay it. The link URLs, anchors and title are read as well, so a casino link with no niche is
+            still a casino order.
     """
 
     order_id: str
@@ -37,6 +41,7 @@ class ZinnHubDirectPublishOrderRequest:
     article_title: str | Unset = UNSET
     article_body: str | Unset = UNSET
     language: str | Unset = "en"
+    niche: str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -57,6 +62,8 @@ class ZinnHubDirectPublishOrderRequest:
 
         language = self.language
 
+        niche = self.niche
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -73,6 +80,8 @@ class ZinnHubDirectPublishOrderRequest:
             field_dict["article_body"] = article_body
         if language is not UNSET:
             field_dict["language"] = language
+        if niche is not UNSET:
+            field_dict["niche"] = niche
 
         return field_dict
 
@@ -101,6 +110,8 @@ class ZinnHubDirectPublishOrderRequest:
 
         language = d.pop("language", UNSET)
 
+        niche = d.pop("niche", UNSET)
+
         zinn_hub_direct_publish_order_request = cls(
             order_id=order_id,
             publisher_uid=publisher_uid,
@@ -109,6 +120,7 @@ class ZinnHubDirectPublishOrderRequest:
             article_title=article_title,
             article_body=article_body,
             language=language,
+            niche=niche,
         )
 
         zinn_hub_direct_publish_order_request.additional_properties = d

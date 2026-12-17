@@ -130,6 +130,11 @@ class TrainerFamily:
         total = getattr(trainer, "total_training_steps", None)
         return total if isinstance(total, int) else None
 
+    def get_data_epoch(self, trainer: Any, step: int | None = None) -> int | None:
+        """The 0-based pass over the train data step ``step`` (default: the one training now) drew its batch in, which
+        an eval on that step's weights carries too (episodes C1); None: this family cannot say."""
+        return None
+
     def read_train_rows(self, trainer: Any, batch: Any) -> list[VerlRow]:
         raise NotImplementedError
 
@@ -182,6 +187,21 @@ class DataProtoFamily(TrainerFamily):
 
     def read_train_rows(self, trainer: Any, batch: Any) -> list[VerlRow]:
         return read_dataproto_rows(batch)
+
+    def get_data_epoch(self, trainer: Any, step: int | None = None) -> int | None:
+        """`fit`'s `epoch` (a local, logged as `training/epoch`, `ray_trainer.py:1768`) by verl's own resume formula,
+        `global_steps // len(train_dataloader)` over the steps done (`:1432`): step g (1-based) trains the g-th
+        batch drawn. Step 0 (the eval before training) trained none: none. A step that may draw several batches
+        (DAPO's `filter_groups`) has no such count: none."""
+        filter_groups = getattr(getattr(getattr(trainer, "config", None), "algorithm", None), "filter_groups", None)
+        if filter_groups is not None and getattr(filter_groups, "enable", False):
+            return None
+        try:
+            size = len(trainer.train_dataloader)
+        except Exception:  # noqa: BLE001 -- no dataloader length: no epoch
+            return None
+        step = self.get_train_step(trainer) if step is None else step
+        return (step - 1) // size if isinstance(size, int) and size > 0 and step >= 1 else None
 
     def stamp_actor(self, trainer: Any, batch: Any, step: int, keys: list[str]) -> Stamp | None:
         clear = stamp_update_batch(trainer, batch, step, keys)  # the legacy path S0 proved (T3)
@@ -245,6 +265,10 @@ class FullyAsyncFamily(DataProtoFamily):
         total = getattr(trainer, "total_train_steps", None)
         return total if isinstance(total, int) else None
 
+    def get_data_epoch(self, trainer: Any, step: int | None = None) -> int | None:
+        """Its samples were drawn by the rollouter, in another process and ahead of this step: none."""
+        return None
+
     def get_stale_count(self, batch: Any) -> Any:
         return (getattr(batch, "meta_info", None) or {}).get(STALE_COUNT_KEY)
 
@@ -300,6 +324,9 @@ class RollouterFamily(DataProtoFamily):
         return max(capture.versions) if capture.versions else None
 
     def get_total_steps(self, trainer: Any) -> int | None:
+        return None
+
+    def get_data_epoch(self, trainer: Any, step: int | None = None) -> int | None:
         return None
 
 
@@ -795,7 +822,8 @@ class TrainerWraps:
         except Exception:
             session.recorder.mark_failed(step)
             raise
-        return step, session.recorder.record_train(step, rows)
+        epoch = session.guard.call("the epoch", family.get_data_epoch, trainer)
+        return step, session.recorder.record_train(step, rows, data_epoch=epoch)
 
     @staticmethod
     def _record_warmup(session: Any, family: TrainerFamily, trainer: Any, batch: Any) -> None:
@@ -807,7 +835,8 @@ class TrainerWraps:
         except Exception:
             session.recorder.mark_failed(step)
             raise
-        session.recorder.record_dropped(step, rows, CRITIC_WARMUP_DROP)
+        epoch = session.guard.call("the epoch", family.get_data_epoch, trainer)
+        session.recorder.record_dropped(step, rows, CRITIC_WARMUP_DROP, data_epoch=epoch)
 
     @staticmethod
     def _commit(session: Any, family: TrainerFamily, trainer: Any, step: int) -> None:
@@ -828,9 +857,19 @@ class TrainerWraps:
             session.recorder.mark_failed(step)
             raise
         if rows:
-            session.recorder.record_eval(step, rows)
+            epoch = session.guard.call("the epoch", self._get_eval_epoch, family, trainer, step)
+            session.recorder.record_eval(step, rows, data_epoch=epoch)
             session.training_guard.call("per-sample eval metrics", session.eval_points.log, step, rows,
                                capture.validation.reward_extras)
+
+    @staticmethod
+    def _get_eval_epoch(family: TrainerFamily, trainer: Any, step: int) -> int | None:
+        """The pass behind the weights an eval at ``step`` reads; none while the critic warms up alone (the actor has
+        not been updated yet, so its weights come from no pass)."""
+        epoch = family.get_data_epoch(trainer, step)
+        if epoch is None:
+            return None  # a family that cannot say reads no warmup either
+        return None if family.is_critic_warmup(trainer) else epoch
 
     def _get_inside(self) -> set[str]:
         inside = getattr(self._local, "names", None)

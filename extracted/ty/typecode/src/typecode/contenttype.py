@@ -12,14 +12,9 @@ import io
 import os
 
 import attr
-from binaryornot.helpers import get_starting_chunk
-from binaryornot.helpers import is_binary_string
 from pdfminer.pdfparser import PDFParser
 from pdfminer.pdfdocument import PDFDocument
-from pdfminer.pdfparser import PDFSyntaxError
-from pdfminer.psparser import PSSyntaxError
-from pdfminer.pdfdocument import PDFEncryptionError
-from pdfminer.pdftypes import PDFException
+from pdfminer.psparser import PSException
 
 from commoncode import filetype
 from commoncode import fileutils
@@ -31,6 +26,8 @@ from typecode import entropy
 from typecode import extractible
 from typecode import magic2
 from typecode import mimetypes
+from typecode.binary import get_starting_chunk
+from typecode.binary import is_binary_chunk
 from typecode.pygments_lexers import ClassNotFound as LexerClassNotFound
 from typecode.pygments_lexers import get_lexer_for_filename
 from typecode.pygments_lexers import guess_lexer
@@ -214,6 +211,7 @@ class Type(object):
         "is_source",
         "is_stripped_elf",
         "is_winexe",
+        "is_macho",
         "is_makefile",
     ]
     exportable_attributes = (
@@ -435,6 +433,9 @@ class Type(object):
             return self._is_archive
 
         self._is_archive = False
+        if not self.is_file:
+            return self._is_archive
+
         docx_type_end = "2007+"
 
         ft = self.filetype_file.lower()
@@ -633,7 +634,7 @@ class Type(object):
         """
         if self._is_pdf_with_text is None:
             self._is_pdf_with_text = False
-            if not self.is_file is True and not self.is_pdf is True:
+            if not self.is_file is True or not self.is_pdf is True:
                 self._is_pdf_with_text = False
             else:
                 with open(self.location, "rb") as pf:
@@ -641,7 +642,7 @@ class Type(object):
                         parser = PDFParser(pf)
                         doc = PDFDocument(parser)
                         self._is_pdf_with_text = doc.is_extractable
-                    except (PDFSyntaxError, PSSyntaxError, PDFException, PDFEncryptionError):
+                    except PSException:
                         self._is_pdf_with_text = False
         return self._is_pdf_with_text
 
@@ -688,6 +689,7 @@ class Type(object):
         if self._is_data is None:
             if not self.is_file:
                 self._is_data = False
+                return self._is_data
 
             large_file = 5 * 1000 * 1000
             large_text_file = 2 * 1000 * 1000
@@ -794,6 +796,14 @@ class Type(object):
         """
         ft = self.filetype_file.lower()
         return "for ms windows" in ft or ft.startswith("pe32")
+
+    @property
+    def is_macho(self):
+        """
+        Return True if the file is a Mach-O binary (macOS, iOS).
+        """
+        ft = self.filetype_file.lower()
+        return ft.startswith("mach-o") or self.mimetype_file.startswith("application/x-mach-binary")
 
     @property
     def is_elf(self):
@@ -918,21 +928,24 @@ def get_pygments_lexer(location):
     #  - and finally the begining of the file content.
     # We try with lowercase as detection is skewed otherwise (e.g. .java vs .JAVA)
 
-    try:
+    with contextlib.suppress(LexerClassNotFound):
         return get_lexer_for_filename(location)
-    except LexerClassNotFound:
-        try:
+
+    # Each lookup matches the file name against every lexer pattern.
+    file_name = os.path.basename(location)
+    if file_name != file_name.lower():
+        with contextlib.suppress(LexerClassNotFound):
             return get_lexer_for_filename(location.lower())
+
+    # only try content-based detection if we do not have an extension
+    ext = fileutils.file_extension(location)
+    if not ext:
+        try:
+            # if Pygments does not guess we should not carry forward
+            content = get_text_file_start(location)
+            return guess_lexer(content)
         except LexerClassNotFound:
-            # only try content-based detection if we do not have an extension
-            ext = fileutils.file_extension(location)
-            if not ext:
-                try:
-                    # if Pygments does not guess we should not carry forward
-                    content = get_text_file_start(location)
-                    return guess_lexer(content)
-                except LexerClassNotFound:
-                    return
+            return
 
 
 def get_text_file_start(location, length=4096):
@@ -940,17 +953,14 @@ def get_text_file_start(location, length=4096):
     Return a unicode string with up the first "length" characters from the text
     file at location.
     """
-    content = None
     # read the first 4K of the file
     try:
         with io.open(location, "r") as f:
-            content = f.read(length)
-    except:
+            return f.read(length)
+    except Exception:
         # try again as bytes and force unicode
-        with open(location, "rb") as f:
-            content = text.as_unicode(f.read(length))
-    finally:
-        return content
+        with contextlib.suppress(Exception), open(location, "rb") as f:
+            return text.as_unicode(f.read(length))
 
 
 def get_filetype(location):
@@ -998,4 +1008,7 @@ def is_binary(location):
     )
     if location.endswith(known_extensions):
         return True
-    return is_binary_string(get_starting_chunk(location))
+
+    chunk = get_starting_chunk(location)
+    # A PDF is binary, even when its first bytes are text.
+    return chunk.startswith(b"%PDF-") or is_binary_chunk(chunk)

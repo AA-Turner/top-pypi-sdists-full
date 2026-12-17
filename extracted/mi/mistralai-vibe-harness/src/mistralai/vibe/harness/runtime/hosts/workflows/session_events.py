@@ -998,35 +998,59 @@ class WorkflowSessionEventPublisher(SessionEventPublisher):
         size, limit = self._published_state_bytes(projection.state)
         if size <= limit:
             return projection
+        details = entry.details if isinstance(entry.details, dict) else {}
         logger.warning(
             "App tool call too large for history, published without its result",
             code=_TOOL_RESULT_TOO_LARGE_CODE,
+            entry_error_code=details.get("error_code"),
+            tool_name=details.get("tool"),
             session_id=self._session_id,
             entry_id=entry.id,
             publisher_type=self.publisher_type,
             entry_bytes=size,
             limit_bytes=limit,
         )
-        details = entry.details if isinstance(entry.details, dict) else {}
         # A rebuilt Session, and the host of the app that made the call, read this as its failure.
-        without_result = {
-            **details,
-            "content": [],
-            "structured_content": None,
-            "is_error": True,
-            "error_message": (
-                "This tool call ran, but its result was not kept in the Session history: the "
-                f"entry was {size} bytes, over the {limit} bytes one can hold (sizes before any "
-                "encryption). The app that made the call got the result in the call's answer."
-            ),
-        }
-        reduced = self.project_history_entry(entry.model_copy(update={"details": without_result}))
-        if reduced is None or self._published_state_bytes(reduced.state)[0] <= limit:
-            return reduced
-        # The arguments alone are over the limit, so the entry keeps the call's identity only.
-        return self.project_history_entry(
-            entry.model_copy(update={"details": {**without_result, "arguments": {}}})
+        # A call that already failed keeps its own code and, while the entry then fits, its own
+        # message, so a Hook's skip stays `tool_skipped` with its reason, even when the arguments
+        # alone are what is too large.
+        failed_message = details.get("error_message")
+
+        def without(dropped: str, *, keep_message: bool) -> dict[str, JsonValue]:
+            note = (
+                f"Not kept in the Session history: this call's {dropped}, as the entry was {size} "
+                f"bytes, over the {limit} bytes one can hold (sizes before any encryption)."
+            )
+            if keep_message and isinstance(failed_message, str):
+                message = f"{failed_message} ({note})"
+            else:
+                message = (
+                    f"{note} The app that made the call got the result or error in the call's "
+                    "answer."
+                )
+            return {
+                **details,
+                "content": [],
+                "structured_content": None,
+                "is_error": True,
+                "error_code": details.get("error_code") or _TOOL_RESULT_TOO_LARGE_CODE,
+                "error_message": message,
+            }
+
+        # Each step leaves out more, until the entry fits; the last keeps the call's identity only.
+        # A message too large on its own goes before arguments that would fit.
+        steps = (
+            without("result", keep_message=True),
+            {**without("result and arguments", keep_message=True), "arguments": {}},
+            without("result and error message", keep_message=False),
+            {**without("result, arguments and error message", keep_message=False), "arguments": {}},
         )
+        reduced = None
+        for details_left in steps:
+            reduced = self.project_history_entry(entry.model_copy(update={"details": details_left}))
+            if reduced is None or self._published_state_bytes(reduced.state)[0] <= limit:
+                return reduced
+        return reduced
 
     async def _publish_added_entry(self, entry: harness_session.HistoryEntry) -> None:
         projection = self._project_public_entry(entry, task_started=False)

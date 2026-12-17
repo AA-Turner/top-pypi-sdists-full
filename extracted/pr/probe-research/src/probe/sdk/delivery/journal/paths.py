@@ -327,7 +327,7 @@ def find_outbox_roots(environ=None) -> "list[tuple[Path, bool]]":
     anyone could have made first, trusted only once `is_trusted_dir` says so): the default root, the home's (writes
     queued there before the outbox moved to local disk, D11), the $TMPDIR fallbacks, each job's own (Q1) and, for
     this machine's, the roots processes noted (a job's own $TMPDIR). `Journal.discover` reads their queues."""
-    from ....foundation.service_api.handoff import get_job_outbox_roots, get_recorded_outbox_roots
+    from ....foundation.outbox_root import get_job_outbox_roots, get_recorded_outbox_roots
 
     fallbacks = _fallback_roots(environ)
     place = get_outbox_place(environ)

@@ -85,11 +85,14 @@ def get_cpu_gpu_estimate(
     batchsize: int,
     loss: UserLoss,
     take_gpu_est: bool = True,
+    output_scale: float = 1.0,
 ) -> str | None:
+    """``output_scale`` sizes ``output_data`` to the items the estimate assumes
+    it covers when the caller measured a smaller batch."""
     estimated_cpu_memory = estimate_cpu_memory(batchsize)
 
     total_input_bytes = get_dataset_size(input_data, batchsize)
-    total_output_bytes = get_output_size(output_data, batchsize)
+    total_output_bytes = int(get_output_size(output_data, batchsize) * output_scale)
     total_model_params = get_model_memory_usage(model, loss)
     total_bytes_count = total_input_bytes + total_output_bytes + total_model_params
 

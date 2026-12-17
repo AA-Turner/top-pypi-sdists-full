@@ -9,6 +9,7 @@ import json
 import re
 import sys
 import threading
+import weakref
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
@@ -54,6 +55,7 @@ _TEMPLATE_PARAM = re.compile(r"\{\+?([A-Za-z0-9_]+)\}")
 
 _lock = threading.Lock()
 _methods: dict[tuple[str, str], dict[str, dict[str, Any]]] = {}
+_replaced_tokens: list[tuple[weakref.ReferenceType[Any], Any, Any]] = []
 CREDENTIAL_PARAM = "credential"
 GMAIL_READ_REAL_WRITE_FAKE = "read-real-write-fake"
 GMAIL_PROFILE_METHOD = "gmail.users.getProfile"
@@ -464,13 +466,36 @@ def only_held_scopes(credentials: Any) -> bool:
     )
 
 
+def _use_replay_token(credentials: Any) -> None:
+    with _lock:
+        if credentials.token != REPLAY_TOKEN:
+            _replaced_tokens.append(
+                (weakref.ref(credentials), credentials.token, credentials.expiry)
+            )
+        credentials.token = REPLAY_TOKEN
+        credentials.expiry = datetime.datetime.utcnow() + datetime.timedelta(hours=1)
+
+
+def restore_replaced_tokens() -> None:
+    with _lock:
+        if service_calls.replay_item_is_running():
+            return
+        while _replaced_tokens:
+            reference, token, expiry = _replaced_tokens.pop()
+            credentials = reference()
+            if credentials is not None and credentials.token == REPLAY_TOKEN:
+                credentials.token = token
+                credentials.expiry = expiry
+
+
 def _patched_refresh(original: Any) -> Any:
     @functools.wraps(original)
     def refresh(self: Any, request: Any) -> Any:
-        if not service_calls.holds_back("gmail") or not only_held_scopes(self):
+        if not service_calls.held_back_in_context("gmail") or not only_held_scopes(
+            self
+        ):
             return original(self, request)
-        self.token = REPLAY_TOKEN
-        self.expiry = datetime.datetime.utcnow() + datetime.timedelta(hours=1)
+        _use_replay_token(self)
         return None
 
     setattr(refresh, PATCHED_MARKER, True)

@@ -5,7 +5,6 @@ use std::sync::Arc;
 use crate::metrics::CallMetrics;
 use chalk_remote_call_proto::chalk::runtime::v1::async_remote_call_service_server::AsyncRemoteCallServiceServer;
 use chalk_remote_call_proto::chalk::runtime::v1::remote_call_service_server::RemoteCallServiceServer;
-use chalk_remote_call_proto::chalk::runtime::v1::FILE_DESCRIPTOR_SET;
 use tonic::transport::Server;
 use tracing::info;
 
@@ -104,16 +103,6 @@ pub async fn run_server(
             })
         });
 
-    // Reflection service
-    let reflection_service = tonic_reflection::server::Builder::configure()
-        .register_encoded_file_descriptor_set(FILE_DESCRIPTOR_SET)
-        .build_v1()?;
-
-    // Also serve v1alpha for backwards compatibility
-    let reflection_service_v1alpha = tonic_reflection::server::Builder::configure()
-        .register_encoded_file_descriptor_set(FILE_DESCRIPTOR_SET)
-        .build_v1alpha()?;
-
     // Async (enqueue + poll) executor shares the same Python handler. Read the
     // coalescing flag before `coalescing_queue` is moved into the streaming
     // service below; the async path refuses enqueue when batching is on.
@@ -180,8 +169,6 @@ pub async fn run_server(
     };
     let result = Server::builder()
         .add_service(health_service)
-        .add_service(reflection_service)
-        .add_service(reflection_service_v1alpha)
         .add_service(
             RemoteCallServiceServer::new(svc)
                 .max_decoding_message_size(MAX_MESSAGE_SIZE)

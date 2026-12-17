@@ -12,6 +12,7 @@ import threading
 import time
 from collections.abc import Sequence
 from typing import Any
+from unittest.mock import patch
 from uuid import UUID, uuid4
 
 import httpx
@@ -1309,6 +1310,46 @@ def test_data_send_rejects_a_body_refusal_without_the_signal(status: int, code: 
     assert exporter._error_count == 0
 
 
+def _trace_throttle(seconds: int) -> tuple[int, dict, dict]:
+    return (
+        429,
+        {"error_code": "trace_rate_limit", "retryable": True, "retry_after": seconds},
+        {"Retry-After": str(seconds)},
+    )
+
+
+def test_trace_throttle_retries_only_the_refused_upload():
+    # Free replenishes a 512 KiB shortfall in 32 seconds, beyond the normal backoff cap.
+    capture = SequenceCapture([200, _trace_throttle(32), 200])
+    exporter = _make_seq_exporter(capture)
+    waited = _stub_retry_wait(exporter)
+    exporter._flush_batch([_item("trace", _make_trace()), _item("span", _make_span())])
+
+    assert waited == [32]
+    accepted, refused, retried = capture.requests
+    assert accepted.url != refused.url
+    assert (retried.url, retried.content) == (refused.url, refused.content)
+    assert exporter._exported_count == 2
+    assert exporter._error_count == exporter._dropped_count == 0
+
+
+@pytest.mark.parametrize(("seconds", "attempts"), [(1, retry.MAX_ATTEMPTS), (32, 3), (1600, 1)])
+def test_trace_throttle_stops_at_export_budget(seconds, attempts, caplog):
+    capture = SequenceCapture([_trace_throttle(seconds)])
+    exporter = _make_seq_exporter(capture)
+    waited = _stub_retry_wait(exporter)
+    # Two 32-second waits leave 26 seconds. A third would exceed the budget.
+    with patch.object(exporter_http, "time", autospec=True) as clock:
+        clock.monotonic.side_effect = lambda: 100.0 + sum(waited)
+        exporter._flush_batch([_item("trace", _make_trace())])
+
+    assert len(capture.requests) == attempts
+    assert len(waited) == attempts - 1
+    assert exporter._error_count == 1
+    assert exporter._exported_count == exporter._dropped_count == 0
+    assert "trace_rate_limit" in caplog.text
+
+
 def test_data_send_does_not_retry_429_still_dropped():
     """A 429 is backpressure — recorded as dropped, once, not retried."""
     capture = SequenceCapture([429])
@@ -1339,14 +1380,12 @@ def test_data_send_honours_retryable_true_on_an_unexpected_status():
     assert exporter._exported_count > 0
 
 
-def test_data_send_flag_does_not_override_429_drop():
-    """A *flagged* 429 stays a drop: backpressure outranks the retryable signal.
-
-    The one exemption the body flag cannot win. Retrying into a server that asked
-    us to shed would amplify the overload the 429 exists to relieve, so the drop
-    semantics hold even when the body says the write is worth re-sending.
-    """
-    capture = ContractCapture([_transient_answer(429)])
+@pytest.mark.parametrize(
+    "body",
+    [{"retryable": True}, {"error_code": "run_key_budget", "retryable": True}, {"error_code": "trace_rate_limit"}],
+)
+def test_data_send_requires_both_trace_throttle_signals_to_retry_429(body):
+    capture = ContractCapture([(429, body, {"Retry-After": "1"})])
     exporter = _make_seq_exporter(capture)
 
     exporter._flush_batch([_item("trace", _make_trace())])

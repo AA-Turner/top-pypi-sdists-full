@@ -70,6 +70,11 @@ def _parse_response(
 
         return response_200
 
+    if response.status_code == 400:
+        response_400 = Error.from_dict(response.json())
+
+        return response_400
+
     if response.status_code == 401:
         response_401 = Error.from_dict(response.json())
 
@@ -84,11 +89,6 @@ def _parse_response(
         response_404 = Error.from_dict(response.json())
 
         return response_404
-
-    if response.status_code == 406:
-        response_406 = Error.from_dict(response.json())
-
-        return response_406
 
     if response.status_code == 410:
         response_410 = Error.from_dict(response.json())
@@ -119,11 +119,20 @@ def _parse_response(
 def _build_response(
     *, client: AuthenticatedClient | Client, response: httpx2.Response
 ) -> Response[Error | list[HeaderWithCursor]]:
+    try:
+        parsed = _parse_response(client=client, response=response)
+    except (KeyError, TypeError, ValueError):
+        # An edge proxy can send an error with a body that is not the documented
+        # JSON, such as plain text or HTML. Keep the status and the headers, as
+        # for an undocumented status.
+        if not response.is_error:
+            raise
+        parsed = None
     return Response(
         status_code=HTTPStatus(response.status_code),
         content=response.content,
         headers=response.headers,
-        parsed=_parse_response(client=client, response=response),
+        parsed=parsed,
     )
 
 

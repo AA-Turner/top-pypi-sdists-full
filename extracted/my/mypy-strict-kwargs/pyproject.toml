@@ -16,7 +16,7 @@ license = { file = "LICENSE" }
 authors = [
     { name = "Adam Dangoor", email = "adamdangoor@gmail.com" },
 ]
-requires-python = ">=3.11"
+requires-python = ">=3.13"
 classifiers = [
     "Development Status :: 5 - Production/Stable",
     "Environment :: Web Environment",
@@ -24,8 +24,6 @@ classifiers = [
     "Operating System :: Microsoft :: Windows",
     "Operating System :: POSIX",
     "Programming Language :: Python :: 3 :: Only",
-    "Programming Language :: Python :: 3.11",
-    "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
     "Programming Language :: Python :: 3.15",
@@ -35,7 +33,6 @@ dynamic = [
 ]
 dependencies = [
     "mypy>=2.4.0",
-    "typing-extensions>=4.4.0",
 ]
 urls.Documentation = "https://mypy-strict-kwargs.readthedocs.io/en/latest/"
 urls.Source = "https://github.com/adamtheturtle/mypy-strict-kwargs"
@@ -45,42 +42,47 @@ entry-points."mypy.plugins".mypy_strict_kwargs = "mypy_strict_kwargs.plugin:plug
 dev = [
     "actionlint-py==1.7.12.25",
     "check-manifest==0.51",
-    "click-compose==2026.9.16.1",
-    "coverage==7.16.2",
+    "click-compose==2026.12.12",
+    "coverage==7.18.0",
     "deptry==0.25.1",
     "doc8==2.0.0",
-    "doccmd==2026.9.16.1",
+    "doc8-inline-markup==2026.11.18.3",
+    "doccmd==2026.12.10",
     "interrogate==1.7.0",
-    "mypy==2.4.0",
-    "mypy-pytest-parametrize==2026.10.5.1",
-    "no-defaults==2026.9.1",
-    "prek==0.5.5",
+    "mypy==2.5.0",
+    "mypy-pytest-parametrize==2026.12.16",
+    "no-defaults==2026.12.12",
+    "no-tuple-returns==2026.12.16",
+    "prek==0.6.1",
+    "pydoclint==0.12.0",
     "pydocstringformatter==1.0.0",
-    "pylint[spelling]==4.1.3",
+    "pylint[spelling]==4.2.0",
     "pylint-per-file-ignores==4.0.0",
-    "pyproject-fmt==2.30.3",
-    "pyrefly==1.4.0",
+    "pyproject-fmt==2.31.4",
+    "pyrefly==1.5.3",
     "pyright==1.1.414",
     "pyroma==5.0.1",
-    "pytest==9.1.1",
-    "pytest-mypy-plugins==4.0.3",
-    "pyyaml==6.0.3",
-    "ruff==0.17.0",
+    "pytest==9.2.0",
+    "pytest-fail-on-skip==2026.12.16",
+    "pytest-mypy-plugins==4.1.0",
+    "pyyaml==6.0.4",
+    "ruff==0.17.7",
     # We add shellcheck-py not only for shell scripts and shell code blocks,
     # but also because having it installed means that ``actionlint-py`` will
     # use it to lint shell commands in GitHub workflow files.
     "shellcheck-py==0.11.0.1",
-    "shfmt-py==4.2.0",
-    "snapper-fmt==0.11.10",
-    "sphinx-lint==1.0.2",
-    "strict-kwargs==2026.10.9",
+    "shfmt-py==4.3.0",
+    "snapper-fmt==0.12.0",
+    "sphinx-lint==1.1.0",
+    "strict-kwargs==2026.12.12",
     "towncrier==26.9.0",
-    "ty==0.0.86",
-    "vale==3.22.0.0",
+    "ty==1.4.0",
+    "vale==3.29.0.0",
     "vulture==2.16",
     "yamlfix==1.19.1",
-    "zizmor==1.30.1",
+    "zizmor==1.33.1",
 ]
+format-dedent = [ "format-dedent==0.2.0" ]
 release = [ "check-wheel-contents==0.6.3", "towncrier==26.9.0" ]
 
 [tool.setuptools]
@@ -99,6 +101,11 @@ zip-safe = false
 #
 # Code to match this is in ``conf.py``.
 version_scheme = "post-release"
+
+[tool.uv]
+# Remove this source override when the fix ships on PyPI.
+# https://github.com/15r10nk/format-dedent/issues/6
+sources.format-dedent = { git = "https://github.com/adamtheturtle/format-dedent.git", rev = "3cb0f30cf028725f32b8dcd11151e69f997f108e" }
 
 [tool.ruff]
 line-length = 79
@@ -262,6 +269,16 @@ SPELLING.spelling-private-dict-file = "spelling_private_dict.txt"
 # --spelling-private-dict-file option instead of raising a message.
 SPELLING.spelling-store-unknown-words = "no"
 
+[tool.pydoclint]
+allow-init-docstring = true
+arg-type-hints-in-docstring = false
+check-return-types = false
+check-style-mismatch = true
+check-yield-types = false
+include-stub-files = true
+should-declare-assert-error-if-assert-statement-exists = true
+style = "google"
+
 [tool.interrogate]
 fail-under = 100
 verbose = 2
@@ -302,7 +319,7 @@ ignore = [
 
 [tool.vulture]
 # Duplicate some of .gitignore
-exclude = [ ".venv" ]
+exclude = [ "*/doccmd_*.py", "*/doccmd_*/*", ".venv" ]
 ignore_names = [
     # mypy hooks:
     # https://mypy.readthedocs.io/en/latest/extending_mypy.html#current-list-of-plugin-hooks.
@@ -337,7 +354,6 @@ show_traceback = true
 num_workers = "auto"
 
 [tool.pyrefly]
-errors.non-exhaustive-match = "error"
 enabled-ignores = [ "pyrefly" ]
 preset = "all"
 
@@ -365,6 +381,7 @@ analysis.strict-generic-narrowing = true
 #  * --mypy-same-process
 #  * The help documentation says that this "will create problems with import cache"
 addopts = [ "--mypy-same-process" ]
+fail_on_skip = [ "." ]
 log_cli = true
 xfail_strict = true
 
@@ -384,7 +401,8 @@ report.show_missing = true
 # Write the same native Markdown file used by documentation and GitHub releases.
 directory = "newsfragments"
 filename = "changelog/{version}.md"
-title_format = "# {version} ({project_date})"
+template = ".github/towncrier.md.jinja"
+title_format = ""
 issue_format = "[#{issue}](https://github.com/adamtheturtle/mypy-strict-kwargs/issues/{issue})"
 single_file = false
 # Reject invalid fragment names instead of silently losing release entries.
@@ -415,3 +433,13 @@ whitelines = 1
 [tool.no_defaults]
 private_only = true
 per_file_enforcement."tests/**" = "all"
+
+[tool.strict_kwargs]
+select = [ "ALL" ]
+
+[tool.fixit]
+disable = [ "fixit.rules" ]
+enable = [
+    "fixit.rules:NoNamedTuple",
+    "fixit.rules.extra:ExplicitFrozenDataclass",
+]

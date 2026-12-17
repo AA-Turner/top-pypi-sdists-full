@@ -10,6 +10,8 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any, cast
 
+from chalk_remote_call import _sdk_metrics
+
 _TRACER_NAME = "chalk_remote_call"
 _TRACE_CONTEXT_METADATA_KEYS = ("traceparent", "tracestate", "baggage")
 _REMOTE_FUNCTION_TRACE_POLICY_ENV_VAR = "CHALK_REMOTE_FUNCTION_TRACE_POLICY"
@@ -193,29 +195,48 @@ def _configure_runtime_tracing(config: _TracingConfig, sample_rate: float) -> No
         return
 
     try:
+        resource = resources.Resource.create(_runtime_resource_attributes(config))
+        # gRPC otherwise derives an invalid HTTP/2 authority from the Unix socket path.
+        channel_options = (
+            (("grpc.default_authority", "localhost"),) if config.otlp_endpoint.startswith("unix:") else None
+        )
+        meter_provider = None
+        if config.otlp_endpoint and _sdk_metrics.sdk_metrics_enabled():
+            marked = resource.merge(resources.Resource({_sdk_metrics.SDK_METRICS_RESOURCE_ATTRIBUTE: "true"}))
+            try:
+                meter_provider = _sdk_metrics.create_meter_provider(marked, config.otlp_endpoint, channel_options)
+                resource = marked
+            except Exception:
+                # Self-metrics are diagnostic: tracing proceeds unmarked if they can't be set up.
+                _logger.debug("Failed to set up OpenTelemetry SDK self-metrics", exc_info=True)
+        # Older SDKs don't accept ``meter_provider``.
+        metrics = {} if meter_provider is None else {"meter_provider": meter_provider}
         provider = sdk_trace.TracerProvider(
-            resource=resources.Resource.create(_runtime_resource_attributes(config)),
+            resource=resource,
             sampler=sdk_sampling.ParentBased(sdk_sampling.TraceIdRatioBased(sample_rate)),
+            **metrics,
         )
 
         if config.otlp_endpoint:
             try:
                 otlp_exporter = importlib.import_module("opentelemetry.exporter.otlp.proto.grpc.trace_exporter")
                 sdk_export = importlib.import_module("opentelemetry.sdk.trace.export")
-                # gRPC otherwise derives an invalid HTTP/2 authority from the Unix socket path.
-                channel_options = (
-                    (("grpc.default_authority", "localhost"),) if config.otlp_endpoint.startswith("unix:") else None
-                )
                 exporter = otlp_exporter.OTLPSpanExporter(
-                    endpoint=config.otlp_endpoint, channel_options=channel_options
+                    endpoint=config.otlp_endpoint, channel_options=channel_options, **metrics
                 )
-                provider.add_span_processor(sdk_export.BatchSpanProcessor(exporter))
+                provider.add_span_processor(sdk_export.BatchSpanProcessor(exporter, **metrics))
+                # Flushes spans only: the metric counters are cumulative and pushed every
+                # second, and a flush could wait on a stalled background push.
                 _runtime_span_flusher = _BackgroundSpanFlusher(provider.force_flush, _SPAN_FLUSH_TIMEOUT_MILLIS)
             except Exception:
                 pass
 
         trace_api.set_tracer_provider(provider)
         _runtime_tracer_provider = provider
+        if meter_provider is not None:
+            # atexit runs handlers in reverse: the tracer provider shuts down first, so the
+            # final metric push includes its last export.
+            atexit.register(_sdk_metrics.shutdown, meter_provider)
         atexit.register(provider.shutdown)
     except Exception:
         pass

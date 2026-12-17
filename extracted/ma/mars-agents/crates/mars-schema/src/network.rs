@@ -17,24 +17,12 @@ pub enum NetworkPolicy {
 }
 
 impl NetworkPolicy {
-    /// The values `parse` accepts, as the invalid-value errors list them.
-    pub const ALLOWED: &'static str = "allow, deny, allowlist";
+    crate::field_catalog::allowed_values_alias!();
 
-    pub fn parse(value: &str) -> Option<Self> {
-        match value {
-            "allow" => Some(Self::Allow),
-            "deny" => Some(Self::Deny),
-            "allowlist" => Some(Self::Allowlist),
-            _ => None,
-        }
-    }
-
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            Self::Allow => "allow",
-            Self::Deny => "deny",
-            Self::Allowlist => "allowlist",
-        }
+    crate::field_catalog::field_values! { (&), self;
+        Allow => "allow", "Allow shell network access.";
+        Deny => "deny", "Block shell network access.";
+        Allowlist => "allowlist", "Allow shell network access only to listed hosts.";
     }
 }
 
@@ -45,7 +33,7 @@ impl FromStr for NetworkPolicy {
         Self::parse(value).ok_or_else(|| {
             format!(
                 "invalid network policy `{value}`; expected one of: {}",
-                Self::ALLOWED
+                Self::VALUES.join(", ")
             )
         })
     }

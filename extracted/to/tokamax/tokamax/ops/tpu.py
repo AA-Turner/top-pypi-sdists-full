@@ -27,9 +27,13 @@ from tokamax._src.ops.deepseek_rope.pallas_mosaic_tpu import Config as DeepseekR
 from tokamax._src.ops.deepseek_rope.pallas_mosaic_tpu import PallasTpuDeepseekRope as DeepseekRope
 from tokamax._src.ops.dsv4_compressor.pallas_mosaic_tpu import Config as Dsv4CompressorConfig
 from tokamax._src.ops.dsv4_compressor.pallas_mosaic_tpu import PallasTpuDsv4Compressor as Dsv4Compressor
+from tokamax._src.ops.gated_linear_unit.pallas_mosaic_tpu import Config as GatedLinearUnitConfig
+from tokamax._src.ops.gated_linear_unit.pallas_mosaic_tpu import PallasMosaicTpuGatedLinearUnit as GatedLinearUnit
 from tokamax._src.ops.grouped_lowrank_proj.pallas_mosaic_tpu import Config as GroupedLowrankProjConfig
 from tokamax._src.ops.grouped_lowrank_proj.pallas_mosaic_tpu import PallasTpuGroupedLowrankProj as GroupedLowrankProj
+from tokamax._src.ops.kda.pallas_mosaic_tpu import Config as GatedDeltaNetConfig
 from tokamax._src.ops.kda.pallas_mosaic_tpu import Config as KimiDeltaAttentionConfig
+from tokamax._src.ops.kda.pallas_mosaic_tpu import PallasMosaicTpuGatedDeltaNet as GatedDeltaNet
 from tokamax._src.ops.kda.pallas_mosaic_tpu import PallasMosaicTpuKimiDeltaAttention as KimiDeltaAttention
 from tokamax._src.ops.lightning_indexer.pallas_mosaic_tpu import Config as LightningIndexerConfig
 from tokamax._src.ops.lightning_indexer.pallas_mosaic_tpu import PallasTpuLightningIndexer as LightningIndexer
@@ -54,6 +58,8 @@ from tokamax._src.ops.router_topk.pallas_mosaic_tpu import Config as RouterTopKC
 from tokamax._src.ops.router_topk.pallas_mosaic_tpu import PallasTpuRouterTopK as RouterTopK
 from tokamax._src.ops.sparse_mla.pallas_mosaic_tpu import Config as SparseMlaConfig
 from tokamax._src.ops.sparse_mla.pallas_mosaic_tpu import PallasTpuSparseMla as SparseMla
+from tokamax._src.ops.sparse_mla.training_pallas_mosaic_tpu import Config as SparseMlaTrainingConfig
+from tokamax._src.ops.sparse_mla.training_pallas_mosaic_tpu import PallasMosaicTpuSparseMlaTraining as SparseMlaTraining
 from tokamax._src.ops.splash_attention.pallas_mosaic_tpu import Config as SplashAttentionConfig
 from tokamax._src.ops.splash_attention.pallas_mosaic_tpu import PallasMosaicTpuSplashAttention as SplashAttention
 from tokamax._src.ops.topk.pallas_mosaic_tpu import Config as TopKConfig
@@ -76,6 +82,10 @@ __all__ = (
     "Dsv4CompressorConfig",
     "FlashAttention",
     "FlashAttentionConfig",
+    "GatedDeltaNet",
+    "GatedDeltaNetConfig",
+    "GatedLinearUnit",
+    "GatedLinearUnitConfig",
     "GroupedLowrankProj",
     "GroupedLowrankProjConfig",
     "KimiDeltaAttention",
@@ -101,6 +111,8 @@ __all__ = (
     "RouterTopKConfig",
     "SparseMla",
     "SparseMlaConfig",
+    "SparseMlaTraining",
+    "SparseMlaTrainingConfig",
     "SplashAttention",
     "SplashAttentionConfig",
     "TopK",

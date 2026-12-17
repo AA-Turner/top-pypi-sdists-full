@@ -1,21 +1,24 @@
-Metadata-Version: 2.1
+Metadata-Version: 2.4
 Name: aws-glue-schema-registry
-Version: 1.1.3
+Version: 1.2.0
 Summary: Use the AWS Glue Schema Registry.
 Author: Corentin Debost
 Author-email: develop@disasteraware.com
-License: Apache Software License
+License: Apache-2.0
 Project-URL: Source, https://github.com/DisasterAWARE/aws-glue-schema-registry-python
 Keywords: aws,glue,schema,registry,avro
 Classifier: Development Status :: 4 - Beta
 Classifier: Intended Audience :: Developers
-Classifier: License :: OSI Approved :: Apache Software License
 Classifier: Programming Language :: Python :: 3
 Classifier: Programming Language :: Python :: 3 :: Only
 Classifier: Programming Language :: Python :: 3.8
 Classifier: Programming Language :: Python :: 3.9
 Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
+Classifier: Programming Language :: Python :: 3.12
+Classifier: Programming Language :: Python :: 3.13
+Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Classifier: Topic :: Software Development :: Libraries
 Classifier: Typing :: Typed
 Requires-Python: >=3.8
@@ -23,15 +26,16 @@ Description-Content-Type: text/markdown
 License-File: LICENSE
 Requires-Dist: boto3>=1.17.102
 Requires-Dist: typing-extensions>=3.7.4.3; python_version < "3.8"
-Requires-Dist: fastavro>=1.4.5
-Requires-Dist: orjson~=3.6.0; python_version < "3.11"
-Requires-Dist: orjson>=3.7.7; python_version >= "3.11"
+Requires-Dist: fastavro>=1.5.1
+Requires-Dist: orjson~=3.6.1; python_version < "3.11"
+Requires-Dist: orjson>=3.10; python_version >= "3.11"
 Requires-Dist: fastjsonschema~=2.15
 Provides-Extra: dev
 Requires-Dist: pytest>=6; extra == "dev"
 Requires-Dist: flake8>=3; extra == "dev"
 Provides-Extra: kafka-python
 Requires-Dist: kafka-python>=2; extra == "kafka-python"
+Dynamic: license-file
 
 # AWS Glue Schema Registry for Python
 
@@ -59,9 +63,13 @@ Migration from a third party Schema Registry | ✔️ | ✔️
 Flink support | ✔️ | ❌
 Kafka Connect support | ✔️ | | N/A for Python, Kafka Connect is Java-only
 
-## Installation
+## Installation - PyPI (Recommended)
 
-Clone this repository and install it:
+`pip install aws-glue-schema-registry`
+
+## Installation - local
+
+Clone this repository and run:
 
 ```
 python setup.py install -e .
@@ -102,7 +110,7 @@ from aws_schema_registry.avro import AvroSchema
 # so we need to have the `kafka-python` extras installed and use
 # the kafka adapter.
 from aws_schema_registry.adapter.kafka import KafkaSerializer
-from kafka import KafkaConsumer
+from kafka import KafkaProducer
 
 # Create the schema registry client, which is a façade around the boto3 glue client
 client = SchemaRegistryClient(glue_client,
@@ -178,6 +186,8 @@ Lint the code with:
 flake8
 ```
 
+`black` is used as a formatter for this project.
+
 Run the type checker with:
 
 ```
@@ -233,7 +243,7 @@ Note that Tox requires the tested python versions to be installed. One convenien
 Assuming pypi permissions:
 
 ```
-python -m build
+pyproject-build
 twine upload -r testpypi dist/*
 twine upload dist/*
 ```

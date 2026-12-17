@@ -10,12 +10,14 @@ import warnings
 from pathlib import Path
 from typing import Optional
 
+from ._csharp_imports import csharp_file_without_import_graph
 from ..storage import IndexStore
 from ..parser import parse_file, get_language_for_path
 from ..parser.symbols import compute_content_hash
 from ..word_rule import word_pattern
 from ._utils import index_status_to_tool_error, resolve_repo
 from .get_blast_radius import _build_reverse_adjacency, _bfs_importers, blast_verdict
+from ..exe_path import resolve_program
 
 logger = logging.getLogger(__name__)
 
@@ -24,7 +26,7 @@ def _run_git(args: list[str], cwd: str, timeout: int = 10) -> tuple[int, str, st
     """Run a git command; return (returncode, stdout, stderr)."""
     try:
         r = subprocess.run(
-            ["git"] + args,
+            [resolve_program("git")] + args,
             cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace",
             timeout=timeout, stdin=subprocess.DEVNULL,
         )
@@ -425,9 +427,12 @@ def get_changed_symbols(
                 if flat:
                     _graph_sha_by_file[file_path] = graph_sha
             _blast_by_file[file_path] = flat
-            if not flat:
+            # (L-457) A C# file is asked even when markup imports it: the list
+            # is a lower bound there, and the verdict says why.
+            if not flat or csharp_file_without_import_graph(file_path):
                 verdict = blast_verdict(
-                    index, source_files, file_path, 0, graph_gap=_graph_gap(file_path)
+                    index, source_files, file_path, len(flat), probe=not flat,
+                    graph_gap=_graph_gap(file_path),
                 )[0]
                 cov = verdict.pop("coverage", None)
                 if cov is not None:

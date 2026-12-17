@@ -1,55 +1,113 @@
 """The sandbox drivers the Runtime ships: Local host, Local Docker and Bashkit."""
 
-from .bashkit import (
-    BashkitCalls,
-    BashkitCreateRequest,
-    BashkitDeleteRequest,
-    BashkitExecuteRequest,
-    BashkitInProcessCalls,
-    BashkitReadFileRequest,
-    BashkitSandboxDriver,
-    BashkitWriteFilesRequest,
-    BashkitWriteFilesResult,
-    build_bashkit_tool_handlers,
-    create_bashkit_workspace,
-    delete_bashkit,
-    read_bashkit_file,
-    run_bashkit_command,
-    write_bashkit_files,
-)
-from .local_docker import (
-    LocalDockerCalls,
-    LocalDockerCreateRequest,
-    LocalDockerDeleteRequest,
-    LocalDockerExecuteRequest,
-    LocalDockerInProcessCalls,
-    LocalDockerReadFileRequest,
-    LocalDockerSandboxDriver,
-    LocalDockerWriteFilesRequest,
-    LocalDockerWriteFilesResult,
-    create_local_docker,
-    delete_local_docker,
-    read_local_docker_file,
-    run_local_docker_command,
-    write_local_docker_files,
-)
-from .local_host import (
-    LocalHostCalls,
-    LocalHostCreateRequest,
-    LocalHostCreateResult,
-    LocalHostDeleteRequest,
-    LocalHostExecuteRequest,
-    LocalHostInProcessCalls,
-    LocalHostReadFileRequest,
-    LocalHostSandboxDriver,
-    LocalHostWriteFilesRequest,
-    LocalHostWriteFilesResult,
-    create_local_host_workspace,
-    delete_local_host,
-    read_local_host_file,
-    run_local_host_command,
-    write_local_host_files,
-)
+from typing import TYPE_CHECKING
+
+from ..._lazy_exports import lazy_exports as _lazy_exports
+
+if TYPE_CHECKING:
+    from .bashkit import (
+        BashkitCalls,
+        BashkitCreateRequest,
+        BashkitDeleteRequest,
+        BashkitExecuteRequest,
+        BashkitInProcessCalls,
+        BashkitReadFileRequest,
+        BashkitSandboxDriver,
+        BashkitWriteFilesRequest,
+        BashkitWriteFilesResult,
+        build_bashkit_tool_handlers,
+        create_bashkit_workspace,
+        delete_bashkit,
+        read_bashkit_file,
+        run_bashkit_command,
+        write_bashkit_files,
+    )
+    from .local_docker import (
+        LocalDockerCalls,
+        LocalDockerCreateRequest,
+        LocalDockerDeleteRequest,
+        LocalDockerExecuteRequest,
+        LocalDockerInProcessCalls,
+        LocalDockerReadFileRequest,
+        LocalDockerSandboxDriver,
+        LocalDockerWriteFilesRequest,
+        LocalDockerWriteFilesResult,
+        create_local_docker,
+        delete_local_docker,
+        read_local_docker_file,
+        run_local_docker_command,
+        write_local_docker_files,
+    )
+    from .local_host import (
+        LocalHostCalls,
+        LocalHostCreateRequest,
+        LocalHostCreateResult,
+        LocalHostDeleteRequest,
+        LocalHostExecuteRequest,
+        LocalHostInProcessCalls,
+        LocalHostReadFileRequest,
+        LocalHostSandboxDriver,
+        LocalHostWriteFilesRequest,
+        LocalHostWriteFilesResult,
+        create_local_host_workspace,
+        delete_local_host,
+        read_local_host_file,
+        run_local_host_command,
+        write_local_host_files,
+    )
+
+_EXPORTS: dict[str, tuple[str, ...]] = {
+    ".bashkit": (
+        "BashkitCalls",
+        "BashkitCreateRequest",
+        "BashkitDeleteRequest",
+        "BashkitExecuteRequest",
+        "BashkitInProcessCalls",
+        "BashkitReadFileRequest",
+        "BashkitSandboxDriver",
+        "BashkitWriteFilesRequest",
+        "BashkitWriteFilesResult",
+        "build_bashkit_tool_handlers",
+        "create_bashkit_workspace",
+        "delete_bashkit",
+        "read_bashkit_file",
+        "run_bashkit_command",
+        "write_bashkit_files",
+    ),
+    ".local_docker": (
+        "LocalDockerCalls",
+        "LocalDockerCreateRequest",
+        "LocalDockerDeleteRequest",
+        "LocalDockerExecuteRequest",
+        "LocalDockerInProcessCalls",
+        "LocalDockerReadFileRequest",
+        "LocalDockerSandboxDriver",
+        "LocalDockerWriteFilesRequest",
+        "LocalDockerWriteFilesResult",
+        "create_local_docker",
+        "delete_local_docker",
+        "read_local_docker_file",
+        "run_local_docker_command",
+        "write_local_docker_files",
+    ),
+    ".local_host": (
+        "LocalHostCalls",
+        "LocalHostCreateRequest",
+        "LocalHostCreateResult",
+        "LocalHostDeleteRequest",
+        "LocalHostExecuteRequest",
+        "LocalHostInProcessCalls",
+        "LocalHostReadFileRequest",
+        "LocalHostSandboxDriver",
+        "LocalHostWriteFilesRequest",
+        "LocalHostWriteFilesResult",
+        "create_local_host_workspace",
+        "delete_local_host",
+        "read_local_host_file",
+        "run_local_host_command",
+        "write_local_host_files",
+    ),
+}
 
 __all__ = [
     "BashkitCalls",
@@ -97,3 +155,8 @@ __all__ = [
     "write_local_docker_files",
     "write_local_host_files",
 ]
+
+# A module `__getattr__` makes type checkers accept any imported name, so they do not see it.
+if not TYPE_CHECKING:
+    __getattr__, __dir__ = _lazy_exports(__name__, _EXPORTS, globals())
+    del TYPE_CHECKING, _lazy_exports

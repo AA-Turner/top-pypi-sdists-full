@@ -94,6 +94,9 @@ class Attachment:
     temp_path: str | None = None
     #: Hands an upload canceled in the queue to the outbox (S3); True once the outbox holds its own copy.
     queue: Callable[[], bool] | None = None
+    #: A media file's own meta (`probe.Audio`: sample rate, caption, words) beside the sample's, and its step.
+    meta: dict[str, Any] = field(default_factory=dict)
+    step: int | None = None
     _started: threading.Event = field(default_factory=threading.Event, repr=False)
 
     def mark_started(self) -> None:

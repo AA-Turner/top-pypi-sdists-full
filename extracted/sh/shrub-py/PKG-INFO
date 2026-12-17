@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: shrub.py
-Version: 3.12.0
+Version: 3.13.0
 Summary: Library for creating evergreen configurations
 License: Apache-2.0
 License-File: LICENSE

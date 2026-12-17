@@ -27,6 +27,7 @@ class EnvironmentSuspensionSource(int, metaclass=_enum_type_wrapper.EnumTypeWrap
     ENVIRONMENT_SUSPENSION_SOURCE_UNSPECIFIED: _ClassVar[EnvironmentSuspensionSource]
     ENVIRONMENT_SUSPENSION_SOURCE_CUSTOMER: _ClassVar[EnvironmentSuspensionSource]
     ENVIRONMENT_SUSPENSION_SOURCE_ADMIN: _ClassVar[EnvironmentSuspensionSource]
+    ENVIRONMENT_SUSPENSION_SOURCE_AUTO_IDLE: _ClassVar[EnvironmentSuspensionSource]
 
 class CloudProviderKind(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     __slots__ = ()
@@ -108,6 +109,7 @@ class EnvironmentActivityType(int, metaclass=_enum_type_wrapper.EnumTypeWrapper)
 ENVIRONMENT_SUSPENSION_SOURCE_UNSPECIFIED: EnvironmentSuspensionSource
 ENVIRONMENT_SUSPENSION_SOURCE_CUSTOMER: EnvironmentSuspensionSource
 ENVIRONMENT_SUSPENSION_SOURCE_ADMIN: EnvironmentSuspensionSource
+ENVIRONMENT_SUSPENSION_SOURCE_AUTO_IDLE: EnvironmentSuspensionSource
 CLOUD_PROVIDER_KIND_UNSPECIFIED: CloudProviderKind
 CLOUD_PROVIDER_KIND_UNKNOWN: CloudProviderKind
 CLOUD_PROVIDER_KIND_GCP: CloudProviderKind

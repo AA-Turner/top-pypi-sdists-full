@@ -7,8 +7,8 @@ finished events arrive on separate `emit()` calls.
 The Observability SDK is an optional dependency (install
 `mistralai-vibe-harness[observability]`) imported lazily, so the harness
 imports without it; constructing the sink without it raises `ImportError`.
-It must also be configured at startup (`observability.configure(...)`) or the
-emitted operations are no-ops.
+It must also be configured at startup (`observability.configure(...)`) or given
+an isolated `telemetry` facade, otherwise emitted operations are no-ops.
 """
 
 import json
@@ -42,9 +42,10 @@ from .genai import (
     TraceContext,
 )
 from .genai_semconv import (
-    completion_input_messages,
+    agent_output_messages,
     completion_output_messages,
     hook_reason,
+    split_completion_input_messages,
     tool_definitions,
     tool_result,
 )
@@ -62,9 +63,9 @@ from .observability import (
 )
 
 if TYPE_CHECKING:
-    from mistralai.observability.otel import Operation
+    from mistralai.observability.otel import Observability, Operation
     from mistralai.observability.otel.hooks import OperationDataValue
-    from mistralai.observability.otel.sdk import Observability
+    from mistralai.observability.otel.models import GenAiMessage as OtelGenAiMessage
     from opentelemetry.trace import Link
     from opentelemetry.util.types import AttributeValue
 
@@ -80,8 +81,7 @@ _NANOS_PER_MILLI = 1_000_000
 # shortcut: the cap is per value, so many large values in one Workflow task still add up; move to
 # a per-task budget if a worker logs TMPRL1101 with many parallel tool calls.
 # shortcut: the default JWT pattern takes time quadratic in one long run of text such as
-# `eyJ-eyJ-` (no linear pattern matches the same text in Python `re`), and so does the email
-# pattern of mistralai-otel-observability 0.5.2 and older on `a.a.a.`. At this cap, a tool call
+# `eyJ-eyJ-` (no linear pattern matches the same text in Python `re`). At this cap, a tool call
 # whose arguments and result are both such text takes up to 1.5 s on a 2-core worker; redact
 # outside the Workflow task if workers log TMPRL1101 on such text.
 MAX_SPAN_CONTENT_CHARS = 32 * 1024
@@ -96,9 +96,12 @@ ATTR_MISTRAL_CONVERSATION_PARENT_ID = "mistral.conversation.parent.id"
 # unique only within one Session, so match it together with the conversation.
 ATTR_MISTRAL_TURN_ID = "mistral.turn.id"
 ATTR_MISTRAL_CONNECTOR_ID = "mistral.connector.id"
+ATTR_MISTRAL_MODEL_PURPOSE = "mistral.model.purpose"
+ATTR_MISTRAL_MODEL_ATTEMPT = "mistral.model.attempt"
 # Set on a tool span when a replacement implementation, such as a test double,
 # produced the result instead of the tool itself.
 ATTR_MISTRAL_TOOL_MOCKED = "mistral.tool.mocked"
+ATTR_MISTRAL_TOOL_APPROVAL = "mistral.tool.approval"
 HOOK_OPERATION_NAME = "execute_hook"
 ATTR_MISTRAL_HOOK_POINT = "mistral.hook.point"
 ATTR_MISTRAL_HOOK_IDS = "mistral.hook.ids"
@@ -158,8 +161,10 @@ class GenAITelemetrySink:
         include_content: bool = False,
         include_error_text: bool = True,
         max_content_chars: int = MAX_SPAN_CONTENT_CHARS,
+        telemetry: "Observability | None" = None,
     ) -> None:
-        self._obs, self._genai = _load_observability_api()
+        default_obs, self._genai = _load_observability_api()
+        self._obs: Observability = default_obs if telemetry is None else telemetry
         self._include_content: bool = include_content
         # Off for a worker whose Session content must not leave it: an error text can quote content.
         self._include_error_text: bool = include_error_text
@@ -240,6 +245,7 @@ class GenAITelemetrySink:
                     agent_id=agent.id,
                     description=agent.description,
                     conversation_id=parent.conversation_id,
+                    include_content=self._include_content,
                     trace_id=parent.trace_context.trace_id,
                     parent_span_id=parent.trace_context.span_id,
                     attributes=_span_attributes(turn_id=event.turn_id, parent=parent),
@@ -257,6 +263,7 @@ class GenAITelemetrySink:
                     agent_id=agent.id,
                     description=agent.description,
                     conversation_id=parent.conversation_id,
+                    include_content=self._include_content,
                     attributes=_span_attributes(turn_id=event.turn_id),
                 )
                 operation.start(
@@ -278,8 +285,19 @@ class GenAITelemetrySink:
         error_message: str | None = None
         match event.outcome:
             case AgentOperationCompleted() as outcome:
-                if outcome.stop_reason:
-                    operation.completion(finish_reasons=[outcome.stop_reason])
+                output_messages = (
+                    self._capped_messages(
+                        agent_output_messages(outcome.output, outcome.stop_reason),
+                        "output_messages",
+                    )
+                    if self._include_content
+                    else None
+                )
+                finish_reasons = [outcome.stop_reason] if outcome.stop_reason else None
+                if output_messages is not None or finish_reasons is not None:
+                    operation.completion(
+                        output_messages=output_messages, finish_reasons=finish_reasons
+                    )
             case AgentOperationFailed() as outcome:
                 error_type = outcome.error.code
                 error_message = outcome.error.message
@@ -311,7 +329,11 @@ class GenAITelemetrySink:
             conversation_id=parent.conversation_id,
             trace_id=parent.trace_context.trace_id,
             parent_span_id=parent.trace_context.span_id,
-            attributes=_span_attributes(turn_id=event.turn_id, parent=parent),
+            attributes={
+                **_span_attributes(turn_id=event.turn_id, parent=parent),
+                ATTR_MISTRAL_MODEL_PURPOSE: event.purpose,
+                ATTR_MISTRAL_MODEL_ATTEMPT: event.attempt,
+            },
         )
         # Request attributes must be set before start(): the SDK snapshots
         # structured span attributes at start; later mutations are not flushed.
@@ -319,61 +341,66 @@ class GenAITelemetrySink:
         operation.request_temperature = event.sampling.temperature
         operation.request_top_p = event.sampling.top_p
         operation.request_reasoning_level = event.sampling.reasoning_level
+        operation.request_stream = event.request_stream
         operation.output_type = event.output_type
         _set_agent(operation, parent.agent)
-        if self._include_content and event.request.tools:
-            operation.tool_definitions = tool_definitions(event.request.tools)
-        operation.start(set_current_context=False)
         if self._include_content:
-            operation.completion(input_messages=completion_input_messages(event.request.messages))
+            if event.request.tools:
+                operation.tool_definitions = tool_definitions(event.request.tools)
+            instructions, input_messages = split_completion_input_messages(event.request.messages)
+            if instructions is not None:
+                operation.system_instructions = instructions
+            operation.input_messages = input_messages
+        operation.start(set_current_context=False)
         self._model_spans[_model_key(event.action_id, event.attempt)] = operation
 
     def _finish_model(self, event: ModelOperationFinished) -> None:
         operation = self._model_spans.pop(_model_key(event.action_id, event.attempt), None)
         if operation is None:
             return
-        # Every outcome keeps it: a failed call's id is what matches it with the provider's logs.
-        self._set_response_identity(operation, event)
-        if event.time_to_first_token_seconds is not None:
-            operation.set_attributes(
-                {
-                    self._genai.ATTR_GEN_AI_RESPONSE_TIME_TO_FIRST_CHUNK: (
-                        event.time_to_first_token_seconds
-                    )
-                }
-            )
+        usage: CompletionUsage | None = None
+        output_messages = None
+        finish_reasons: list[str] | None = None
+        error_type: str | None = None
+        error_message: str | None = None
         match event.outcome:
             case ModelOperationCompleted() as outcome:
-                operation.completion(
-                    output_messages=(
-                        completion_output_messages(outcome.response)
-                        if self._include_content
-                        else None
-                    ),
-                    finish_reasons=[outcome.response.finish_reason],
-                    input_tokens=outcome.usage.input_tokens if outcome.usage else None,
-                    output_tokens=outcome.usage.output_tokens if outcome.usage else None,
-                )
-                self._set_extra_token_usage(operation, outcome.usage)
-                operation.end()
+                usage = outcome.usage
+                if self._include_content:
+                    output_messages = completion_output_messages(outcome.response)
+                finish_reasons = [outcome.response.finish_reason]
             case ModelOperationFailed() as outcome:
-                if outcome.usage is not None:
-                    operation.completion(
-                        input_tokens=outcome.usage.input_tokens,
-                        output_tokens=outcome.usage.output_tokens,
-                    )
-                    self._set_extra_token_usage(operation, outcome.usage)
-                operation.end(
-                    error_type=outcome.failure.kind,
-                    error_message=self._error_text(outcome.failure.message),
-                )
+                usage = outcome.usage
+                error_type = outcome.failure.kind
+                error_message = outcome.failure.message
             case ModelOperationCancelled():
                 # Cancellation is a normal terminal state, not an error.
-                operation.end()
+                pass
             case ModelOperationErrored() as outcome:
-                operation.end(error_type=outcome.error_type)
+                error_type = outcome.error_type
             case _:
                 assert_never(event.outcome)
+        if (
+            event.response_id is not None
+            or event.response_model is not None
+            or event.time_to_first_token_seconds is not None
+            or usage is not None
+            or output_messages is not None
+            or finish_reasons is not None
+        ):
+            operation.completion(
+                response_id=event.response_id,
+                response_model=event.response_model,
+                output_messages=output_messages,
+                finish_reasons=finish_reasons,
+                input_tokens=usage.input_tokens if usage is not None else None,
+                output_tokens=usage.output_tokens if usage is not None else None,
+                cache_read_input_tokens=(usage.cache_read_tokens or None) if usage else None,
+                cache_creation_input_tokens=(usage.cache_write_tokens or None) if usage else None,
+                reasoning_output_tokens=(usage.reasoning_tokens or None) if usage else None,
+                response_time_to_first_chunk=event.time_to_first_token_seconds,
+            )
+        operation.end(error_type=error_type, error_message=self._error_text(error_message))
 
     def _emit_tool(self, event: ToolOperationFinished) -> None:
         operation_state = event.operation
@@ -409,6 +436,8 @@ class GenAITelemetrySink:
             span_id=operation_state.span_id,
             start_time_unix_nano=start_time_unix_nano,
         )
+        if event.approval is not None:
+            operation.set_attribute(ATTR_MISTRAL_TOOL_APPROVAL, event.approval)
         if event.mocked:
             operation.set_attributes({ATTR_MISTRAL_TOOL_MOCKED: True})
         error_type: str | None = None
@@ -417,8 +446,10 @@ class GenAITelemetrySink:
             case ToolOperationCompleted() as outcome:
                 self._record_tool_result(operation, outcome.result)
             case ToolOperationFailed() as outcome:
-                # GenAI convention records a result only on success; the error
-                # message goes to the span status, which Studio shows.
+                # The GenAI convention records a result that reports an error too, such as
+                # a failed command's output. A failure with no content or output has none.
+                if outcome.result.content or outcome.result.structured_content is not None:
+                    self._record_tool_result(operation, outcome.result)
                 error_type = outcome.result.error.code
                 error_message = outcome.result.error.message
                 if not self._include_content and error_type in _CONTENT_MESSAGE_CODES:
@@ -476,7 +507,9 @@ class GenAITelemetrySink:
         )
 
     def _record_tool_result(
-        self, operation: "Operation", result: core_protocol.ToolSuccessResult
+        self,
+        operation: "Operation",
+        result: core_protocol.ToolSuccessResult | core_protocol.ToolFailureResult,
     ) -> None:
         if not self._include_content:
             return
@@ -530,33 +563,49 @@ class GenAITelemetrySink:
             return value
         return _truncation_marker(field, size)
 
-    def _set_response_identity(self, operation: "Operation", event: ModelOperationFinished) -> None:
-        # The metrics label the response model from these fields, but only `completion()`
-        # copies them to the span, so a failed call also needs the span attributes.
-        operation.response_id = event.response_id
-        operation.response_model = event.response_model
-        identity: dict[str, str] = {}
-        if event.response_id is not None:
-            identity[self._genai.ATTR_GEN_AI_RESPONSE_ID] = event.response_id
-        if event.response_model is not None:
-            identity[self._genai.ATTR_GEN_AI_RESPONSE_MODEL] = event.response_model
-        if identity:
-            operation.set_attributes(identity)
+    def _capped_messages(
+        self, messages: "list[OtelGenAiMessage]", field: str
+    ) -> "list[OtelGenAiMessage]":
+        if not messages or (size := _json_size(messages)) <= self._max_content_chars:
+            return messages
+        logger.info("span_content_truncated", field=field, characters=size)
+        last = messages[-1]
+        if len(messages) > 1 and _json_size([last]) <= self._max_content_chars:
+            return [last]
+        role, finish_reason = last.get("role", "user"), last.get("finish_reason")
+        extra: dict[str, object] = (
+            {"finish_reason": finish_reason} if finish_reason is not None else {}
+        )
 
-    def _set_extra_token_usage(self, operation: "Operation", usage: CompletionUsage | None) -> None:
-        if usage is None:
-            return
-        extra: dict[str, int] = {}
-        if usage.cache_read_tokens:
-            extra[self._genai.ATTR_GEN_AI_USAGE_CACHE_READ_INPUT_TOKENS] = usage.cache_read_tokens
-        if usage.cache_write_tokens:
-            extra[self._genai.ATTR_GEN_AI_USAGE_CACHE_CREATION_INPUT_TOKENS] = (
-                usage.cache_write_tokens
+        def build(content: str) -> "list[OtelGenAiMessage]":
+            return cast(
+                "list[OtelGenAiMessage]",
+                [{"role": role, "parts": [{"type": "text", "content": content}], **extra}],
             )
-        if usage.reasoning_tokens:
-            extra[self._genai.ATTR_GEN_AI_USAGE_REASONING_OUTPUT_TOKENS] = usage.reasoning_tokens
-        if extra:
-            operation.set_attributes(extra)
+
+        marker = f"[truncated, {size} characters in total]"
+        empty_size = _json_size(build(marker))
+        if empty_size <= self._max_content_chars:
+            parts = last.get("parts")
+            text = "\n".join(
+                c
+                for p in (parts if isinstance(parts, list) else ())
+                if isinstance(p, dict)
+                and p.get("type") == "text"
+                and isinstance(c := p.get("content"), str)
+            )
+            budget = self._max_content_chars - empty_size
+            kept: list[str] = []
+            used = 0
+            for line in text.splitlines(keepends=True):
+                line_size = len(json.dumps(line, ensure_ascii=False)) - 2
+                if used + line_size > budget:
+                    break
+                kept.append(line)
+                used += line_size
+            return build(f"{''.join(kept)}{marker}")
+        short = build("[truncated]")
+        return short if _json_size(short) <= self._max_content_chars else []
 
 
 def _span_link(trace_context: TraceContext) -> "Link":

@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: opentelemetry-instrumentation-genai-openai
-Version: 1.3b0
+Version: 1.4b0
 Summary: OpenTelemetry Official OpenAI instrumentation
 Project-URL: Homepage, https://github.com/open-telemetry/opentelemetry-python-genai/tree/main/instrumentation/opentelemetry-instrumentation-genai-openai
 Project-URL: Repository, https://github.com/open-telemetry/opentelemetry-python-genai
@@ -12,16 +12,16 @@ Classifier: Intended Audience :: Developers
 Classifier: License :: OSI Approved :: Apache Software License
 Classifier: Programming Language :: Python
 Classifier: Programming Language :: Python :: 3
-Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
-Requires-Python: >=3.10
-Requires-Dist: opentelemetry-api~=1.43
+Classifier: Programming Language :: Python :: 3.15
+Requires-Python: >=3.11
+Requires-Dist: opentelemetry-api~=1.46
 Requires-Dist: opentelemetry-instrumentation<1,>=0.64b0
 Requires-Dist: opentelemetry-semantic-conventions<1,>=0.64b0
-Requires-Dist: opentelemetry-util-genai<2,>=1.3b0.dev
+Requires-Dist: opentelemetry-util-genai[wrapt]<1.5,>=1.4b0
 Provides-Extra: instruments
 Requires-Dist: openai<4,>=1.26.0; extra == 'instruments'
 Description-Content-Type: text/x-rst
@@ -65,7 +65,7 @@ Many LLM platforms support the OpenAI SDK. This means systems such as the follow
    * - `Groq <https://console.groq.com/docs/openai>`_
      - ``groq``
    * - `MistralAI <https://docs.mistral.ai/api/>`_
-     - ``mistral_ai``
+     - ``mistral``
 
 Installation
 ------------
@@ -90,7 +90,7 @@ Check out the `manual example <examples/manual>`_ for more details.
 Instrumenting all clients
 *************************
 
-When using the instrumentor, all clients will automatically trace OpenAI operations including chat completions, the Responses API, and embeddings.
+When using the instrumentor, all clients will automatically trace OpenAI operations including chat completions, legacy completions (``client.completions.create(...)``, reported as ``text_completion``), the Responses API, and embeddings.
 You can also optionally capture prompts and completions as log events.
 
 Fetching a stored response with ``client.responses.retrieve(...)`` performs no
@@ -141,6 +141,19 @@ are not captured by default. To capture message content, set the environment var
 - ``event_only`` - capture content on *event* attributes.
 - ``span_and_event`` - capture content on both *span* and *event* attributes.
 - ``no_content`` - do not capture content (the default).
+
+Alternatively, content capture can be configured programmatically by passing a
+``ContentCapturingMode`` as ``content_capturing_mode`` to ``instrument()``.
+The supplied mode takes precedence over the environment variable. Omit it or
+pass ``None`` to use the environment setting (default: ``NO_CONTENT``):
+
+.. code-block:: python
+
+    from opentelemetry.util.genai.types import ContentCapturingMode
+
+    OpenAIInstrumentor().instrument(
+        content_capturing_mode=ContentCapturingMode.SPAN_AND_EVENT,
+    )
 
 Uploading prompts and completions
 *********************************

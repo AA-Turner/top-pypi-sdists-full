@@ -55,6 +55,7 @@ from sky.provision import metadata_utils
 from sky.provision import provisioner
 from sky.provision.kubernetes import config as config_lib
 from sky.provision.kubernetes import utils as kubernetes_utils
+from sky.provision.modal import modal_utils
 from sky.provision.slurm import utils as slurm_utils
 from sky.serve import constants as serve_constants
 from sky.server import common as server_common
@@ -353,6 +354,7 @@ def _get_cluster_config_template(cloud):
         clouds.Seeweb: 'seeweb-ray.yml.j2',
         clouds.Yotta: 'yotta-ray.yml.j2',
         clouds.Mithril: 'mithril-ray.yml.j2',
+        clouds.Modal: 'modal-ray.yml.j2',
         clouds.Verda: 'verda-ray.yml.j2',
     }
     return cloud_to_template[type(cloud)]
@@ -1158,8 +1160,10 @@ class RetryingVmProvisioner(object):
                         dryrun=dryrun,
                         keep_launch_fields_in_existing_config=cluster_exists,
                         volume_mounts=volume_mounts,
+                        storage_mounts=task.storage_mounts,
                         cloud_specific_failover_overrides=failover_overrides,
                         extra_template_variables=extra_vars,
+                        launched_by_controller=bool(self._is_managed),
                     )
                 except exceptions.ResourcesUnavailableError as e:
                     # Failed due to catalog issue, e.g. image not found, or
@@ -1178,18 +1182,18 @@ class RetryingVmProvisioner(object):
                         f'Failed to provision on cloud {to_provision.cloud} due to '
                         f'invalid cloud credentials: '
                         f'{common_utils.format_exception(e)}')
-                except exceptions.InvalidCloudConfigs as e:
-                    # Failed due to invalid user configs in ~/.sky/config.yaml.
-                    logger.warning(f'{common_utils.format_exception(e)}')
-                    # We should block the entire cloud if the user config is
-                    # invalid.
-                    _add_to_blocked_resources(
-                        self._blocked_resources,
-                        to_provision.copy(region=None, zone=None))
-                    raise exceptions.ResourcesUnavailableError(
-                        f'Failed to provision on cloud {to_provision.cloud} due to '
-                        f'invalid cloud config: {common_utils.format_exception(e)}'
-                    )
+                except exceptions.InvalidCloudConfigs:
+                    # Refused by its config. On Kubernetes, block only this
+                    # context: another may not be refused. Elsewhere no
+                    # refusal depends on the region, so block this launchable
+                    # in every region. Raised as is, not as a capacity
+                    # failure, so callers do not wait for room.
+                    if isinstance(to_provision.cloud, clouds.Kubernetes):
+                        blocked = to_provision.copy(zone=None)
+                    else:
+                        blocked = to_provision.copy(region=None, zone=None)
+                    _add_to_blocked_resources(self._blocked_resources, blocked)
+                    raise
 
                 if ('config_hash' in config_dict and skip_if_config_hash_matches
                         == config_dict['config_hash']):
@@ -1908,7 +1912,8 @@ class RetryingVmProvisioner(object):
                     self._blocked_resources,
                     resources_lib.Resources(cloud=to_provision.cloud))
                 failover_history.append(e)
-            except exceptions.ProvisionUnsupportedError as e:
+            except (exceptions.ProvisionUnsupportedError,
+                    exceptions.InvalidCloudConfigs) as e:
                 # Recorded in the history like any other failover reason, but
                 # deliberately not as a ResourcesUnavailableError: a caller
                 # deciding whether to keep waiting for capacity reads the
@@ -1917,18 +1922,21 @@ class RetryingVmProvisioner(object):
                 # room" is the wrong answer and the caller can say so.
                 logger.warning(common_utils.format_exception(e))
                 failover_history.append(e)
+                # A config refusal comes before provisioning, so even an INIT
+                # cluster was not torn down and must not be failed over for.
                 cluster_cannot_fail_over = (
                     prev_cluster_status is not None and
-                    prev_cluster_status != status_lib.ClusterStatus.INIT)
+                    (prev_cluster_status != status_lib.ClusterStatus.INIT or
+                     isinstance(e, exceptions.InvalidCloudConfigs)))
                 if cluster_cannot_fail_over or launchable_retries_disabled:
-                    # Two cases cannot reach the tail below. An UP or STOPPED
+                    # Two cases cannot reach the tail below. An existing
                     # cluster is never failed over for (see _yield_zones, and
-                    # the INIT-only assertion in that tail) -- but an INIT one
-                    # is, which is why this is not simply "there is an
-                    # existing cluster". And with no registered DAG there is
-                    # nothing to fail over to. The wrapper is what reaches the
-                    # caller; the history it carries is what says this was not
-                    # a capacity failure.
+                    # the INIT-only assertion in that tail), except an INIT
+                    # one that _retry_zones tore down, which only a
+                    # ProvisionUnsupportedError follows. And with no
+                    # registered DAG there is nothing to fail over to. The
+                    # wrapper is what reaches the caller; the history it
+                    # carries is what says this was not a capacity failure.
                     raise exceptions.ResourcesUnavailableError(
                         common_utils.format_exception(e),
                         no_failover=True,
@@ -2006,9 +2014,11 @@ class RetryingVmProvisioner(object):
                 # restrictive. If we reach here, our failover logic finally
                 # ends here.
                 blocks = _format_provision_failure_blocks(resource_exceptions)
+                # Keep the infra the optimizer could not reach: it may still
+                # fit, so the launch is not refused everywhere.
                 raise exceptions.ResourcesUnavailableError(
                     _RESOURCES_UNAVAILABLE_LOG + '\n' + blocks,
-                    failover_history=failover_history)
+                    failover_history=failover_history + e.failover_history)
             best_resources = task.best_resources
             assert task in self._dag.tasks, 'Internal logic error.'
             assert best_resources is not None, task
@@ -3359,7 +3369,16 @@ class CloudVmRayBackend(backends.Backend['CloudVmRayResourceHandle']):
         fit_num_nodes = (handle.launched_nodes
                          if skip_num_nodes_check else task.num_nodes *
                          kubernetes_utils.tpu_vms_per_slice(launched_resources))
+        tpu_slice_error = None
         for resource in task.resources:
+            slice_error = kubernetes_utils.tpu_slice_fit_error(
+                resource, handle.launched_task_nodes
+                if skip_num_nodes_check else task.num_nodes, launched_resources,
+                handle.launched_task_nodes)
+            if slice_error is not None:
+                tpu_slice_error = tpu_slice_error or slice_error
+                requested_resource_list.append(f'{task.num_nodes}x {resource}')
+                continue
             if (fit_num_nodes <= handle.launched_nodes and
                     resource.less_demanding_than(
                         launched_resources,
@@ -3369,6 +3388,11 @@ class CloudVmRayBackend(backends.Backend['CloudVmRayResourceHandle']):
                 break
             else:
                 requested_resource_list.append(f'{task.num_nodes}x {resource}')
+
+        if valid_resource is None and tpu_slice_error is not None:
+            with ux_utils.print_exception_no_traceback():
+                raise exceptions.ResourcesMismatchError(
+                    f'{tpu_slice_error}. {mismatch_str}')
 
         if valid_resource is None:
             for example_resource in task.resources:
@@ -3665,10 +3689,17 @@ class CloudVmRayBackend(backends.Backend['CloudVmRayResourceHandle']):
                         f'{colorama.Style.RESET_ALL}'
                         ' Relax the task\'s resource requirements: '
                         f'{task.num_nodes}x {list(task.resources)[0]}')
+                    # A launch every candidate's config refused cannot
+                    # succeed on a retry: nothing to wait for.
+                    refused_by_config = e.refused_by_config()
+                    if refused_by_config:
+                        error_message = (
+                            f'{colorama.Fore.RED}Every launchable resource '
+                            f'was refused by its config.'
+                            f'{colorama.Style.RESET_ALL}')
                     if e.no_failover:
                         error_message = str(e)
-
-                    if retry_until_up:
+                    if retry_until_up and not refused_by_config:
                         gap_seconds = _RETRY_UNTIL_UP_INIT_GAP_SECONDS
                         retry_message = ux_utils.retry_message(
                             f'Retry after {gap_seconds:.0f}s ')
@@ -3705,9 +3736,10 @@ class CloudVmRayBackend(backends.Backend['CloudVmRayResourceHandle']):
                         ux_utils.error_message(
                             'Failed to provision resources. '
                             f'{ux_utils.provision_hint(cluster_name)}'))
-                    error_message += (
-                        '\nTo keep retrying until the cluster is up, use '
-                        'the `--retry-until-up` flag.')
+                    if not refused_by_config:
+                        error_message += (
+                            '\nTo keep retrying until the cluster is up, use '
+                            'the `--retry-until-up` flag.')
                     with ux_utils.print_exception_no_traceback():
                         raise exceptions.ResourcesUnavailableError(
                             error_message + '\n' + str(e),
@@ -4640,6 +4672,15 @@ class CloudVmRayBackend(backends.Backend['CloudVmRayResourceHandle']):
                     lambda: SkyletClient(handle.get_grpc_channel()
                                         ).set_job_info_without_job_id(request))
                 return list(response.job_ids)
+            except grpc.RpcError as e:
+                # Not chained: the details name a workspace the caller may
+                # not be able to read.
+                if e.code() == grpc.StatusCode.NOT_FOUND:
+                    raise exceptions.PoolRefusedError(False, None) from None
+                if e.code() == grpc.StatusCode.FAILED_PRECONDITION:
+                    raise exceptions.PoolRefusedError(True,
+                                                      e.details()) from None
+                raise
             except exceptions.SKYLET_GRPC_FALLBACK_ERRORS as e:
                 logger.debug(f'gRPC failed, falling back to SSH: {e}')
                 use_legacy = True
@@ -4671,6 +4712,11 @@ class CloudVmRayBackend(backends.Backend['CloudVmRayResourceHandle']):
             subprocess_utils.handle_returncode(returncode, code,
                                                'Failed to fetch job id.',
                                                stderr)
+            for line in result_str.splitlines():
+                if line.startswith(job_lib.POOL_REFUSED_MARKER):
+                    exists, pool_workspace = json.loads(
+                        line[len(job_lib.POOL_REFUSED_MARKER):])
+                    raise exceptions.PoolRefusedError(exists, pool_workspace)
             try:
                 # Parse job IDs from output
                 job_ids_match = _JOB_IDS_PATTERN.search(result_str)
@@ -6676,6 +6722,14 @@ class CloudVmRayBackend(backends.Backend['CloudVmRayResourceHandle']):
                                     existing_slurm_host_mounts.add(
                                         (host_path, mount_path,
                                          config.get('mode')))
+                        elif isinstance(to_provision.cloud, clouds.Modal):
+                            # See sky/templates/modal-ray.yml.j2.
+                            volume_mounts_config = node_config.get(
+                                'ModalVolumes', [])
+                            for vol_mount in volume_mounts_config:
+                                vol_name = vol_mount.get('VolumeNameOnCloud')
+                                if vol_name:
+                                    existing_volume_names.add(vol_name)
                 except Exception as e:  # pylint: disable=broad-except
                     # If we can't get the existing volume mounts, log debug
                     # and skip the warning check
@@ -6936,6 +6990,30 @@ class CloudVmRayBackend(backends.Backend['CloudVmRayResourceHandle']):
         logger.debug(f'File mount sync took {end - start} seconds.')
         logger.info(ux_utils.finishing_message('Synced file_mounts.', log_path))
 
+    @staticmethod
+    def _check_modal_storage_mounts(
+            handle: CloudVmRayResourceHandle,
+            storage_mounts: Dict[Path, storage_lib.Storage]) -> None:
+        """Raises if a mount was not part of the Modal cluster's launch."""
+        config = global_user_state.get_cluster_yaml_dict(handle.cluster_yaml)
+        node_config = config.get('available_node_types',
+                                 {}).get('ray_head_default',
+                                         {}).get('node_config', {})
+        mounted = {
+            mount['Path'] for mount in node_config.get('CloudBucketMounts', [])
+        }
+        missing = [
+            dst for dst in storage_mounts
+            if modal_utils.resolve_mount_path(dst) not in mounted
+        ]
+        if missing:
+            with ux_utils.print_exception_no_traceback():
+                raise exceptions.NotSupportedError(
+                    'Modal mounts buckets when a cluster is launched, so '
+                    f'{", ".join(sorted(missing))} cannot be mounted on the '
+                    f'running cluster {handle.cluster_name!r}. Launch a new '
+                    'cluster with this mount, or use mode: COPY.')
+
     def _execute_storage_mounts(
             self, handle: CloudVmRayResourceHandle,
             storage_mounts: Optional[Dict[Path, storage_lib.Storage]]):
@@ -6959,6 +7037,14 @@ class CloudVmRayBackend(backends.Backend['CloudVmRayResourceHandle']):
         # MOUNT_CACHED mode.
         if not storage_mounts:
             return
+
+        if isinstance(handle.launched_resources.cloud, clouds.Modal):
+            # Modal mounts buckets into the Function at launch (see
+            # CloudBucketMounts in the cluster YAML), so a mount can't be
+            # added to a running cluster.
+            self._check_modal_storage_mounts(handle, storage_mounts)
+            return
+
         start = time.time()
         runners = handle.get_command_runners()
         num_threads = subprocess_utils.get_parallel_threads(

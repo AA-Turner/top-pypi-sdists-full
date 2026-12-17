@@ -22,14 +22,6 @@ secure_flag_missing_triggers = [
         "unsafe_default": True,
     },
     {
-        # Set custom response cookie and set its secure attribute
-        "module": "falcon",
-        "class_name": "Response",
-        "method_name": "set_cookie",
-        "source": "KWARG:secure",
-        "unsafe_default": True,
-    },
-    {
         # Used by bottle for sessions
         "module": "bottle_session",
         "class_name": "Session",

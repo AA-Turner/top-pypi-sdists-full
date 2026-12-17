@@ -37,6 +37,8 @@ class CspHeaderInsecureRule(BaseResponseRule):
     Note that CSP-header-missing is a separate rule.
     """
 
+    inspects_body = True
+
     @property
     def name(self):
         return "csp-header-insecure"
@@ -45,7 +47,7 @@ class CspHeaderInsecureRule(BaseResponseRule):
     def header_keys(self):
         return ("Content-Security-Policy", "X-Content-Security-Policy", "X-Webkit-CSP")
 
-    def is_violated(self, headers, _, form_tags, meta_tags):
+    def is_violated(self, headers, form_tags, meta_tags):
         header_violated, header_properties = self.is_header_violated(headers)
         if not header_violated:
             # If header is correctly configured for this rule, no need to check body.

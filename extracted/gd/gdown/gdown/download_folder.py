@@ -9,7 +9,6 @@ from dataclasses import dataclass
 from dataclasses import field
 from http import HTTPStatus
 from typing import ClassVar
-from typing import Final
 
 import bs4
 import requests
@@ -82,6 +81,7 @@ def download_folder(
     cookies_file: str | None = None,
     timeout: float | tuple[float, float] | None = None,
     retries: int = 0,
+    clobber: bool = False,  # noqa: FBT001, FBT002
 ) -> list[str] | list[GoogleDriveFileToDownload]:  # noqa: GR005 -- public API accepts both call styles
     """Downloads entire folder from URL.
 
@@ -95,6 +95,9 @@ def download_folder(
     output:
         String containing the path of the output folder.
         Defaults to current working directory.
+        Without output, or with output ending in a path separator, the folder
+        is saved under its Google Drive name, and the download fails if that
+        path already exists unless resume, clobber, or skip_download is True.
     quiet:
         Suppress terminal output.
     proxy:
@@ -129,6 +132,9 @@ def download_folder(
         Additional attempts per file for transient network failures. Default is
         zero. Retries resume the current transfer; resume=True also reuses earlier
         downloads. Folder discovery and skip_download do not retry.
+    clobber:
+        Download into an existing folder named after the Google Drive folder,
+        replacing the files it holds. Default is False.
 
     Returns
     -------
@@ -142,7 +148,8 @@ def download_folder(
     ValueError
         If neither url nor id is specified, or both are specified.
     DownloadError
-        If a file in the folder fails to download.
+        If a file in the folder fails to download, or the folder would be
+        saved under its Google Drive name over an existing path.
 
     Example
     -------
@@ -159,12 +166,10 @@ def download_folder(
         folder_id = _extract_folder_id(url=url)
     else:
         folder_id = id
-    FOLDER_USER_AGENT: Final = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/98.0.4758.102 Safari/537.36"  # NOQA: E501
     sess, _ = _get_session(
         proxy=proxy,
         use_cookies=use_cookies,
-        # Folder listing needs a different default agent than file download.
-        user_agent=FOLDER_USER_AGENT if user_agent is None else user_agent,
+        user_agent=user_agent,
         cookies_file=cookies_file,
     )
     try:
@@ -193,8 +198,14 @@ def download_folder(
 
     if output is None:
         output = os.getcwd() + osp.sep
-    if output.endswith(osp.sep):
+    if output.endswith(tuple(sep for sep in (osp.sep, osp.altsep) if sep)):
         root_dir = osp.join(output, gdrive_file.name)
+        if not (skip_download or resume or clobber) and osp.lexists(root_dir):
+            raise DownloadError(
+                f"{root_dir} already exists. Pass resume (--continue on the "
+                "command line) to resume into it, or clobber (--clobber) to "
+                "replace its files."
+            )
     else:
         root_dir = output
     if not skip_download and not osp.exists(root_dir):
@@ -239,6 +250,7 @@ def download_folder(
                 skip_download=skip_download,
                 timeout=timeout,
                 retries=retries,
+                clobber=True,
             )
         except DownloadError as e:
             if skip_download:

@@ -1,4 +1,6 @@
 # -*- coding: utf-8 -*-
+# pyright: reportIndexIssue=error, reportOperatorIssue=error
+# pyright: reportGeneralTypeIssues=error, reportAttributeAccessIssue=error
 """
 This module defines patterns and utility functions for interacting with PDF form fields.
 
@@ -9,14 +11,27 @@ for updating these widgets, and resolves the entries that a field inherits from
 its ancestors and the AcroForm, such as its default appearance and flags.
 """
 
-from typing import Any, List, NamedTuple, Optional, Sequence, Tuple, cast
+from typing import (
+    Any,
+    List,
+    Literal,
+    NamedTuple,
+    Optional,
+    Sequence,
+    Tuple,
+    cast,
+    overload,
+)
 
+from pypdf.errors import DependencyError, PdfReadError
 from pypdf.generic import (
     ArrayObject,
     DictionaryObject,
     NameObject,
     NumberObject,
+    StreamObject,
     TextStringObject,
+    create_string_object,
 )
 
 from .constants import (
@@ -59,16 +74,11 @@ from .middleware.checkbox import Checkbox
 from .middleware.dropdown import Dropdown, DropdownOption
 from .middleware.image import Image
 from .middleware.radio import Radio
+from .middleware.rules import Choice
 from .middleware.signature import Signature
 from .middleware.text import Text
-from .utils import (
-    find_pattern_match,
-    get_array,
-    get_dictionary,
-    get_entry,
-    has_name,
-    is_appearance_dictionary,
-)
+from .pypdf_adapter import get_array, get_dictionary, get_entry
+from .utils import find_pattern_match, has_name, is_appearance_dictionary
 
 # an image field is a pushbutton, so it is found by the action that imports
 # its image before its field type is read
@@ -79,7 +89,17 @@ IMAGE_PATTERN = {A: {JS: IMAGE_IMPORT_JAVASCRIPT}}
 FIELD_TYPES = ((Sig, Signature), (Tx, Text), (Ch, Dropdown))
 
 
-def get_widget_key(widget: dict, use_full_widget_name: bool) -> str:
+@overload
+def get_widget_key(
+    widget: DictionaryObject, use_full_widget_name: Literal[True]
+) -> str: ...
+
+
+@overload
+def get_widget_key(widget: dict, use_full_widget_name: bool) -> str | None: ...
+
+
+def get_widget_key(widget: dict, use_full_widget_name: bool) -> str | None:
     """
     Extracts the widget key from a widget dictionary.
 
@@ -91,7 +111,7 @@ def get_widget_key(widget: dict, use_full_widget_name: bool) -> str:
     name as its child, and before a dictionary is reached a second time, the
     widget included, so each field in a `/Parent` cycle is named once and a
     widget without a name gets its field's key. Dictionaries are recognized by
-    identity, so the widget must be the PDF's own object, not a copy of it. A
+    identity, so full names require the PDF's own annotation. A
     null name is absent, as `has_name` describes.
 
     Args:
@@ -100,7 +120,7 @@ def get_widget_key(widget: dict, use_full_widget_name: bool) -> str:
             (including parent names) as the widget key.
 
     Returns:
-        str: The extracted widget key. Without full names, it is None when
+        str | None: The extracted widget key. Without full names, it is None when
             neither the widget nor its parent has a name.
     """
     key = get_entry(widget, T)
@@ -109,7 +129,7 @@ def get_widget_key(widget: dict, use_full_widget_name: bool) -> str:
         if not key and parent is not None:
             key = get_entry(parent, T)
         # None when neither has a name
-        return cast(str, str(key) if key else None)
+        return str(key) if key else None
 
     names = []
     seen = {id(widget)}
@@ -139,8 +159,10 @@ def get_widget_field(annot: DictionaryObject) -> DictionaryObject:
     describes, and its `/Parent` is a dictionary, even when that parent has
     no name either. Otherwise it is the widget itself, which is merged with
     its field, so a null `/Parent`, or one that isn't a dictionary, is
-    absent. Fields above it can be shared with other fields, so changing the
-    widget never changes them.
+    absent. Fields above the widget's own field can be shared, so writes
+    stop at its own field. If a malformed parent mixes unnamed widgets and
+    named fields in `/Kids`, the named fields can inherit a value written
+    to that parent for an unnamed widget.
 
     Args:
         annot (DictionaryObject): The widget annotation dictionary.
@@ -160,7 +182,9 @@ def _get_states(annot: DictionaryObject) -> list:
     of states, or the elements of `/N` when it is an array. A widget without
     an appearance dictionary (`/AP`), or whose `/N` is missing, a stream, or
     any other object, has none. An `/AP` that is a stream isn't an appearance
-    dictionary, even when it has an `/N` entry, since output removes it.
+    dictionary, even when it has an `/N` entry. Filling ignores those states.
+    When writing an untouched checkbox, `_repair_appearance` can recover
+    the states that identify its inherited value.
 
     Args:
         annot (DictionaryObject): The checkbox or radio button annotation.
@@ -243,9 +267,9 @@ def update_checkbox_value(annot: DictionaryObject, check: bool = False) -> None:
     (AP), so PDF viewers draw it from its value. It is checked with the
     first name other than `/Off` among its own value and the value of the
     field it belongs to, as `get_widget_field` describes, or else `/Yes`.
-    When the widget has no appearance state for the value it gets, that
-    field is given the value too, since viewers and other libraries read it
-    there.
+    The field gets the same value, since viewers and other libraries read
+    it there. If its widgets have different on states, each keeps its own
+    state and the field gets the last filled widget's state.
 
     Args:
         annot (DictionaryObject): The checkbox annotation dictionary.
@@ -269,7 +293,7 @@ def update_checkbox_value(annot: DictionaryObject, check: bool = False) -> None:
 
     annot[NameObject(AS)] = state
     annot[NameObject(V)] = state
-    if state not in _get_states(annot):
+    if field is not annot:
         field[NameObject(V)] = state
 
 
@@ -395,10 +419,12 @@ def update_dropdown_value(
             which the generator then draws the value in, keeping its border
             and background.
     """
-    option = widget.options[widget.value]
+    # update_widget only writes fields with a value.
+    index = cast(int, widget.value)
+    option = widget.options[index]
     field = get_widget_field(annot)
     field[NameObject(V)] = TextStringObject(option.export)
-    field[NameObject(I)] = ArrayObject([NumberObject(widget.value)])
+    field[NameObject(I)] = ArrayObject([NumberObject(index)])
     if not generate_appearance_streams:
         remove_appearance(annot)
 
@@ -589,6 +615,25 @@ def is_unchanged(widget: Any) -> bool:
     ] == _get_fill_state(widget, widget.value)
 
 
+def decode_text_stream(value: StreamObject) -> str | bytes | None:
+    """
+    Reads a text stream using the same encoding rules as a PDF text string.
+
+    Args:
+        value (StreamObject): The stream holding the text field's value.
+
+    Returns:
+        str | bytes | None: The decoded text, a `ByteStringObject` if pypdf
+            cannot interpret the bytes as text, or None if the stream's
+            filters cannot be decoded.
+    """
+    try:
+        data = value.get_data()
+    except (DependencyError, NotImplementedError, PdfReadError, ValueError):
+        return None
+    return create_string_object(data)
+
+
 def get_text_value(annot: DictionaryObject, widget: Text) -> None:
     """
     Retrieves the text value of a text annotation and updates the widget.
@@ -597,13 +642,18 @@ def get_text_value(annot: DictionaryObject, widget: Text) -> None:
     `get_widget_field` describes. A field without a value of its own takes
     the one inherited from the fields above it, as `resolve_inherited_entry`
     resolves it. A null value is absent, and a `/Parent` cycle before a value
-    is found reads as no value.
+    is found reads as no value. A stream is decoded like a PDF text string.
+    Only strings and numbers are retained. Undecodable text, streams with
+    unreadable filters and unsupported value types read as no value.
 
     Args:
         annot (DictionaryObject): The text annotation dictionary.
         widget (Text): The Text widget object to update with the retrieved value.
     """
-    widget.read_value(_get_inherited_value(get_widget_field(annot), V))
+    value = _get_inherited_value(get_widget_field(annot), V)
+    if isinstance(value, StreamObject):
+        value = decode_text_stream(value)
+    widget.read_value(value if isinstance(value, (str, int, float)) else None)
 
 
 def get_text_field_max_length(widget: dict) -> int | None:
@@ -734,7 +784,7 @@ def _get_whole_number(value: Any) -> int | None:
     return None
 
 
-def get_dropdown_choices(widget: dict) -> Tuple[str | Tuple[str, str], ...]:
+def get_dropdown_choices(widget: dict) -> tuple[Choice, ...]:
     """
     Extracts the choices from a dropdown widget dictionary.
 
@@ -752,7 +802,7 @@ def get_dropdown_choices(widget: dict) -> Tuple[str | Tuple[str, str], ...]:
         widget (dict): The widget dictionary to extract the choices from.
 
     Returns:
-        Tuple[str | Tuple[str, str], ...]: The dropdown choices, or an empty
+        tuple[Choice, ...]: The dropdown choices, or an empty
             tuple when none exist.
     """
     choices = _get_inherited_value(cast(DictionaryObject, widget), Opt)
@@ -815,7 +865,7 @@ def get_field_rect(annot: DictionaryObject) -> Tuple[float, float, float, float]
     Returns:
         tuple: A tuple (x, y, width, height) representing the field's bounding box.
     """
-    rect = annot[Rect]
+    rect = cast(ArrayObject, annot[Rect])
 
     return (
         float(rect[0].get_object()),
@@ -852,10 +902,13 @@ class InheritedEntry(NamedTuple):
             field the widget belongs to, as `get_widget_field` describes, so
             that the fields above it, which other fields can share, and the
             AcroForm default are never changed.
+        source (DictionaryObject | None): The dictionary supplying the value,
+            or None if the entry was absent throughout.
     """
 
     value: Any
     target: DictionaryObject
+    source: DictionaryObject | None
 
 
 def resolve_inherited_entry(
@@ -896,7 +949,7 @@ def resolve_inherited_entry(
     while True:
         value = get_entry(node, key)
         if value is not None:
-            return InheritedEntry(value, widget if node is widget else own_field)
+            return InheritedEntry(value, widget if node is widget else own_field, node)
 
         parent = get_dictionary(node, Parent)
         if parent is None:
@@ -909,9 +962,8 @@ def resolve_inherited_entry(
         seen.add(id(parent))
         node = parent
 
-    return InheritedEntry(
-        get_entry(acroform, key) if acroform is not None else None, own_field
-    )
+    value = get_entry(acroform, key) if acroform is not None else None
+    return InheritedEntry(value, own_field, acroform if value is not None else None)
 
 
 def check_field_flag(widget: DictionaryObject, flag: int) -> bool:

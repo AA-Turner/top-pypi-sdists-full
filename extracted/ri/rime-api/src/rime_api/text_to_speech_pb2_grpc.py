@@ -74,9 +74,9 @@ class TextToSpeechServicer(object):
         """Streaming text input: the client feeds text incrementally into a single
         continuous synthesis. The FIRST client message MUST set `header` (all
         synthesis params; its `text` field may carry the first chunk or be empty);
-        subsequent messages set `text_chunk`. End-of-input is signalled by the
-        client half-closing the request stream. Audio frames stream back as they
-        are produced.
+        subsequent messages set `text_chunk`. End-of-input is `end` or the client
+        half-closing the request stream, and `stop` ends the synthesis early.
+        Audio frames stream back as they are produced.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')

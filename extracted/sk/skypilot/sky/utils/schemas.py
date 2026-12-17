@@ -782,6 +782,9 @@ def get_volume_schema():
                     'cleanup_on_deletion': {
                         'type': 'boolean',
                     },
+                    'environment_name': {
+                        'type': 'string',
+                    },
                 },
             },
             **_LABELS_SCHEMA,
@@ -1545,7 +1548,30 @@ def get_default_remote_identity(cloud: str) -> str:
     """Get the default remote identity for the specified cloud."""
     if cloud in ('kubernetes', 'ssh'):
         return RemoteIdentityOptions.SERVICE_ACCOUNT.value
+    if cloud == 'modal':
+        # A Modal cluster is a Modal container, which has its own identity
+        # (see sky/provision/modal/modal_utils.py); modal ignores a token
+        # there. Other clusters, e.g. a jobs controller, still get the token.
+        return RemoteIdentityOptions.NO_UPLOAD.value
     return RemoteIdentityOptions.LOCAL_CREDENTIALS.value
+
+
+_CANONICAL_REMOTE_IDENTITIES = frozenset(
+    option.value for option in (RemoteIdentityOptions.LOCAL_CREDENTIALS,
+                                RemoteIdentityOptions.SERVICE_ACCOUNT,
+                                RemoteIdentityOptions.NO_UPLOAD))
+
+
+def canonical_remote_identity(value: Any) -> Any:
+    """`value` with an option name upper-cased, as the schema accepts any case.
+
+    Custom names and non-strings are returned unchanged. NONE is not
+    included: it exists for Kubernetes only, where the caller handles it; for
+    other clouds `none` is a role name.
+    """
+    if isinstance(value, str) and value.upper() in _CANONICAL_REMOTE_IDENTITIES:
+        return value.upper()
+    return value
 
 
 _CAPABILITIES_SCHEMA = {
@@ -1631,6 +1657,16 @@ _SBATCH_OPTIONS_SCHEMA = {
     },
 }
 
+# The queues a workspace's jobs can use. Unset means any queue.
+_ALLOWED_QUEUES_SCHEMA = {
+    'type': 'array',
+    'items': {
+        'type': 'string',
+        # One queue name per entry.
+        'pattern': r'^[^,\s]+$',
+    },
+}
+
 # `quota.queue` names the QOS a job is submitted with (`sbatch --qos`) and
 # `quota.account` the account it is charged to (`sbatch --account`), mirroring
 # `kubernetes.quota.queue`. Permissive so plugins can layer their own
@@ -1650,6 +1686,7 @@ _SLURM_QUOTA_SCHEMA = {
             'type': 'string',
             'minLength': 1,
         },
+        'allowed_queues': _ALLOWED_QUEUES_SCHEMA,
     },
 }
 
@@ -2018,6 +2055,70 @@ _CONTEXT_CONFIG_SCHEMA_KUBERNETES = {
             },
         ],
     },
+    'allow_task_escalations': {
+        # Admin opt-in (API server's own config only) that permits specific
+        # escalation fields in task-supplied kubernetes.pod_config. All
+        # shapes default to off; every other field stays rejected.
+        'type': 'object',
+        'additionalProperties': False,
+        'properties': {
+            # runAsUser: 0, at the pod level or on any container.
+            'run_as_user_zero': {
+                'type': 'boolean',
+            },
+            # privileged: true on any container.
+            'privileged': {
+                'type': 'boolean',
+            },
+            # hostPath volumes whose path falls under one of these absolute
+            # path prefixes. Such a volume must be mounted readOnly; a
+            # writable mount needs writable_host_path_prefixes below.
+            'host_path_prefixes': {
+                'type': 'array',
+                'items': {
+                    'type': 'string',
+                    'minLength': 1,
+                    'pattern': '^/',
+                },
+            },
+            # Prefixes whose hostPath volumes may also be mounted
+            # read-write. A writable prefix is equivalent to root on the
+            # node.
+            'writable_host_path_prefixes': {
+                'type': 'array',
+                'items': {
+                    'type': 'string',
+                    'minLength': 1,
+                    'pattern': '^/',
+                },
+            },
+            # Capabilities a task may add beyond the Pod Security Standards
+            # baseline allow-list.
+            'capabilities': {
+                'type': 'array',
+                'items': {
+                    'type': 'string',
+                    'minLength': 1,
+                },
+            },
+            # Audiences of projected serviceAccountToken volumes a task may
+            # request. A projection with no audience targets the Kubernetes
+            # API and is never permitted.
+            'service_account_token_audiences': {
+                'type': 'array',
+                'items': {
+                    'type': 'string',
+                    'minLength': 1,
+                },
+            },
+        },
+    },
+}
+
+# Seconds between Slurm scheduler queries while waiting for an allocation.
+_SLURM_POLL_INTERVAL_SCHEMA = {
+    'type': 'number',
+    'exclusiveMinimum': 0,
 }
 
 _SLURM_USERNAME_MAP_SCHEMA = {
@@ -2098,7 +2199,10 @@ def get_config_schema():
     # consecutive failures of its job-status check before treating the job as
     # unhealthy and recovering it. Recovery is only triggered once *both*
     # budgets are exhausted; see
-    # sky.jobs.utils.TransientStatusCheckWindow.
+    # sky.jobs.utils.TransientStatusCheckWindow. network_check, a server
+    # setting, turns off the network check the controller runs before each
+    # job-status check; see
+    # sky.utils.controller_utils.jobs_network_check_enabled.
     jobs_status_check_schema = {
         'type': 'object',
         'required': [],
@@ -2111,6 +2215,9 @@ def get_config_schema():
             'min_retries': {
                 'type': 'integer',
                 'minimum': 0,
+            },
+            'network_check': {
+                'type': 'boolean',
             },
         },
     }
@@ -2280,6 +2387,10 @@ def get_config_schema():
                 'resource_group_vm': {
                     'type': 'string',
                 },
+                'subnet_id': {
+                    'type': 'string',
+                    'minLength': 1,
+                },
                 'vpc_name': {
                     'oneOf': [{
                         'type': 'string',
@@ -2392,6 +2503,8 @@ def get_config_schema():
                 'provision_timeout': {
                     'type': 'integer',
                 },
+                'poll_interval': _SLURM_POLL_INTERVAL_SCHEMA,
+                'max_poll_interval': _SLURM_POLL_INTERVAL_SCHEMA,
                 'submit_as_user': {
                     'type': 'boolean',
                 },
@@ -2441,6 +2554,8 @@ def get_config_schema():
                             'tmpdir': {
                                 'type': 'string',
                             },
+                            'poll_interval': _SLURM_POLL_INTERVAL_SCHEMA,
+                            'max_poll_interval': _SLURM_POLL_INTERVAL_SCHEMA,
                             'submit_as_user': {
                                 'type': 'boolean',
                             },
@@ -2540,6 +2655,9 @@ def get_config_schema():
                                 'type': 'string',
                             },
                             'image_tag_gpu': {
+                                'type': 'string',
+                            },
+                            'oci_config_profile': {
                                 'type': 'string',
                             },
                             'vcn_ocid': {
@@ -2958,6 +3076,7 @@ def get_config_schema():
                                 'queue': {
                                     'type': 'string',
                                 },
+                                'allowed_queues': _ALLOWED_QUEUES_SCHEMA,
                             },
                         },
                         'context_configs': {

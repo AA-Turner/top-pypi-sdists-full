@@ -155,11 +155,6 @@ class BuilderServiceStub(object):
             request_serializer=chalk_dot_server_dot_v1_dot_builder__pb2.ListClusterBackgroundPersistenceDeploymentsRequest.SerializeToString,
             response_deserializer=chalk_dot_server_dot_v1_dot_builder__pb2.ListClusterBackgroundPersistenceDeploymentsResponse.FromString,
         )
-        self.ListStreamingKafkaKedaConfigs = channel.unary_unary(
-            "/chalk.server.v1.BuilderService/ListStreamingKafkaKedaConfigs",
-            request_serializer=chalk_dot_server_dot_v1_dot_builder__pb2.ListStreamingKafkaKedaConfigsRequest.SerializeToString,
-            response_deserializer=chalk_dot_server_dot_v1_dot_builder__pb2.ListStreamingKafkaKedaConfigsResponse.FromString,
-        )
         self.CreateClusterTimescaleDB = channel.unary_unary(
             "/chalk.server.v1.BuilderService/CreateClusterTimescaleDB",
             request_serializer=chalk_dot_server_dot_v1_dot_builder__pb2.CreateClusterTimescaleDBRequest.SerializeToString,
@@ -234,16 +229,6 @@ class BuilderServiceStub(object):
             "/chalk.server.v1.BuilderService/CreateClusterBackgroundPersistence",
             request_serializer=chalk_dot_server_dot_v1_dot_builder__pb2.CreateClusterBackgroundPersistenceRequest.SerializeToString,
             response_deserializer=chalk_dot_server_dot_v1_dot_builder__pb2.CreateClusterBackgroundPersistenceResponse.FromString,
-        )
-        self.UpdateStreamingKafkaKedaConfig = channel.unary_unary(
-            "/chalk.server.v1.BuilderService/UpdateStreamingKafkaKedaConfig",
-            request_serializer=chalk_dot_server_dot_v1_dot_builder__pb2.UpdateStreamingKafkaKedaConfigRequest.SerializeToString,
-            response_deserializer=chalk_dot_server_dot_v1_dot_builder__pb2.UpdateStreamingKafkaKedaConfigResponse.FromString,
-        )
-        self.UpdateEnvironmentVariables = channel.unary_unary(
-            "/chalk.server.v1.BuilderService/UpdateEnvironmentVariables",
-            request_serializer=chalk_dot_server_dot_v1_dot_builder__pb2.UpdateEnvironmentVariablesRequest.SerializeToString,
-            response_deserializer=chalk_dot_server_dot_v1_dot_builder__pb2.UpdateEnvironmentVariablesResponse.FromString,
         )
         self.StartBranch = channel.unary_unary(
             "/chalk.server.v1.BuilderService/StartBranch",
@@ -455,6 +440,16 @@ class BuilderServiceStub(object):
             request_serializer=chalk_dot_server_dot_v1_dot_builder__pb2.GetClusterNodepoolsRequest.SerializeToString,
             response_deserializer=chalk_dot_server_dot_v1_dot_builder__pb2.GetClusterNodepoolsResponse.FromString,
         )
+        self.StartClickhouseSystemLogCleanup = channel.unary_unary(
+            "/chalk.server.v1.BuilderService/StartClickhouseSystemLogCleanup",
+            request_serializer=chalk_dot_server_dot_v1_dot_builder__pb2.StartClickhouseSystemLogCleanupRequest.SerializeToString,
+            response_deserializer=chalk_dot_server_dot_v1_dot_builder__pb2.StartClickhouseSystemLogCleanupResponse.FromString,
+        )
+        self.GetClickhouseSystemLogCleanup = channel.unary_unary(
+            "/chalk.server.v1.BuilderService/GetClickhouseSystemLogCleanup",
+            request_serializer=chalk_dot_server_dot_v1_dot_builder__pb2.GetClickhouseSystemLogCleanupRequest.SerializeToString,
+            response_deserializer=chalk_dot_server_dot_v1_dot_builder__pb2.GetClickhouseSystemLogCleanupResponse.FromString,
+        )
 
 
 class BuilderServiceServicer(object):
@@ -643,12 +638,6 @@ class BuilderServiceServicer(object):
         context.set_details("Method not implemented!")
         raise NotImplementedError("Method not implemented!")
 
-    def ListStreamingKafkaKedaConfigs(self, request, context):
-        """Missing associated documentation comment in .proto file."""
-        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
-        context.set_details("Method not implemented!")
-        raise NotImplementedError("Method not implemented!")
-
     def CreateClusterTimescaleDB(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
@@ -737,18 +726,6 @@ class BuilderServiceServicer(object):
         raise NotImplementedError("Method not implemented!")
 
     def CreateClusterBackgroundPersistence(self, request, context):
-        """Missing associated documentation comment in .proto file."""
-        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
-        context.set_details("Method not implemented!")
-        raise NotImplementedError("Method not implemented!")
-
-    def UpdateStreamingKafkaKedaConfig(self, request, context):
-        """Missing associated documentation comment in .proto file."""
-        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
-        context.set_details("Method not implemented!")
-        raise NotImplementedError("Method not implemented!")
-
-    def UpdateEnvironmentVariables(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details("Method not implemented!")
@@ -1018,6 +995,18 @@ class BuilderServiceServicer(object):
         context.set_details("Method not implemented!")
         raise NotImplementedError("Method not implemented!")
 
+    def StartClickhouseSystemLogCleanup(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details("Method not implemented!")
+        raise NotImplementedError("Method not implemented!")
+
+    def GetClickhouseSystemLogCleanup(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details("Method not implemented!")
+        raise NotImplementedError("Method not implemented!")
+
 
 def add_BuilderServiceServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -1161,11 +1150,6 @@ def add_BuilderServiceServicer_to_server(servicer, server):
             request_deserializer=chalk_dot_server_dot_v1_dot_builder__pb2.ListClusterBackgroundPersistenceDeploymentsRequest.FromString,
             response_serializer=chalk_dot_server_dot_v1_dot_builder__pb2.ListClusterBackgroundPersistenceDeploymentsResponse.SerializeToString,
         ),
-        "ListStreamingKafkaKedaConfigs": grpc.unary_unary_rpc_method_handler(
-            servicer.ListStreamingKafkaKedaConfigs,
-            request_deserializer=chalk_dot_server_dot_v1_dot_builder__pb2.ListStreamingKafkaKedaConfigsRequest.FromString,
-            response_serializer=chalk_dot_server_dot_v1_dot_builder__pb2.ListStreamingKafkaKedaConfigsResponse.SerializeToString,
-        ),
         "CreateClusterTimescaleDB": grpc.unary_unary_rpc_method_handler(
             servicer.CreateClusterTimescaleDB,
             request_deserializer=chalk_dot_server_dot_v1_dot_builder__pb2.CreateClusterTimescaleDBRequest.FromString,
@@ -1240,16 +1224,6 @@ def add_BuilderServiceServicer_to_server(servicer, server):
             servicer.CreateClusterBackgroundPersistence,
             request_deserializer=chalk_dot_server_dot_v1_dot_builder__pb2.CreateClusterBackgroundPersistenceRequest.FromString,
             response_serializer=chalk_dot_server_dot_v1_dot_builder__pb2.CreateClusterBackgroundPersistenceResponse.SerializeToString,
-        ),
-        "UpdateStreamingKafkaKedaConfig": grpc.unary_unary_rpc_method_handler(
-            servicer.UpdateStreamingKafkaKedaConfig,
-            request_deserializer=chalk_dot_server_dot_v1_dot_builder__pb2.UpdateStreamingKafkaKedaConfigRequest.FromString,
-            response_serializer=chalk_dot_server_dot_v1_dot_builder__pb2.UpdateStreamingKafkaKedaConfigResponse.SerializeToString,
-        ),
-        "UpdateEnvironmentVariables": grpc.unary_unary_rpc_method_handler(
-            servicer.UpdateEnvironmentVariables,
-            request_deserializer=chalk_dot_server_dot_v1_dot_builder__pb2.UpdateEnvironmentVariablesRequest.FromString,
-            response_serializer=chalk_dot_server_dot_v1_dot_builder__pb2.UpdateEnvironmentVariablesResponse.SerializeToString,
         ),
         "StartBranch": grpc.unary_unary_rpc_method_handler(
             servicer.StartBranch,
@@ -1460,6 +1434,16 @@ def add_BuilderServiceServicer_to_server(servicer, server):
             servicer.GetClusterNodepools,
             request_deserializer=chalk_dot_server_dot_v1_dot_builder__pb2.GetClusterNodepoolsRequest.FromString,
             response_serializer=chalk_dot_server_dot_v1_dot_builder__pb2.GetClusterNodepoolsResponse.SerializeToString,
+        ),
+        "StartClickhouseSystemLogCleanup": grpc.unary_unary_rpc_method_handler(
+            servicer.StartClickhouseSystemLogCleanup,
+            request_deserializer=chalk_dot_server_dot_v1_dot_builder__pb2.StartClickhouseSystemLogCleanupRequest.FromString,
+            response_serializer=chalk_dot_server_dot_v1_dot_builder__pb2.StartClickhouseSystemLogCleanupResponse.SerializeToString,
+        ),
+        "GetClickhouseSystemLogCleanup": grpc.unary_unary_rpc_method_handler(
+            servicer.GetClickhouseSystemLogCleanup,
+            request_deserializer=chalk_dot_server_dot_v1_dot_builder__pb2.GetClickhouseSystemLogCleanupRequest.FromString,
+            response_serializer=chalk_dot_server_dot_v1_dot_builder__pb2.GetClickhouseSystemLogCleanupResponse.SerializeToString,
         ),
     }
     generic_handler = grpc.method_handlers_generic_handler("chalk.server.v1.BuilderService", rpc_method_handlers)
@@ -2283,35 +2267,6 @@ class BuilderService(object):
         )
 
     @staticmethod
-    def ListStreamingKafkaKedaConfigs(
-        request,
-        target,
-        options=(),
-        channel_credentials=None,
-        call_credentials=None,
-        insecure=False,
-        compression=None,
-        wait_for_ready=None,
-        timeout=None,
-        metadata=None,
-    ):
-        return grpc.experimental.unary_unary(
-            request,
-            target,
-            "/chalk.server.v1.BuilderService/ListStreamingKafkaKedaConfigs",
-            chalk_dot_server_dot_v1_dot_builder__pb2.ListStreamingKafkaKedaConfigsRequest.SerializeToString,
-            chalk_dot_server_dot_v1_dot_builder__pb2.ListStreamingKafkaKedaConfigsResponse.FromString,
-            options,
-            channel_credentials,
-            insecure,
-            call_credentials,
-            compression,
-            wait_for_ready,
-            timeout,
-            metadata,
-        )
-
-    @staticmethod
     def CreateClusterTimescaleDB(
         request,
         target,
@@ -2736,64 +2691,6 @@ class BuilderService(object):
             "/chalk.server.v1.BuilderService/CreateClusterBackgroundPersistence",
             chalk_dot_server_dot_v1_dot_builder__pb2.CreateClusterBackgroundPersistenceRequest.SerializeToString,
             chalk_dot_server_dot_v1_dot_builder__pb2.CreateClusterBackgroundPersistenceResponse.FromString,
-            options,
-            channel_credentials,
-            insecure,
-            call_credentials,
-            compression,
-            wait_for_ready,
-            timeout,
-            metadata,
-        )
-
-    @staticmethod
-    def UpdateStreamingKafkaKedaConfig(
-        request,
-        target,
-        options=(),
-        channel_credentials=None,
-        call_credentials=None,
-        insecure=False,
-        compression=None,
-        wait_for_ready=None,
-        timeout=None,
-        metadata=None,
-    ):
-        return grpc.experimental.unary_unary(
-            request,
-            target,
-            "/chalk.server.v1.BuilderService/UpdateStreamingKafkaKedaConfig",
-            chalk_dot_server_dot_v1_dot_builder__pb2.UpdateStreamingKafkaKedaConfigRequest.SerializeToString,
-            chalk_dot_server_dot_v1_dot_builder__pb2.UpdateStreamingKafkaKedaConfigResponse.FromString,
-            options,
-            channel_credentials,
-            insecure,
-            call_credentials,
-            compression,
-            wait_for_ready,
-            timeout,
-            metadata,
-        )
-
-    @staticmethod
-    def UpdateEnvironmentVariables(
-        request,
-        target,
-        options=(),
-        channel_credentials=None,
-        call_credentials=None,
-        insecure=False,
-        compression=None,
-        wait_for_ready=None,
-        timeout=None,
-        metadata=None,
-    ):
-        return grpc.experimental.unary_unary(
-            request,
-            target,
-            "/chalk.server.v1.BuilderService/UpdateEnvironmentVariables",
-            chalk_dot_server_dot_v1_dot_builder__pb2.UpdateEnvironmentVariablesRequest.SerializeToString,
-            chalk_dot_server_dot_v1_dot_builder__pb2.UpdateEnvironmentVariablesResponse.FromString,
             options,
             channel_credentials,
             insecure,
@@ -4012,6 +3909,64 @@ class BuilderService(object):
             "/chalk.server.v1.BuilderService/GetClusterNodepools",
             chalk_dot_server_dot_v1_dot_builder__pb2.GetClusterNodepoolsRequest.SerializeToString,
             chalk_dot_server_dot_v1_dot_builder__pb2.GetClusterNodepoolsResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+        )
+
+    @staticmethod
+    def StartClickhouseSystemLogCleanup(
+        request,
+        target,
+        options=(),
+        channel_credentials=None,
+        call_credentials=None,
+        insecure=False,
+        compression=None,
+        wait_for_ready=None,
+        timeout=None,
+        metadata=None,
+    ):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            "/chalk.server.v1.BuilderService/StartClickhouseSystemLogCleanup",
+            chalk_dot_server_dot_v1_dot_builder__pb2.StartClickhouseSystemLogCleanupRequest.SerializeToString,
+            chalk_dot_server_dot_v1_dot_builder__pb2.StartClickhouseSystemLogCleanupResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+        )
+
+    @staticmethod
+    def GetClickhouseSystemLogCleanup(
+        request,
+        target,
+        options=(),
+        channel_credentials=None,
+        call_credentials=None,
+        insecure=False,
+        compression=None,
+        wait_for_ready=None,
+        timeout=None,
+        metadata=None,
+    ):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            "/chalk.server.v1.BuilderService/GetClickhouseSystemLogCleanup",
+            chalk_dot_server_dot_v1_dot_builder__pb2.GetClickhouseSystemLogCleanupRequest.SerializeToString,
+            chalk_dot_server_dot_v1_dot_builder__pb2.GetClickhouseSystemLogCleanupResponse.FromString,
             options,
             channel_credentials,
             insecure,

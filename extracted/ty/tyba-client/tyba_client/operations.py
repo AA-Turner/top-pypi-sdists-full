@@ -4,12 +4,11 @@ import json
 import time
 import uuid
 from datetime import date
-from typing import Any, Optional, Literal
+from typing import Any, Literal
 from urllib.parse import quote
 
-import requests
-
 import pandas as pd
+import requests
 
 
 class ValidationError(ValueError):
@@ -44,7 +43,7 @@ def _asset_path(asset: str | int) -> str:
     return quote(str(asset), safe="")
 
 
-class Operations(object):
+class Operations:
     def __init__(self, client):
         self.client = client
 
@@ -61,7 +60,7 @@ class Operations(object):
         self,
         asset_name: str,
         operating_day: date,
-        idempotency_key: Optional[str] = None,
+        idempotency_key: str | None = None,
     ) -> dict[str, Any]:
         """Request a DA solve with current effective overrides.
 
@@ -199,7 +198,7 @@ class Operations(object):
     def asset_details(
             self,
             asset_name: str | None,
-            date: Optional[datetime.date] = None,
+            date: datetime.date | None = None,
             display_name: str | None = None
     ):
         if not (asset_name or display_name):
@@ -216,7 +215,7 @@ class Operations(object):
 
     def assets(
             self,
-            org_id: Optional[str] = None,
+            org_id: str | None = None,
             include_disabled: bool = False,
     ):
         params: dict[str, Any] = {"include_disabled": str(include_disabled).lower()}
@@ -590,25 +589,26 @@ class Operations(object):
             field: str,
             aggregation: Literal["global", "unset", "single_day", "single_day_hourly", "single_day_15_min", "12x24", "12x96"],
             values,
-            service: Optional[str] = None,
-            date: Optional[datetime.date] = None,
+            service: str | None = None,
+            date: datetime.date | None = None,
     ):
+        data: dict[str, Any] = {"aggregation": aggregation}
         assumption: dict[str, Any] = {
           "field": field,
-          "data": {"aggregation": aggregation}
+          "data": data
         }
         match aggregation:
             case "12x24" | "12x96":
-                assumption["data"] |= values
+                data |= values
             case "single_day_hourly" | "single_day_15_min":
-                assumption["data"] |= {"date": date, "values": values}
+                data |= {"date": date, "values": values}
             case "single_day":
-                assumption["data"] |= {"date": date, "value": values}
+                data |= {"date": date, "value": values}
             case "global":
-                assumption["data"] |= {"value": values}
+                data |= {"value": values}
             case "unset":
                 if date is not None:
-                    assumption["data"] |= {"date": date}
+                    data |= {"date": date}
         if service:
             assumption["service"] = service
         request_data = {"asset_names": asset_names, "assumption": assumption}

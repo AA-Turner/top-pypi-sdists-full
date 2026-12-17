@@ -25,6 +25,7 @@ from ....foundation.request_identity.request_identity import (
     current_client_headers)
 from ....foundation.request_identity.surface import ATTRIBUTION_HEADER, SURFACE_HEADER, TOOL_HEADER, Surface, current_tool
 from ....foundation.http_logs import setup_query_redaction
+from ....foundation import key_limit
 from ....foundation.safe_warn import safe_warn
 from ....foundation.tls.tls import ssl_context
 from ...agent_session import AGENT_SESSION_HEADER
@@ -387,6 +388,8 @@ class Transport(_TransportParts):
             # (`workspace_limit.py`). Never on `/ingest` (capture is not limited) or
             # `/public/` (no workspace's; naming one needs a credential).
             **({} if path.startswith(("/ingest", "/public/")) else self._workspace_limit_headers()),
+            # The caller's own key limit, forwarded as it came under the hosted MCP (`foundation/key_limit`).
+            **(key_limit.get_forwarded() or {}),
         }
         if has_json:
             headers["Content-Type"] = "application/json"

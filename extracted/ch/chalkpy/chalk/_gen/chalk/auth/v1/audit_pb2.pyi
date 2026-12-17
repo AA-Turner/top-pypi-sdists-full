@@ -19,9 +19,19 @@ AUDIT_FIELD_NUMBER: _ClassVar[int]
 audit: _descriptor.FieldDescriptor
 
 class AuditOptions(_message.Message):
-    __slots__ = ("level", "description")
+    __slots__ = ("level", "description", "log_only", "condition")
     LEVEL_FIELD_NUMBER: _ClassVar[int]
     DESCRIPTION_FIELD_NUMBER: _ClassVar[int]
+    LOG_ONLY_FIELD_NUMBER: _ClassVar[int]
+    CONDITION_FIELD_NUMBER: _ClassVar[int]
     level: AuditLevel
     description: str
-    def __init__(self, level: _Optional[_Union[AuditLevel, str]] = ..., description: _Optional[str] = ...) -> None: ...
+    log_only: bool
+    condition: str
+    def __init__(
+        self,
+        level: _Optional[_Union[AuditLevel, str]] = ...,
+        description: _Optional[str] = ...,
+        log_only: bool = ...,
+        condition: _Optional[str] = ...,
+    ) -> None: ...

@@ -71,7 +71,7 @@ class RelayTransport(httpx.BaseTransport):
         from probe.foundation.service_api.service_api import ServiceError
         from probe.foundation.service_api.wire import Method
 
-        from probe.foundation.service_api.transports import FdsUnsupportedError
+        from probe.foundation.service_api.transports import FdsUnsupportedError, set_answer_deadline
 
         handoff.hold_open()  # the service stays up while this process sends through it
         if handoff.is_through_drop():
@@ -82,19 +82,15 @@ class RelayTransport(httpx.BaseTransport):
         try:
             parameters, fds, closer, body_length = _pack_request(request, sink)
             try:
-                answer = handoff.request(Method.API_CALL, parameters, timeout=_answer_timeout(request, body_length),
-                                         fds=fds)
+                with set_answer_deadline(_get_answer_until()):
+                    answer = handoff.request(Method.API_CALL, parameters,
+                                             timeout=_answer_timeout(request, body_length), fds=fds)
             except FdsUnsupportedError:  # this very call found the socket refused (N1-3): never sent
                 answer = _THROUGH_DROP
             except (handoff.ServiceUnavailable, ServiceError) as exc:
                 raise httpx.ConnectError(f"the Probe service did not send it: {exc}", request=request) from exc
             except TimeoutError as exc:
-                if _get_deadline_s() == 0.0:  # the caller's deadline cut the wait (`_answer_timeout`): the SDK's timeout
-                    from .deadlines import DeadlineCutReadTimeout
-
-                    raise DeadlineCutReadTimeout(f"the Probe service's answer came past the deadline: {exc!r}",
-                                                 request=request) from exc
-                raise httpx.ReadError(f"the Probe service's answer broke off: {exc!r}", request=request) from exc
+                raise _make_wait_error(exc, request) from exc
             except (OSError, ValueError) as exc:
                 raise httpx.ReadError(f"the Probe service's answer broke off: {exc!r}", request=request) from exc
             finally:
@@ -160,13 +156,16 @@ def _send_through_drop(request: httpx.Request) -> httpx.Response:
 def _call_through_drop(request: httpx.Request, parameters: dict, body_length: int) -> httpx.Response:
     from probe.foundation.service_api import handoff
     from probe.foundation.service_api.service_api import ServiceError
-    from probe.foundation.service_api.transports import take_body_file
+    from probe.foundation.service_api.transports import set_answer_deadline, take_body_file
     from probe.foundation.service_api.wire import Method
 
     try:
-        answer = handoff.request(Method.API_CALL, parameters, timeout=_answer_timeout(request, body_length))
+        with set_answer_deadline(_get_answer_until()):
+            answer = handoff.request(Method.API_CALL, parameters, timeout=_answer_timeout(request, body_length))
     except (handoff.ServiceUnavailable, ServiceError) as exc:
         raise httpx.ConnectError(f"the Probe service did not send it: {exc}", request=request) from exc
+    except TimeoutError as exc:  # before OSError: a wait the caller's deadline cut is the SDK's timeout
+        raise _make_wait_error(exc, request) from exc
     except (OSError, ValueError) as exc:
         raise httpx.ReadError(f"the Probe service's answer broke off: {exc!r}", request=request) from exc
     sink = None
@@ -363,6 +362,25 @@ def _answer_timeout(request: httpx.Request, body_length: int) -> float:
     wait = total + MARGIN_S + body_length / SLOWEST_UPLOAD_BPS
     left = _get_deadline_s()
     return wait if left is None else min(wait, left + DEADLINE_GRACE_S)
+
+
+def _get_answer_until() -> float | None:
+    """When (monotonic) the wait for an answer ends however much progress it shows: the caller's deadline scope and
+    `DEADLINE_GRACE_S`, or None outside one (a download that keeps coming in is waited for as long as it does)."""
+    from .deadlines import _request_deadline
+
+    deadline = _request_deadline.get()
+    return None if deadline is None else deadline + DEADLINE_GRACE_S
+
+
+def _make_wait_error(exc: TimeoutError, request: httpx.Request) -> httpx.TransportError:
+    """A wait for the service's answer that timed out: the SDK's own timeout when the caller's deadline cut it
+    (`_answer_timeout`, `_get_answer_until`), else an answer that broke off."""
+    if _get_deadline_s() == 0.0:
+        from .deadlines import DeadlineCutReadTimeout
+
+        return DeadlineCutReadTimeout(f"the Probe service's answer came past the deadline: {exc!r}", request=request)
+    return httpx.ReadError(f"the Probe service's answer broke off: {exc!r}", request=request)
 
 
 def _to_response(answer: object, request: httpx.Request, sink) -> httpx.Response:

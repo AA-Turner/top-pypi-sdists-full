@@ -32,6 +32,7 @@ from hyperi_ci.memory import (
     memory_limit,
     swap_used,
 )
+from hyperi_ci.swap import MODE_ENV
 
 PROC = Path("/proc")
 _TOP = 5
@@ -64,9 +65,11 @@ class WatchSettings:
     def from_config(cls, config: CIConfig) -> "WatchSettings | None":
         """Return the settings, or None when the watch is off or not on Linux.
 
+        ``enabled: auto`` turns it on for a free GitHub-hosted runner only.
+
         Raises:
-            ValueError: The block is not a mapping, or a threshold is not a
-                whole number in range.
+            ValueError: The block is not a mapping, ``enabled`` is not true,
+                false or auto, or a threshold is not a whole number in range.
 
         """
         block = config.get(_KEY)
@@ -74,7 +77,14 @@ class WatchSettings:
             raise ValueError(
                 f"{_KEY} must be a mapping with `enabled: true`, got {block!r}"
             )
-        if not config.setting(f"{_KEY}.enabled"):
+        enabled = config.setting(f"{_KEY}.enabled")
+        if enabled == "auto":
+            enabled = os.environ.get(MODE_ENV) == "free"
+        elif not isinstance(enabled, bool):
+            raise ValueError(
+                f"{_KEY}.enabled must be true, false or auto, got {enabled!r}"
+            )
+        if not enabled:
             return None
         if not is_linux():
             info("  memory watch: Linux only, so it is off on this runner")
@@ -104,6 +114,7 @@ class Process:
         ppid: Its parent's pid.
         name: The kernel's name for it, at most 15 characters.
         rss: Resident memory in bytes, 0 where unreadable.
+        start: Start time in clock ticks after boot, 0 where unreadable.
 
     """
 
@@ -111,6 +122,7 @@ class Process:
     ppid: int
     name: str
     rss: int
+    start: int = 0
 
 
 def _read(path: Path) -> str | None:
@@ -134,7 +146,9 @@ def _process(proc: Path, pid: str) -> Process | None:
         parts = line.split()
         if parts[:1] == ["VmRSS:"] and len(parts) > 1 and parts[1].isdigit():
             rss = int(parts[1]) * 1024
-    return Process(int(pid), int(fields[1]), head.partition("(")[2], rss)
+    # starttime is stat field 22, and fields opens at field 3.
+    start = int(fields[19]) if len(fields) > 19 and fields[19].isdigit() else 0
+    return Process(int(pid), int(fields[1]), head.partition("(")[2], rss, start)
 
 
 def processes(proc: Path = PROC) -> list[Process]:
@@ -309,7 +323,18 @@ class MemoryWatch:
         return min(100.0, max(0.0, (now - before) / interval * 100))
 
     def _signal(self, pid: int, procs: Sequence[Process], signum: int) -> None:
+        """Signal ``pid`` and the descendants in ``procs`` that still hold their pid.
+
+        A descendant that exited since ``procs`` was read can have its pid
+        reused, so one whose start time changed, or that is gone, is skipped.
+        ``pid`` itself is the unreaped child, so its pid cannot be reused.
+        """
+        started = {p.pid: p.start for p in procs}
         for target in tree(pid, procs):
+            if target != pid:
+                now = _process(self._proc, str(target))
+                if now is None or now.start != started.get(target):
+                    continue
             try:
                 self._kill(target, signum)
             except (ProcessLookupError, PermissionError):

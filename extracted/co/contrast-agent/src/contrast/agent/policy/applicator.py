@@ -13,7 +13,6 @@ from contrast.agent.assess.policy.patches import (
     build_assess_classmethod,
     build_assess_deadzone,
     build_assess_method,
-    build_assess_method_legacy,
     build_assess_property_fget,
 )
 from contrast.agent.policy import patch_manager, registry
@@ -123,8 +122,6 @@ def apply_assess_patch(patch_site, patch_policy):
         new_method = staticmethod(build_assess_classmethod(old_method, patch_policy))
     elif iscoroutinefunction(old_method):
         new_method = build_assess_async_method(old_method, patch_policy)
-    elif patch_policy.module in ("falcon.util.uri"):
-        new_method = build_assess_method_legacy(old_method, patch_policy)
     else:
         new_method = build_assess_method(old_method, patch_policy)
 

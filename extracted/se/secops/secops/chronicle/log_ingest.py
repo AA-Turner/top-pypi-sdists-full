@@ -28,6 +28,10 @@ from secops.chronicle.utils.request_utils import (
     chronicle_request,
     chronicle_paginated_request,
 )
+from secops.chronicle.utils.url_utils import (
+    expand_endpoint,
+    extract_resource_id,
+)
 from secops.exceptions import APIError
 
 # Forward declaration for type hinting to avoid circular import
@@ -297,17 +301,38 @@ def split_xml_logs(log_content: str) -> list[str]:
     Returns:
         List of individual XML log entries
     """
-    # Pattern to find XML document boundaries
-    xml_pattern = re.compile(
-        r"(<\?xml[^>]*?>.*?</[\w\-]+>|<[\w\-]+[^>]*?>.*?</[\w\-]+>)", re.DOTALL
-    )
+    # Linear scan for XML document boundaries. A regex with lazy quantifiers
+    # under DOTALL backtracks quadratically on malformed input with many
+    # unclosed tags, so it is avoided here.
 
-    matches = list(xml_pattern.finditer(log_content))
     results = []
+    pos = 0
+    end = len(log_content)
+    while pos < end:
+        start = log_content.find("<", pos)
+        if start == -1 or start + 1 >= end:
+            break
+        next_char = log_content[start + 1]
+        is_prolog = log_content.startswith("?xml", start + 1)
+        if not (is_prolog or next_char.isalnum() or next_char in "_-"):
+            # Not an opening tag or XML prolog (e.g. `</`, `<!`); skip it.
+            pos = start + 1
+            continue
+        # End of the opening tag / prolog.
+        tag_end = log_content.find(">", start + 1)
+        if tag_end == -1:
+            break
+        # First closing tag after it.
+        close_start = log_content.find("</", tag_end + 1)
+        if close_start == -1:
+            break
+        close_end = log_content.find(">", close_start + 2)
+        if close_end == -1:
+            break
+        results.append(log_content[start : close_end + 1].strip())
+        pos = close_end + 1
 
-    if matches:
-        for match in matches:
-            results.append(match.group(0).strip())
+    if results:
         return results
 
     # If no XML was identified, fall back to line splitting
@@ -437,7 +462,9 @@ def get_forwarder(
     return chronicle_request(
         client,
         method="GET",
-        endpoint_path=f"forwarders/{forwarder_id}",
+        endpoint_path=expand_endpoint(
+            "forwarders/{forwarder_id}", forwarder_id=forwarder_id
+        ),
         error_message="Failed to get forwarder",
     )
 
@@ -562,7 +589,9 @@ def update_forwarder(
     return chronicle_request(
         client,
         method="PATCH",
-        endpoint_path=f"forwarders/{forwarder_id}",
+        endpoint_path=expand_endpoint(
+            "forwarders/{forwarder_id}", forwarder_id=forwarder_id
+        ),
         params=params,
         json=payload,
         error_message="Failed to update forwarder",
@@ -588,7 +617,9 @@ def delete_forwarder(
     return chronicle_request(
         client,
         method="DELETE",
-        endpoint_path=f"forwarders/{forwarder_id}",
+        endpoint_path=expand_endpoint(
+            "forwarders/{forwarder_id}", forwarder_id=forwarder_id
+        ),
         error_message="Failed to delete forwarder",
     )
 
@@ -736,24 +767,9 @@ def extract_forwarder_id(forwarder_name: str) -> str:
     Raises:
         ValueError: If the name is not in the expected format
     """
-    # Check for empty strings
-    if not forwarder_name:
-        raise ValueError("Forwarder name cannot be empty")
-
-    # If it's just an ID (no slashes), return it as is
-    if "/" not in forwarder_name:
-        # Validate that it looks like a UUID or a simple string identifier
-        return forwarder_name
-
-    segments = forwarder_name.split("/")
-    # Filter out empty segments (handles cases like "/")
-    segments = [s for s in segments if s]
-
-    if not segments:
-        raise ValueError(f"Invalid forwarder name format: {forwarder_name}")
-
-    # Return the last segment of the path
-    return segments[-1]
+    return extract_resource_id(
+        forwarder_name, collection="forwarders", field_name="forwarder_name"
+    )
 
 
 def ingest_log(
@@ -880,7 +896,9 @@ def ingest_log(
     return chronicle_request(
         client,
         method="POST",
-        endpoint_path=f"logTypes/{log_type}/logs:import",
+        endpoint_path=expand_endpoint(
+            "logTypes/{log_type}/logs:import", log_type=log_type
+        ),
         json=payload,
         error_message="Failed to ingest log",
     )

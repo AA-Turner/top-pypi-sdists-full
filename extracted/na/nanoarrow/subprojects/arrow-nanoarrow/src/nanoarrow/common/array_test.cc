@@ -20,7 +20,11 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <memory>
+#include <string>
 #include <thread>
+#include <utility>
+#include <vector>
 
 #if defined(NANOARROW_BUILD_TESTS_WITH_ARROW)
 #include <arrow/array.h>
@@ -33,6 +37,7 @@
 #include <arrow/c/bridge.h>
 #include <arrow/compare.h>
 #include <arrow/config.h>
+#include <arrow/scalar.h>
 #include <arrow/util/decimal.h>
 
 #if defined(NANOARROW_BUILD_TESTS_WITH_ARROW) && defined(ARROW_VERSION_MAJOR) && \
@@ -380,6 +385,62 @@ TEST(ArrayTest, ArrayTestBuildByBuffer) {
                "with 10 bytes");
 
   ArrowArrayRelease(&array);
+}
+
+TEST(ArrayTest, ArrayTestFinishBuildingEmptyArrayOffsets) {
+  // An empty variable-size array still has one offset, and the C data interface carries
+  // no buffer sizes, so consumers read offsets[0] unconditionally. Finishing an empty
+  // array whose offsets buffer holds no bytes must leave exactly one zero offset there,
+  // whether that buffer was never allocated or points at bytes that aren't offsets.
+  struct ArrowError error;
+  struct TestCase {
+    enum ArrowType type;
+    int64_t offset_size;
+    bool garbage_storage;
+  };
+
+  for (const auto& test_case : {TestCase{NANOARROW_TYPE_STRING, 4, false},
+                                TestCase{NANOARROW_TYPE_STRING, 4, true},
+                                TestCase{NANOARROW_TYPE_LARGE_BINARY, 8, false},
+                                TestCase{NANOARROW_TYPE_LARGE_BINARY, 8, true},
+                                TestCase{NANOARROW_TYPE_LIST, 4, false},
+                                TestCase{NANOARROW_TYPE_LIST, 4, true}}) {
+    SCOPED_TRACE(std::string(ArrowTypeString(test_case.type)) +
+                 (test_case.garbage_storage ? " with garbage storage" : ""));
+
+    nanoarrow::UniqueSchema schema;
+    ASSERT_EQ(ArrowSchemaInitFromType(schema.get(), test_case.type), NANOARROW_OK);
+    if (test_case.type == NANOARROW_TYPE_LIST) {
+      ASSERT_EQ(ArrowSchemaSetType(schema->children[0], NANOARROW_TYPE_INT32),
+                NANOARROW_OK);
+    }
+
+    nanoarrow::UniqueArray array;
+    ASSERT_EQ(ArrowArrayInitFromSchema(array.get(), schema.get(), &error), NANOARROW_OK)
+        << error.message;
+    struct ArrowBuffer* offsets = ArrowArrayBuffer(array.get(), 1);
+    ASSERT_EQ(offsets->size_bytes, 0);
+    if (test_case.garbage_storage) {
+      // Storage behind a zero-length buffer, as when an empty array's offsets buffer
+      // points into some other part of a larger allocation
+      ASSERT_EQ(ArrowBufferReserve(offsets, 16), NANOARROW_OK);
+      memset(offsets->data, 0xff, 16);
+    }
+
+    ASSERT_EQ(ArrowArrayFinishBuildingDefault(array.get(), &error), NANOARROW_OK)
+        << error.message;
+    ASSERT_NE(array->buffers[1], nullptr);
+    EXPECT_EQ(ArrowArrayBuffer(array.get(), 1)->size_bytes, test_case.offset_size);
+    if (test_case.offset_size == 4) {
+      int32_t first_offset = -1;
+      memcpy(&first_offset, array->buffers[1], sizeof(first_offset));
+      EXPECT_EQ(first_offset, 0);
+    } else {
+      int64_t first_offset = -1;
+      memcpy(&first_offset, array->buffers[1], sizeof(first_offset));
+      EXPECT_EQ(first_offset, 0);
+    }
+  }
 }
 
 TEST(ArrayTest, ArrayTestExplicitValidationLevel) {
@@ -1029,6 +1090,42 @@ TEST(ArrayTest, ArrayTestAppendToBoolArray) {
   ArrowArrayRelease(&array);
 }
 
+TEST(ArrayTest, ArrayTestAppendBoolAcrossBytes) {
+  nanoarrow::UniqueArray array;
+  ASSERT_EQ(ArrowArrayInitFromType(array.get(), NANOARROW_TYPE_BOOL), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayStartAppending(array.get()), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayReserve(array.get(), 17), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayAppendInt(array.get(), 1), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayAppendNull(array.get(), 8), NANOARROW_OK);
+  EXPECT_EQ(ArrowArrayBuffer(array.get(), 1)->size_bytes, 2);
+  ASSERT_EQ(ArrowArrayAppendEmpty(array.get(), 8), NANOARROW_OK);
+  EXPECT_EQ(ArrowArrayBuffer(array.get(), 1)->size_bytes, 3);
+  ASSERT_EQ(ArrowArrayFinishBuildingDefault(array.get(), nullptr), NANOARROW_OK);
+  EXPECT_EQ(array->length, 17);
+  EXPECT_EQ(array->null_count, 8);
+  EXPECT_EQ(ArrowArrayBuffer(array.get(), 1)->data[0], 1);
+}
+
+TEST(ArrayTest, ArrayTestAppendEmptyOverflow) {
+  // 4 * n does not fit in int64_t
+  int64_t n = (INT64_C(1) << 62) + 1;
+
+  nanoarrow::UniqueArray array;
+  ASSERT_EQ(ArrowArrayInitFromType(array.get(), NANOARROW_TYPE_INT32), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayStartAppending(array.get()), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayAppendEmpty(array.get(), n), EINVAL);
+  EXPECT_EQ(array->length, 0);
+  EXPECT_EQ(ArrowArrayBuffer(array.get(), 1)->size_bytes, 0);
+
+  nanoarrow::UniqueArray string_array;
+  ASSERT_EQ(ArrowArrayInitFromType(string_array.get(), NANOARROW_TYPE_STRING),
+            NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayStartAppending(string_array.get()), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayAppendEmpty(string_array.get(), n), EINVAL);
+  EXPECT_EQ(string_array->length, 0);
+  EXPECT_EQ(ArrowArrayBuffer(string_array.get(), 1)->size_bytes, 4);
+}
+
 TEST(ArrayTest, ArrayTestAppendToLargeStringArray) {
   struct ArrowArray array;
 
@@ -1192,6 +1289,30 @@ TEST(ArrayTest, ArrayTestAppendToStringViewArray) {
   });
 };
 
+TEST(ArrayTest, ArrayTestAppendNullDataToViewArray) {
+  for (enum ArrowType arrow_type :
+       {NANOARROW_TYPE_BINARY_VIEW, NANOARROW_TYPE_STRING_VIEW}) {
+    SCOPED_TRACE(ArrowTypeString(arrow_type));
+    nanoarrow::UniqueArray array;
+    ASSERT_EQ(ArrowArrayInitFromType(array.get(), arrow_type), NANOARROW_OK);
+    ASSERT_EQ(ArrowArrayStartAppending(array.get()), NANOARROW_OK);
+
+    // Empty buffer and string views may have a null data pointer.
+    // Run with UBSan to detect passing these pointers to memcpy, even with size 0.
+    ASSERT_EQ(ArrowArrayAppendBytes(array.get(), {{nullptr}, 0}), NANOARROW_OK);
+    ASSERT_EQ(ArrowArrayAppendString(array.get(), ArrowCharView(nullptr)), NANOARROW_OK);
+    ASSERT_EQ(ArrowArrayFinishBuildingDefault(array.get(), nullptr), NANOARROW_OK);
+
+    EXPECT_EQ(array->length, 2);
+    EXPECT_EQ(array->null_count, 0);
+    auto inline_buffer =
+        reinterpret_cast<const union ArrowBinaryView*>(array->buffers[1]);
+    for (int64_t i = 0; i < array->length; i++) {
+      EXPECT_EQ(inline_buffer[i].inlined.size, 0);
+    }
+  }
+}
+
 TEST(ArrayTest, ArrayTestAppendToFixedSizeBinaryArray) {
   struct ArrowArray array;
   struct ArrowSchema schema;
@@ -1237,7 +1358,26 @@ TEST(ArrayTest, ArrayTestAppendToBinaryArrayErrors) {
   struct ArrowBufferView item;
   item.data.as_char = "";
   item.size_bytes = static_cast<int64_t>(INT_MAX) + 1;
-  EXPECT_EQ(ArrowArrayAppendBytes(&array, item), EOVERFLOW);
+  // Overflow must be rejected before accessing item.data. Prevent inlining so
+  // GCC does not diagnose an oversized memcpy in the other storage-type paths.
+  auto* volatile append_bytes = &ArrowArrayAppendBytes;
+  EXPECT_EQ(append_bytes(&array, item), EOVERFLOW);
+
+  ArrowArrayRelease(&array);
+}
+
+TEST(ArrayTest, ArrayTestAppendToBinaryViewArrayErrors) {
+  struct ArrowArray array;
+
+  ASSERT_EQ(ArrowArrayInitFromType(&array, NANOARROW_TYPE_BINARY_VIEW), NANOARROW_OK);
+  EXPECT_EQ(ArrowArrayStartAppending(&array), NANOARROW_OK);
+  struct ArrowBufferView item;
+  item.data.as_char = "";
+  item.size_bytes = static_cast<int64_t>(INT32_MAX) + 1;
+  // Overflow must be rejected before accessing item.data. Prevent inlining so
+  // GCC does not diagnose an oversized memcpy in the other storage-type paths.
+  auto* volatile append_bytes = &ArrowArrayAppendBytes;
+  EXPECT_EQ(append_bytes(&array, item), EOVERFLOW);
 
   ArrowArrayRelease(&array);
 }
@@ -2416,6 +2556,47 @@ TEST(ArrayTest, ArrayViewTestBasic) {
   ArrowArrayViewReset(&array_view);
 }
 
+TEST(ArrayTest, ArrayViewTestMissingValidityUnknownNullCount) {
+  struct ArrowError error;
+
+  // A missing validity buffer with null_count == -1 is valid
+  int32_t values[] = {11, 12, 13};
+  const void* buffers[] = {nullptr, values};
+
+  nanoarrow::UniqueArray array;
+  array->length = 2;
+  array->offset = 1;
+  array->null_count = -1;
+  array->n_buffers = 2;
+  array->n_children = 0;
+  array->buffers = buffers;
+  array->children = nullptr;
+  array->dictionary = nullptr;
+  array->release = [](struct ArrowArray*) {};
+
+  nanoarrow::UniqueArrayView array_view;
+  ArrowArrayViewInitFromType(array_view.get(), NANOARROW_TYPE_INT32);
+  ASSERT_EQ(ArrowArrayViewSetArray(array_view.get(), array.get(), &error), NANOARROW_OK)
+      << error.message;
+  EXPECT_EQ(
+      ArrowArrayViewValidate(array_view.get(), NANOARROW_VALIDATION_LEVEL_FULL, &error),
+      NANOARROW_OK)
+      << error.message;
+  EXPECT_EQ(ArrowArrayViewGetBufferView(array_view.get(), 0).size_bytes, 0);
+  EXPECT_EQ(ArrowArrayViewComputeNullCount(array_view.get()), 0);
+  EXPECT_EQ(ArrowArrayViewIsNull(array_view.get(), 0), 0);
+  EXPECT_EQ(ArrowArrayViewIsNull(array_view.get(), 1), 0);
+  EXPECT_EQ(ArrowArrayViewGetIntUnsafe(array_view.get(), 0), 12);
+  EXPECT_EQ(ArrowArrayViewGetIntUnsafe(array_view.get(), 1), 13);
+
+  // A missing validity buffer with null_count > 0 is still an error
+  array->null_count = 1;
+  EXPECT_EQ(ArrowArrayViewSetArray(array_view.get(), array.get(), &error), EINVAL);
+  EXPECT_STREQ(error.message,
+               "Expected int32 array buffer 0 to have size >= 1 bytes but found buffer "
+               "with 0 bytes");
+}
+
 TEST(ArrayTest, ArrayViewCompareTestStructure) {
   struct ArrowError error;
   struct ArrowArrayView actual;
@@ -2707,6 +2888,178 @@ TEST(ArrayTest, ArrayViewTestMove) {
   ArrowArrayViewReset(&array_view2);
 }
 
+TEST(ArrayTest, ArrayViewTestShortOffsetsBuffer) {
+  // A zero-length array passes minimal validation with an offsets buffer that is
+  // too short to hold one offset; default validation must not read an offset from it
+  struct ArrowError error;
+  for (enum ArrowType type : {NANOARROW_TYPE_STRING, NANOARROW_TYPE_LARGE_STRING,
+                              NANOARROW_TYPE_LIST, NANOARROW_TYPE_LARGE_LIST}) {
+    nanoarrow::UniqueSchema schema;
+    ASSERT_EQ(ArrowSchemaInitFromType(schema.get(), type), NANOARROW_OK);
+    if (type == NANOARROW_TYPE_LIST || type == NANOARROW_TYPE_LARGE_LIST) {
+      ASSERT_EQ(ArrowSchemaSetType(schema->children[0], NANOARROW_TYPE_INT32),
+                NANOARROW_OK);
+    }
+
+    nanoarrow::UniqueArrayView array_view;
+    ASSERT_EQ(ArrowArrayViewInitFromSchema(array_view.get(), schema.get(), &error),
+              NANOARROW_OK);
+    ArrowArrayViewSetLength(array_view.get(), 0);
+
+    // One byte short of a single offset, in a heap buffer of exactly that size
+    int64_t offset_bytes =
+        ArrowArrayViewGetBufferElementSizeBits(array_view.get(), 1) / 8;
+    std::unique_ptr<uint8_t[]> offsets(new uint8_t[offset_bytes - 1]());
+    array_view->buffer_views[1].data.as_uint8 = offsets.get();
+    array_view->buffer_views[1].size_bytes = offset_bytes - 1;
+
+    EXPECT_EQ(ArrowArrayViewValidate(array_view.get(), NANOARROW_VALIDATION_LEVEL_DEFAULT,
+                                     &error),
+              NANOARROW_OK)
+        << ArrowTypeString(type) << ": " << error.message;
+  }
+}
+
+TEST(ArrayTest, ArrayViewTestBufferSizeOverflow) {
+  struct ArrowError error;
+
+  // 4 * (2^62 + 1) wraps around to 4, so without a check a 16-byte data buffer
+  // would pass as large enough for 2^62 + 1 int32 values
+  struct ArrowArrayView array_view;
+  ArrowArrayViewInitFromType(&array_view, NANOARROW_TYPE_INT32);
+  uint8_t data[16] = {0};
+  array_view.length = (int64_t{1} << 62) + 1;
+  array_view.buffer_views[1].data.as_uint8 = data;
+  array_view.buffer_views[1].size_bytes = sizeof(data);
+  EXPECT_EQ(
+      ArrowArrayViewValidate(&array_view, NANOARROW_VALIDATION_LEVEL_MINIMAL, &error),
+      EINVAL);
+  EXPECT_STREQ(error.message,
+               "Offset + length of 4611686018427387905 is too large for int32 array "
+               "buffer 1");
+  ArrowArrayViewReset(&array_view);
+
+  // The same for a fixed-size list's minimum child length
+  nanoarrow::UniqueSchema schema;
+  ArrowSchemaInit(schema.get());
+  ASSERT_EQ(ArrowSchemaSetTypeFixedSize(schema.get(), NANOARROW_TYPE_FIXED_SIZE_LIST, 4),
+            NANOARROW_OK);
+  ASSERT_EQ(ArrowSchemaSetType(schema->children[0], NANOARROW_TYPE_NA), NANOARROW_OK);
+  nanoarrow::UniqueArrayView list_view;
+  ASSERT_EQ(ArrowArrayViewInitFromSchema(list_view.get(), schema.get(), &error),
+            NANOARROW_OK);
+  list_view->length = (int64_t{1} << 62) + 1;
+  list_view->children[0]->length = 4;
+  EXPECT_EQ(
+      ArrowArrayViewValidate(list_view.get(), NANOARROW_VALIDATION_LEVEL_MINIMAL, &error),
+      EINVAL);
+  EXPECT_STREQ(error.message,
+               "Offset + length of 4611686018427387905 is too large for fixed_size_list "
+               "array with list size 4");
+}
+
+TEST(ArrayTest, ArrayViewTestValidateFullUnalignedIntegers) {
+  // Run ends, list view offsets and sizes, and dictionary indices may be in
+  // unaligned buffers; validation must not read them through aligned pointers
+  struct ArrowError error;
+  const int32_t values[] = {7, 8, 9};
+
+  {
+    // Dictionary indices
+    nanoarrow::UniqueSchema schema;
+    ASSERT_EQ(ArrowSchemaInitFromType(schema.get(), NANOARROW_TYPE_INT32), NANOARROW_OK);
+    ASSERT_EQ(ArrowSchemaAllocateDictionary(schema.get()), NANOARROW_OK);
+    ASSERT_EQ(ArrowSchemaInitFromType(schema->dictionary, NANOARROW_TYPE_INT32),
+              NANOARROW_OK);
+    nanoarrow::UniqueArrayView array_view;
+    ASSERT_EQ(ArrowArrayViewInitFromSchema(array_view.get(), schema.get(), &error),
+              NANOARROW_OK);
+
+    uint8_t indices[1 + 2 * sizeof(int32_t)] = {};
+    const int32_t expected[] = {0, 2};
+    memcpy(indices + 1, expected, sizeof(expected));
+    array_view->length = 2;
+    array_view->buffer_views[1].data.as_uint8 = indices + 1;
+    array_view->buffer_views[1].size_bytes = sizeof(expected);
+    array_view->dictionary->length = 3;
+    array_view->dictionary->buffer_views[1].data.as_int32 = values;
+    array_view->dictionary->buffer_views[1].size_bytes = sizeof(values);
+
+    EXPECT_EQ(
+        ArrowArrayViewValidate(array_view.get(), NANOARROW_VALIDATION_LEVEL_FULL, &error),
+        NANOARROW_OK)
+        << error.message;
+  }
+
+  {
+    // Run ends
+    nanoarrow::UniqueSchema schema;
+    ArrowSchemaInit(schema.get());
+    ASSERT_EQ(ArrowSchemaSetTypeRunEndEncoded(schema.get(), NANOARROW_TYPE_INT32),
+              NANOARROW_OK);
+    ASSERT_EQ(ArrowSchemaSetType(schema->children[1], NANOARROW_TYPE_INT32),
+              NANOARROW_OK);
+    nanoarrow::UniqueArrayView array_view;
+    ASSERT_EQ(ArrowArrayViewInitFromSchema(array_view.get(), schema.get(), &error),
+              NANOARROW_OK);
+
+    uint8_t run_ends[1 + 2 * sizeof(int32_t)] = {};
+    const int32_t expected[] = {1, 3};
+    memcpy(run_ends + 1, expected, sizeof(expected));
+    array_view->length = 3;
+    array_view->children[0]->length = 2;
+    array_view->children[0]->buffer_views[1].data.as_uint8 = run_ends + 1;
+    array_view->children[0]->buffer_views[1].size_bytes = sizeof(expected);
+    array_view->children[1]->length = 2;
+    array_view->children[1]->buffer_views[1].data.as_int32 = values;
+    array_view->children[1]->buffer_views[1].size_bytes = 2 * sizeof(int32_t);
+
+    EXPECT_EQ(
+        ArrowArrayViewValidate(array_view.get(), NANOARROW_VALIDATION_LEVEL_FULL, &error),
+        NANOARROW_OK)
+        << error.message;
+  }
+
+  for (enum ArrowType type : {NANOARROW_TYPE_LIST_VIEW, NANOARROW_TYPE_LARGE_LIST_VIEW}) {
+    // List view offsets and sizes
+    nanoarrow::UniqueSchema schema;
+    ASSERT_EQ(ArrowSchemaInitFromType(schema.get(), type), NANOARROW_OK);
+    ASSERT_EQ(ArrowSchemaSetType(schema->children[0], NANOARROW_TYPE_INT32),
+              NANOARROW_OK);
+    nanoarrow::UniqueArrayView array_view;
+    ASSERT_EQ(ArrowArrayViewInitFromSchema(array_view.get(), schema.get(), &error),
+              NANOARROW_OK);
+
+    uint8_t offsets[1 + 2 * sizeof(int64_t)] = {};
+    uint8_t sizes[1 + 2 * sizeof(int64_t)] = {};
+    int64_t width = type == NANOARROW_TYPE_LIST_VIEW ? 4 : 8;
+    if (type == NANOARROW_TYPE_LIST_VIEW) {
+      const int32_t expected_offsets[] = {0, 1};
+      const int32_t expected_sizes[] = {1, 2};
+      memcpy(offsets + 1, expected_offsets, sizeof(expected_offsets));
+      memcpy(sizes + 1, expected_sizes, sizeof(expected_sizes));
+    } else {
+      const int64_t expected_offsets[] = {0, 1};
+      const int64_t expected_sizes[] = {1, 2};
+      memcpy(offsets + 1, expected_offsets, sizeof(expected_offsets));
+      memcpy(sizes + 1, expected_sizes, sizeof(expected_sizes));
+    }
+    array_view->length = 2;
+    array_view->buffer_views[1].data.as_uint8 = offsets + 1;
+    array_view->buffer_views[1].size_bytes = 2 * width;
+    array_view->buffer_views[2].data.as_uint8 = sizes + 1;
+    array_view->buffer_views[2].size_bytes = 2 * width;
+    array_view->children[0]->length = 3;
+    array_view->children[0]->buffer_views[1].data.as_int32 = values;
+    array_view->children[0]->buffer_views[1].size_bytes = sizeof(values);
+
+    EXPECT_EQ(
+        ArrowArrayViewValidate(array_view.get(), NANOARROW_VALIDATION_LEVEL_FULL, &error),
+        NANOARROW_OK)
+        << ArrowTypeString(type) << ": " << error.message;
+  }
+}
+
 TEST(ArrayTest, ArrayViewTestString) {
   struct ArrowArrayView array_view;
   struct ArrowError error;
@@ -2839,6 +3192,318 @@ TEST(ArrayTest, ArrayViewTestString) {
 
   ArrowArrayRelease(&array);
   ArrowArrayViewReset(&array_view);
+}
+
+TEST(ArrayTest, ArrayViewTestValidateUnalignedOffsets) {
+  struct ArrowError error;
+
+  {
+    struct ArrowArrayView array_view;
+    uint8_t offsets[1 + 3 * sizeof(int32_t)] = {};
+    const int32_t expected[] = {0, 1, 3};
+    memcpy(offsets + 1, expected, sizeof(expected));
+
+    ArrowArrayViewInitFromType(&array_view, NANOARROW_TYPE_STRING);
+    ArrowArrayViewSetLength(&array_view, 2);
+    array_view.buffer_views[1].data.as_uint8 = offsets + 1;
+    array_view.buffer_views[1].size_bytes = sizeof(expected);
+    array_view.buffer_views[2].data.as_uint8 = offsets;
+    array_view.buffer_views[2].size_bytes = 3;
+
+    EXPECT_EQ(
+        ArrowArrayViewValidate(&array_view, NANOARROW_VALIDATION_LEVEL_FULL, &error),
+        NANOARROW_OK);
+    ArrowArrayViewReset(&array_view);
+  }
+
+  {
+    struct ArrowArrayView array_view;
+    uint8_t offsets[1 + 3 * sizeof(int64_t)] = {};
+    const int64_t expected[] = {0, 1, 3};
+    memcpy(offsets + 1, expected, sizeof(expected));
+
+    ArrowArrayViewInitFromType(&array_view, NANOARROW_TYPE_LARGE_STRING);
+    ArrowArrayViewSetLength(&array_view, 2);
+    array_view.buffer_views[1].data.as_uint8 = offsets + 1;
+    array_view.buffer_views[1].size_bytes = sizeof(expected);
+    array_view.buffer_views[2].data.as_uint8 = offsets;
+    array_view.buffer_views[2].size_bytes = 3;
+
+    EXPECT_EQ(
+        ArrowArrayViewValidate(&array_view, NANOARROW_VALIDATION_LEVEL_FULL, &error),
+        NANOARROW_OK);
+    ArrowArrayViewReset(&array_view);
+  }
+}
+
+// A value of a string or binary test array, or a null (kNullValue)
+struct TestStringValue {
+  TestStringValue(const char* value) : is_null(false), value(value) {}
+  TestStringValue(std::string value) : is_null(false), value(std::move(value)) {}
+  TestStringValue() : is_null(true) {}
+
+  bool is_null;
+  std::string value;
+};
+
+static const TestStringValue kNullValue;
+
+// Build an array of type from values, slice it, and validate it at level. On failure,
+// *message holds the error message.
+static ArrowErrorCode ValidateStringValues(enum ArrowType type,
+                                           const std::vector<TestStringValue>& values,
+                                           enum ArrowValidationLevel level,
+                                           std::string* message, int64_t offset = 0,
+                                           int64_t length = -1) {
+  nanoarrow::UniqueArray array;
+  nanoarrow::UniqueArrayView array_view;
+  struct ArrowError error;
+  error.message[0] = '\0';
+
+  NANOARROW_RETURN_NOT_OK(ArrowArrayInitFromType(array.get(), type));
+  NANOARROW_RETURN_NOT_OK(ArrowArrayStartAppending(array.get()));
+  for (const auto& value : values) {
+    if (value.is_null) {
+      NANOARROW_RETURN_NOT_OK(ArrowArrayAppendNull(array.get(), 1));
+    } else {
+      struct ArrowStringView sv = {value.value.data(),
+                                   static_cast<int64_t>(value.value.size())};
+      NANOARROW_RETURN_NOT_OK(ArrowArrayAppendString(array.get(), sv));
+    }
+  }
+  NANOARROW_RETURN_NOT_OK(
+      ArrowArrayFinishBuilding(array.get(), NANOARROW_VALIDATION_LEVEL_NONE, &error));
+
+  array->offset = offset;
+  array->length = length == -1 ? array->length - offset : length;
+
+  ArrowArrayViewInitFromType(array_view.get(), type);
+  NANOARROW_RETURN_NOT_OK(ArrowArrayViewSetArray(array_view.get(), array.get(), &error));
+  ArrowErrorCode result = ArrowArrayViewValidate(array_view.get(), level, &error);
+  *message = error.message;
+  return result;
+}
+
+TEST(ArrayTest, ArrayViewTestValidateUtf8) {
+  std::string message;
+  const std::string long_ascii(40, 'a');
+
+  for (const auto type :
+       {NANOARROW_TYPE_STRING, NANOARROW_TYPE_LARGE_STRING, NANOARROW_TYPE_STRING_VIEW}) {
+    SCOPED_TRACE(ArrowTypeString(type));
+    const std::string type_name = ArrowTypeString(type);
+    auto invalid_message = [&](int64_t i, int64_t byte) {
+      return "[" + std::to_string(i) + "] Expected valid UTF-8 " + type_name +
+             " value but found invalid sequence at byte " + std::to_string(byte);
+    };
+
+    // Valid ASCII and two-, three- and four-byte sequences, both short (inlined in a
+    // view) and long (out-of-line)
+    EXPECT_EQ(
+        ValidateStringValues(type,
+                             {"", "abc", "\xc3\xa9t\xc3\xa9", "\xe2\x82\xac",
+                              "\xf0\x9f\x98\x80", "\xf4\x8f\xbf\xbf", "\xef\xbf\xbf",
+                              long_ascii + "\xc3\xa9" + long_ascii, kNullValue},
+                             NANOARROW_VALIDATION_LEVEL_FULL, &message),
+        NANOARROW_OK)
+        << message;
+
+    // Each kind of invalid sequence
+    const std::vector<std::pair<std::string, int64_t>> invalid = {
+        {"\x80", 0},                         // Stray continuation byte
+        {"ab\xc3", 2},                       // Truncated two-byte sequence
+        {"\xe2\x82", 0},                     // Truncated three-byte sequence
+        {"\xf0\x9f\x98", 0},                 // Truncated four-byte sequence
+        {"\xc3\x28", 0},                     // Invalid continuation byte
+        {"\xc0\x80", 0},                     // Overlong two-byte encoding
+        {"\xc1\xbf", 0},                     // Overlong two-byte encoding
+        {"\xe0\x80\x80", 0},                 // Overlong three-byte encoding
+        {"\xf0\x80\x80\x80", 0},             // Overlong four-byte encoding
+        {"\xed\xa0\x80", 0},                 // Surrogate (U+D800)
+        {"\xed\xbf\xbf", 0},                 // Surrogate (U+DFFF)
+        {"\xf4\x90\x80\x80", 0},             // Above U+10FFFF
+        {"\xf5\x80\x80\x80", 0},             // Above U+10FFFF
+        {"\xff", 0},                         // Never valid
+        {"abcdefg\xffhijklmno", 7},          // Within an eight-byte word
+        {long_ascii + "\xff", 40},           // After the ASCII fast path
+        {long_ascii + "\xc3\xa9\xa9", 42}};  // Out-of-line in a view
+    for (const auto& item : invalid) {
+      SCOPED_TRACE(item.second);
+      EXPECT_EQ(ValidateStringValues(type, {"abc", item.first},
+                                     NANOARROW_VALIDATION_LEVEL_FULL, &message),
+                EINVAL);
+      EXPECT_EQ(message, invalid_message(1, item.second));
+
+      // ...and with a null in the array
+      EXPECT_EQ(ValidateStringValues(type, {kNullValue, item.first},
+                                     NANOARROW_VALIDATION_LEVEL_FULL, &message),
+                EINVAL);
+      EXPECT_EQ(message, invalid_message(1, item.second));
+
+      // Invalid UTF-8 is still valid below NANOARROW_VALIDATION_LEVEL_FULL
+      EXPECT_EQ(ValidateStringValues(type, {"abc", item.first},
+                                     NANOARROW_VALIDATION_LEVEL_DEFAULT, &message),
+                NANOARROW_OK);
+    }
+
+    // Values are checked one at a time: a code point split across two values is
+    // invalid even though their concatenation is valid
+    EXPECT_EQ(ValidateStringValues(type, {"a\xc3", "\xa9"},
+                                   NANOARROW_VALIDATION_LEVEL_FULL, &message),
+              EINVAL);
+    EXPECT_EQ(message, invalid_message(0, 1));
+
+    // The bytes of a null value are not checked
+    EXPECT_EQ(ValidateStringValues(type, {"abc", "\xff", long_ascii + "\xff", "def"},
+                                   NANOARROW_VALIDATION_LEVEL_FULL, &message),
+              EINVAL);
+    nanoarrow::UniqueArray with_nulls;
+    ASSERT_EQ(ArrowArrayInitFromType(with_nulls.get(), type), NANOARROW_OK);
+    ASSERT_EQ(ArrowArrayStartAppending(with_nulls.get()), NANOARROW_OK);
+    ASSERT_EQ(ArrowArrayAppendString(with_nulls.get(), "abc"_asv), NANOARROW_OK);
+    ASSERT_EQ(ArrowArrayAppendString(with_nulls.get(), "\xff"_asv), NANOARROW_OK);
+    ASSERT_EQ(ArrowArrayAppendString(with_nulls.get(),
+                                     {long_ascii.data(), (int64_t)long_ascii.size()}),
+              NANOARROW_OK);
+    ASSERT_EQ(ArrowArrayFinishBuildingDefault(with_nulls.get(), nullptr), NANOARROW_OK);
+    // Invalidate the third value and mark the second and third values null
+    ASSERT_EQ(ArrowBitmapReserve(ArrowArrayValidityBitmap(with_nulls.get()), 3),
+              NANOARROW_OK);
+    ArrowBitmapAppendUnsafe(ArrowArrayValidityBitmap(with_nulls.get()), 1, 1);
+    ArrowBitmapAppendUnsafe(ArrowArrayValidityBitmap(with_nulls.get()), 0, 2);
+    with_nulls->null_count = 2;
+    if (type == NANOARROW_TYPE_STRING_VIEW) {
+      uint8_t* out_of_line = ArrowArrayBuffer(with_nulls.get(), 2)->data;
+      out_of_line[0] = 0xff;
+    } else {
+      uint8_t* data = ArrowArrayBuffer(with_nulls.get(), 2)->data;
+      data[4] = 0xff;
+    }
+    struct ArrowError error;
+    EXPECT_EQ(ArrowArrayFinishBuilding(with_nulls.get(), NANOARROW_VALIDATION_LEVEL_FULL,
+                                       &error),
+              NANOARROW_OK)
+        << error.message;
+
+    // Only the values within a slice are checked, and indices are relative to it
+    EXPECT_EQ(ValidateStringValues(type, {"\xff", "abc", "def", "\xff"},
+                                   NANOARROW_VALIDATION_LEVEL_FULL, &message, 1, 2),
+              NANOARROW_OK)
+        << message;
+    EXPECT_EQ(ValidateStringValues(type, {"\xff", "abc", "\xff", "def"},
+                                   NANOARROW_VALIDATION_LEVEL_FULL, &message, 1, 2),
+              EINVAL);
+    EXPECT_EQ(message, invalid_message(1, 0));
+  }
+
+  // Binary values are not checked
+  for (const auto type :
+       {NANOARROW_TYPE_BINARY, NANOARROW_TYPE_LARGE_BINARY, NANOARROW_TYPE_BINARY_VIEW}) {
+    EXPECT_EQ(ValidateStringValues(type, {"\xff", long_ascii + "\xff"},
+                                   NANOARROW_VALIDATION_LEVEL_FULL, &message),
+              NANOARROW_OK)
+        << message;
+  }
+}
+
+TEST(ArrayTest, ArrayTestFinishBuildingFullViewArray) {
+  // ArrowArrayFinishBuilding() validates through an internal ArrowArrayView, which must
+  // see the variadic buffers to validate out-of-line values at
+  // NANOARROW_VALIDATION_LEVEL_FULL. Append enough out-of-line values to need more than
+  // one variadic buffer.
+  const std::string value = "longer than 12 bytes";
+  for (const auto type : {NANOARROW_TYPE_BINARY_VIEW, NANOARROW_TYPE_STRING_VIEW}) {
+    SCOPED_TRACE(ArrowTypeString(type));
+    nanoarrow::UniqueArray array;
+    struct ArrowError error;
+    ASSERT_EQ(ArrowArrayInitFromType(array.get(), type), NANOARROW_OK);
+    ASSERT_EQ(ArrowArrayStartAppending(array.get()), NANOARROW_OK);
+    ASSERT_EQ(ArrowArrayAppendString(array.get(), "short"_asv), NANOARROW_OK);
+    for (int i = 0; i < 4000; i++) {
+      ASSERT_EQ(
+          ArrowArrayAppendString(array.get(), {value.data(), (int64_t)value.size()}),
+          NANOARROW_OK);
+    }
+    ASSERT_GT(ArrowArrayVariadicBufferCount(array.get()), 1);
+    EXPECT_EQ(
+        ArrowArrayFinishBuilding(array.get(), NANOARROW_VALIDATION_LEVEL_FULL, &error),
+        NANOARROW_OK)
+        << error.message;
+  }
+}
+
+TEST(ArrayTest, ArrayViewTestValidateBinaryViewBounds) {
+  for (const auto type : {NANOARROW_TYPE_BINARY_VIEW, NANOARROW_TYPE_STRING_VIEW}) {
+    SCOPED_TRACE(ArrowTypeString(type));
+    nanoarrow::UniqueArray array;
+    struct ArrowError error;
+    ASSERT_EQ(ArrowArrayInitFromType(array.get(), type), NANOARROW_OK);
+    ASSERT_EQ(ArrowArrayStartAppending(array.get()), NANOARROW_OK);
+    ASSERT_EQ(ArrowArrayAppendString(array.get(), "short"_asv), NANOARROW_OK);
+    ASSERT_EQ(ArrowArrayAppendString(array.get(), "longer than 12 bytes"_asv),
+              NANOARROW_OK);
+    ASSERT_EQ(
+        ArrowArrayFinishBuilding(array.get(), NANOARROW_VALIDATION_LEVEL_FULL, &error),
+        NANOARROW_OK)
+        << error.message;
+
+    auto* views =
+        reinterpret_cast<union ArrowBinaryView*>(ArrowArrayBuffer(array.get(), 1)->data);
+    const union ArrowBinaryView good = views[1];
+
+    views[1].ref.buffer_index = 1;
+    EXPECT_EQ(
+        ArrowArrayFinishBuilding(array.get(), NANOARROW_VALIDATION_LEVEL_DEFAULT, &error),
+        NANOARROW_OK);
+    EXPECT_EQ(
+        ArrowArrayFinishBuilding(array.get(), NANOARROW_VALIDATION_LEVEL_FULL, &error),
+        EINVAL);
+    EXPECT_STREQ(error.message,
+                 "[1] Expected view buffer index >= 0 and < 1 but found 1");
+
+    views[1].ref.buffer_index = -1;
+    EXPECT_EQ(
+        ArrowArrayFinishBuilding(array.get(), NANOARROW_VALIDATION_LEVEL_FULL, &error),
+        EINVAL);
+    EXPECT_STREQ(error.message,
+                 "[1] Expected view buffer index >= 0 and < 1 but found -1");
+    views[1] = good;
+
+    views[1].ref.offset = 1;
+    EXPECT_EQ(
+        ArrowArrayFinishBuilding(array.get(), NANOARROW_VALIDATION_LEVEL_FULL, &error),
+        EINVAL);
+    EXPECT_STREQ(
+        error.message,
+        "[1] Expected view range 1-21 to be within variadic buffer 0 of size 20");
+
+    views[1].ref.offset = -1;
+    EXPECT_EQ(
+        ArrowArrayFinishBuilding(array.get(), NANOARROW_VALIDATION_LEVEL_FULL, &error),
+        EINVAL);
+    EXPECT_STREQ(
+        error.message,
+        "[1] Expected view range -1-19 to be within variadic buffer 0 of size 20");
+    views[1] = good;
+
+    views[0].inlined.size = -1;
+    EXPECT_EQ(
+        ArrowArrayFinishBuilding(array.get(), NANOARROW_VALIDATION_LEVEL_FULL, &error),
+        EINVAL);
+    EXPECT_STREQ(error.message, "[0] Expected view size >= 0 but found -1");
+    views[0].inlined.size = 5;
+
+    // A null view is not checked
+    views[1].ref.buffer_index = 7;
+    ASSERT_EQ(ArrowBitmapReserve(ArrowArrayValidityBitmap(array.get()), 2), NANOARROW_OK);
+    ArrowBitmapAppendUnsafe(ArrowArrayValidityBitmap(array.get()), 1, 1);
+    ArrowBitmapAppendUnsafe(ArrowArrayValidityBitmap(array.get()), 0, 1);
+    array->null_count = 1;
+    EXPECT_EQ(
+        ArrowArrayFinishBuilding(array.get(), NANOARROW_VALIDATION_LEVEL_FULL, &error),
+        NANOARROW_OK)
+        << error.message;
+  }
 }
 
 TEST(ArrayTest, ArrayViewTestLargeString) {
@@ -3483,6 +4148,100 @@ TEST(ArrayTest, ArrayViewTestListView) {
   ArrowArrayViewReset(&array_view);
 }
 
+class ListViewSizeBufferTest : public ::testing::TestWithParam<enum ArrowType> {
+ protected:
+  void SetUp() override {
+    ArrowArrayViewInitFromType(array_view.get(), GetParam());
+    ASSERT_EQ(ArrowArrayViewAllocateChildren(array_view.get(), 1), NANOARROW_OK);
+    ArrowArrayViewInitFromType(array_view->children[0], NANOARROW_TYPE_NA);
+    element_size = array_view->layout.element_size_bits[2] / 8;
+    array_view->buffer_views[1].data.data = offsets;
+    array_view->buffer_views[1].size_bytes = sizeof(offsets);
+    array_view->buffer_views[2].data.data = sizes;
+  }
+
+  nanoarrow::UniqueArrayView array_view;
+  int64_t element_size;
+  int64_t offsets[2] = {0, 0};
+  int64_t sizes[2] = {0, 0};
+};
+
+TEST_P(ListViewSizeBufferTest, RejectsMissingSizes) {
+  struct ArrowArray child = {};
+  struct ArrowArray* children[] = {&child};
+  const void* buffers[] = {nullptr, offsets, nullptr};
+  struct ArrowArray array = {};
+  array.length = 1;
+  array.n_buffers = 3;
+  array.buffers = buffers;
+  array.n_children = 1;
+  array.children = children;
+  struct ArrowError error;
+
+  EXPECT_EQ(ArrowArrayViewSetArray(array_view.get(), &array, &error), EINVAL);
+}
+
+TEST_P(ListViewSizeBufferTest, RejectsShortSizes) {
+  struct ArrowError error;
+  array_view->length = 1;
+  for (int64_t offset : {0, 1}) {
+    array_view->offset = offset;
+    const int64_t required_size = (offset + array_view->length) * element_size;
+    for (int64_t size = 0; size < required_size; size++) {
+      array_view->buffer_views[2].size_bytes = size;
+      for (auto level :
+           {NANOARROW_VALIDATION_LEVEL_MINIMAL, NANOARROW_VALIDATION_LEVEL_DEFAULT,
+            NANOARROW_VALIDATION_LEVEL_FULL}) {
+        ASSERT_EQ(ArrowArrayViewValidate(array_view.get(), level, &error), EINVAL)
+            << "offset: " << offset << ", size: " << size << ", level: " << level;
+      }
+    }
+  }
+}
+
+TEST_P(ListViewSizeBufferTest, InfersUnknownSizes) {
+  struct ArrowError error;
+  array_view->length = 1;
+  array_view->offset = 1;
+  for (auto level :
+       {NANOARROW_VALIDATION_LEVEL_MINIMAL, NANOARROW_VALIDATION_LEVEL_DEFAULT,
+        NANOARROW_VALIDATION_LEVEL_FULL}) {
+    array_view->buffer_views[2].size_bytes = -1;
+    ASSERT_EQ(ArrowArrayViewValidate(array_view.get(), level, &error), NANOARROW_OK)
+        << error.message;
+    EXPECT_EQ(array_view->buffer_views[2].size_bytes, 2 * element_size);
+  }
+}
+
+TEST_P(ListViewSizeBufferTest, AcceptsSufficientSizes) {
+  struct ArrowError error;
+  array_view->length = 1;
+  for (int64_t offset : {0, 1}) {
+    array_view->offset = offset;
+    array_view->buffer_views[2].size_bytes = (offset + 1) * element_size;
+    EXPECT_EQ(
+        ArrowArrayViewValidate(array_view.get(), NANOARROW_VALIDATION_LEVEL_FULL, &error),
+        NANOARROW_OK)
+        << error.message;
+  }
+}
+
+TEST_P(ListViewSizeBufferTest, AcceptsEmptySizes) {
+  struct ArrowError error;
+  array_view->buffer_views[1].data.data = nullptr;
+  array_view->buffer_views[1].size_bytes = 0;
+  array_view->buffer_views[2].data.data = nullptr;
+  array_view->buffer_views[2].size_bytes = 0;
+  EXPECT_EQ(
+      ArrowArrayViewValidate(array_view.get(), NANOARROW_VALIDATION_LEVEL_FULL, &error),
+      NANOARROW_OK)
+      << error.message;
+}
+
+INSTANTIATE_TEST_SUITE_P(ArrayTest, ListViewSizeBufferTest,
+                         ::testing::Values(NANOARROW_TYPE_LIST_VIEW,
+                                           NANOARROW_TYPE_LARGE_LIST_VIEW));
+
 TEST(ArrayTest, ArrayViewTestListViewGet) {
   struct ArrowArrayView array_view;
   ArrowArrayViewInitFromType(&array_view, NANOARROW_TYPE_LIST_VIEW);
@@ -3670,6 +4429,16 @@ TEST(ArrayTest, ArrayViewTestLargeListView) {
             EINVAL);
   EXPECT_STREQ(error.message,
                "Offset: 1 + size: 42 at index: 1 exceeds length of child view: 1");
+
+  // An offset and a size whose sum overflows int64_t must still be out of bounds
+  offsets[1] = INT64_MAX;
+  sizes[1] = INT64_MAX;
+  EXPECT_EQ(ArrowArrayViewSetArray(&array_view, &array, &error), NANOARROW_OK);
+  EXPECT_EQ(ArrowArrayViewValidate(&array_view, NANOARROW_VALIDATION_LEVEL_FULL, &error),
+            EINVAL);
+  EXPECT_STREQ(error.message,
+               "Offset: 9223372036854775807 + size: 9223372036854775807 at index: 1 "
+               "exceeds length of child view: 1");
   ArrowArrayRelease(&array);
   ArrowArrayViewReset(&array_view);
 }
@@ -4720,6 +5489,152 @@ TEST(ArrayViewTest, ArrayViewTestGetDecimal256) {
 }
 #endif
 
+// Copies the content of view to an address that is misaligned by misalignment
+// bytes (1-7) relative to an 8-byte boundary. Getters must be able to read from
+// such buffers without misaligned loads (checked by -fsanitize=alignment).
+static const uint8_t* CopyToMisalignedStorage(std::vector<uint64_t>* storage,
+                                              struct ArrowBufferView view,
+                                              int misalignment) {
+  storage->resize(view.size_bytes / sizeof(uint64_t) + 2);
+  uint8_t* out = reinterpret_cast<uint8_t*>(storage->data()) + misalignment;
+  memcpy(out, view.data.data, view.size_bytes);
+  return out;
+}
+
+TEST(ArrayViewTest, ArrayViewTestGetNumericUnaligned) {
+  for (enum ArrowType type :
+       {NANOARROW_TYPE_INT8, NANOARROW_TYPE_UINT8, NANOARROW_TYPE_INT16,
+        NANOARROW_TYPE_UINT16, NANOARROW_TYPE_INT32, NANOARROW_TYPE_UINT32,
+        NANOARROW_TYPE_INT64, NANOARROW_TYPE_UINT64, NANOARROW_TYPE_HALF_FLOAT,
+        NANOARROW_TYPE_FLOAT, NANOARROW_TYPE_DOUBLE}) {
+    SCOPED_TRACE(ArrowTypeString(type));
+    nanoarrow::UniqueArray array;
+    ASSERT_EQ(ArrowArrayInitFromType(array.get(), type), NANOARROW_OK);
+    ASSERT_EQ(ArrowArrayStartAppending(array.get()), NANOARROW_OK);
+    for (int64_t value = 0; value < 5; value++) {
+      ASSERT_EQ(ArrowArrayAppendInt(array.get(), value), NANOARROW_OK);
+    }
+    ASSERT_EQ(ArrowArrayFinishBuildingDefault(array.get(), nullptr), NANOARROW_OK);
+    array->offset = 1;
+    array->length = 4;
+
+    nanoarrow::UniqueArrayView array_view;
+    ArrowArrayViewInitFromType(array_view.get(), type);
+    ASSERT_EQ(ArrowArrayViewSetArray(array_view.get(), array.get(), nullptr),
+              NANOARROW_OK);
+    struct ArrowBufferView data = array_view->buffer_views[1];
+
+    for (int misalignment = 1; misalignment < 8; misalignment++) {
+      SCOPED_TRACE(misalignment);
+      std::vector<uint64_t> storage;
+      array_view->buffer_views[1].data.as_uint8 =
+          CopyToMisalignedStorage(&storage, data, misalignment);
+      for (int64_t i = 0; i < array_view->length; i++) {
+        EXPECT_EQ(ArrowArrayViewGetIntUnsafe(array_view.get(), i), i + 1);
+        EXPECT_EQ(ArrowArrayViewGetUIntUnsafe(array_view.get(), i),
+                  static_cast<uint64_t>(i + 1));
+        EXPECT_EQ(ArrowArrayViewGetDoubleUnsafe(array_view.get(), i),
+                  static_cast<double>(i + 1));
+      }
+    }
+  }
+}
+
+TEST(ArrayViewTest, ArrayViewTestGetStringUnaligned) {
+  // Includes the largest inlined and the smallest non-inlined binary view
+  const std::vector<std::string> values = {"a", "", "twelve bytes", "thirteen byte",
+                                           "fourteen bytes"};
+
+  for (enum ArrowType type : {NANOARROW_TYPE_STRING, NANOARROW_TYPE_LARGE_STRING,
+                              NANOARROW_TYPE_BINARY, NANOARROW_TYPE_LARGE_BINARY,
+                              NANOARROW_TYPE_STRING_VIEW, NANOARROW_TYPE_BINARY_VIEW}) {
+    SCOPED_TRACE(ArrowTypeString(type));
+    nanoarrow::UniqueArray array;
+    ASSERT_EQ(ArrowArrayInitFromType(array.get(), type), NANOARROW_OK);
+    ASSERT_EQ(ArrowArrayStartAppending(array.get()), NANOARROW_OK);
+    for (const auto& value : values) {
+      ASSERT_EQ(ArrowArrayAppendString(array.get(), ArrowCharView(value.c_str())),
+                NANOARROW_OK);
+    }
+    ASSERT_EQ(ArrowArrayFinishBuildingDefault(array.get(), nullptr), NANOARROW_OK);
+    array->offset = 1;
+    array->length = 4;
+
+    nanoarrow::UniqueArrayView array_view;
+    ArrowArrayViewInitFromType(array_view.get(), type);
+    ASSERT_EQ(ArrowArrayViewSetArray(array_view.get(), array.get(), nullptr),
+              NANOARROW_OK);
+    // Offsets, or views for the binary view types
+    struct ArrowBufferView offsets = array_view->buffer_views[1];
+
+    for (int misalignment = 1; misalignment < 8; misalignment++) {
+      SCOPED_TRACE(misalignment);
+      std::vector<uint64_t> storage;
+      array_view->buffer_views[1].data.as_uint8 =
+          CopyToMisalignedStorage(&storage, offsets, misalignment);
+      for (int64_t i = 0; i < array_view->length; i++) {
+        struct ArrowStringView string_view =
+            ArrowArrayViewGetStringUnsafe(array_view.get(), i);
+        EXPECT_EQ(std::string(string_view.data, string_view.size_bytes), values[i + 1]);
+        struct ArrowBufferView bytes_view =
+            ArrowArrayViewGetBytesUnsafe(array_view.get(), i);
+        EXPECT_EQ(std::string(bytes_view.data.as_char, bytes_view.size_bytes),
+                  values[i + 1]);
+
+        if ((type == NANOARROW_TYPE_STRING_VIEW || type == NANOARROW_TYPE_BINARY_VIEW) &&
+            values[i + 1].size() <= NANOARROW_BINARY_VIEW_INLINE_SIZE) {
+          // Inlined bytes must point into the views buffer, after the 4-byte size
+          const uint8_t* view = array_view->buffer_views[1].data.as_uint8 +
+                                (array_view->offset + i) * sizeof(union ArrowBinaryView);
+          EXPECT_EQ(bytes_view.data.as_uint8, view + sizeof(int32_t));
+        }
+      }
+    }
+  }
+}
+
+TEST(ArrayViewTest, ArrayViewTestGetChildOffsetUnaligned) {
+  const int32_t offsets32[] = {0, 1, 3, 6};
+  const int64_t offsets64[] = {0, 1, 3, 6};
+
+  for (enum ArrowType type :
+       {NANOARROW_TYPE_LIST, NANOARROW_TYPE_LARGE_LIST, NANOARROW_TYPE_MAP,
+        NANOARROW_TYPE_LIST_VIEW, NANOARROW_TYPE_LARGE_LIST_VIEW,
+        NANOARROW_TYPE_DENSE_UNION}) {
+    SCOPED_TRACE(ArrowTypeString(type));
+    nanoarrow::UniqueArrayView array_view;
+    ArrowArrayViewInitFromType(array_view.get(), type);
+    array_view->offset = 1;
+    array_view->length = 3;
+
+    struct ArrowBufferView offsets;
+    if (array_view->layout.element_size_bits[1] == 64) {
+      offsets.data.as_int64 = offsets64;
+      offsets.size_bytes = sizeof(offsets64);
+    } else {
+      offsets.data.as_int32 = offsets32;
+      offsets.size_bytes = sizeof(offsets32);
+    }
+
+    for (int misalignment = 1; misalignment < 8; misalignment++) {
+      SCOPED_TRACE(misalignment);
+      std::vector<uint64_t> storage;
+      array_view->buffer_views[1].data.as_uint8 =
+          CopyToMisalignedStorage(&storage, offsets, misalignment);
+      for (int64_t i = 0; i < array_view->length; i++) {
+        if (type == NANOARROW_TYPE_DENSE_UNION) {
+          EXPECT_EQ(ArrowArrayViewUnionChildOffset(array_view.get(), i),
+                    offsets32[i + 1]);
+        } else {
+          // ArrowArrayViewListChildOffset() does not apply the array offset
+          EXPECT_EQ(ArrowArrayViewListChildOffset(array_view.get(), i + 1),
+                    offsets32[i + 1]);
+        }
+      }
+    }
+  }
+}
+
 // Helper to build a simple int32 array with known data for shared array tests
 static void MakeInt32ArrayForSharedTest(struct ArrowArray* array, const int32_t* values,
                                         int64_t n) {
@@ -5087,3 +6002,915 @@ TEST(ArrayMoveSharedTest, ArrayWithNullBuffers) {
 
   ArrowArrayRelease(&shared);
 }
+
+static ArrowErrorCode AppendStorageFromArrayViewForTest(const struct ArrowArrayView* src,
+                                                        struct ArrowArray* dst,
+                                                        struct ArrowError* error) {
+  NANOARROW_RETURN_NOT_OK(ArrowArrayInitFromArrayView(dst, src, error));
+  NANOARROW_RETURN_NOT_OK(ArrowArrayStartAppending(dst));
+  NANOARROW_RETURN_NOT_OK(ArrowArrayAppendStorageFromArrayView(dst, src, error));
+  return ArrowArrayFinishBuildingDefault(dst, error);
+}
+
+static void ExpectPrimitiveStorageAppendIdentical(struct ArrowArray* src,
+                                                  enum ArrowType type) {
+  struct ArrowError error;
+  struct ArrowArrayView src_view;
+  ArrowArrayViewInitFromType(&src_view, type);
+  ASSERT_EQ(ArrowArrayViewSetArray(&src_view, src, &error), NANOARROW_OK)
+      << error.message;
+
+  struct ArrowArray dst;
+  ASSERT_EQ(AppendStorageFromArrayViewForTest(&src_view, &dst, &error), NANOARROW_OK)
+      << error.message;
+  struct ArrowArrayView dst_view;
+  ArrowArrayViewInitFromType(&dst_view, type);
+  ASSERT_EQ(ArrowArrayViewSetArray(&dst_view, &dst, &error), NANOARROW_OK)
+      << error.message;
+
+  int identical = 0;
+  ASSERT_EQ(ArrowArrayViewCompare(&src_view, &dst_view, NANOARROW_COMPARE_IDENTICAL,
+                                  &identical, &error),
+            NANOARROW_OK);
+  EXPECT_EQ(identical, 1) << error.message;
+
+  ArrowArrayViewReset(&dst_view);
+  ArrowArrayRelease(&dst);
+  ArrowArrayViewReset(&src_view);
+}
+
+TEST(ArrayTest, ArrayAppendStorageFromArrayViewPrimitiveTypes) {
+  struct ArrowArray array;
+
+  ASSERT_EQ(ArrowArrayInitFromType(&array, NANOARROW_TYPE_INT64), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayStartAppending(&array), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayAppendInt(&array, -42), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayAppendNull(&array, 1), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayFinishBuildingDefault(&array, nullptr), NANOARROW_OK);
+  ExpectPrimitiveStorageAppendIdentical(&array, NANOARROW_TYPE_INT64);
+  ArrowArrayRelease(&array);
+
+  ASSERT_EQ(ArrowArrayInitFromType(&array, NANOARROW_TYPE_UINT64), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayStartAppending(&array), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayAppendUInt(&array, UINT64_MAX), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayFinishBuildingDefault(&array, nullptr), NANOARROW_OK);
+  ExpectPrimitiveStorageAppendIdentical(&array, NANOARROW_TYPE_UINT64);
+  ArrowArrayRelease(&array);
+
+  ASSERT_EQ(ArrowArrayInitFromType(&array, NANOARROW_TYPE_DOUBLE), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayStartAppending(&array), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayAppendDouble(&array, 1.25), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayFinishBuildingDefault(&array, nullptr), NANOARROW_OK);
+  ExpectPrimitiveStorageAppendIdentical(&array, NANOARROW_TYPE_DOUBLE);
+  ArrowArrayRelease(&array);
+
+  ASSERT_EQ(ArrowArrayInitFromType(&array, NANOARROW_TYPE_STRING), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayStartAppending(&array), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayAppendString(&array, "some value"_asv), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayFinishBuildingDefault(&array, nullptr), NANOARROW_OK);
+  ExpectPrimitiveStorageAppendIdentical(&array, NANOARROW_TYPE_STRING);
+  ArrowArrayRelease(&array);
+
+  ASSERT_EQ(ArrowArrayInitFromType(&array, NANOARROW_TYPE_INTERVAL_MONTHS), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayStartAppending(&array), NANOARROW_OK);
+  struct ArrowInterval interval;
+  ArrowIntervalInit(&interval, NANOARROW_TYPE_INTERVAL_MONTHS);
+  interval.months = 42;
+  ASSERT_EQ(ArrowArrayAppendInterval(&array, &interval), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayFinishBuildingDefault(&array, nullptr), NANOARROW_OK);
+  ExpectPrimitiveStorageAppendIdentical(&array, NANOARROW_TYPE_INTERVAL_MONTHS);
+  ArrowArrayRelease(&array);
+
+  ASSERT_EQ(ArrowArrayInitFromType(&array, NANOARROW_TYPE_DECIMAL128), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayStartAppending(&array), NANOARROW_OK);
+  struct ArrowDecimal decimal;
+  ArrowDecimalInit(&decimal, 128, 10, 2);
+  ArrowDecimalSetInt(&decimal, 1234);
+  ASSERT_EQ(ArrowArrayAppendDecimal(&array, &decimal), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayFinishBuildingDefault(&array, nullptr), NANOARROW_OK);
+  ExpectPrimitiveStorageAppendIdentical(&array, NANOARROW_TYPE_DECIMAL128);
+  ArrowArrayRelease(&array);
+}
+
+TEST(ArrayTest, ArrayAppendStorageFromArrayViewNestedAndSliced) {
+  struct ArrowError error;
+  struct ArrowSchema schema;
+  ArrowSchemaInit(&schema);
+  ASSERT_EQ(ArrowSchemaSetTypeStruct(&schema, 2), NANOARROW_OK);
+  ASSERT_EQ(ArrowSchemaSetType(schema.children[0], NANOARROW_TYPE_LIST), NANOARROW_OK);
+  ASSERT_EQ(ArrowSchemaSetType(schema.children[0]->children[0], NANOARROW_TYPE_INT32),
+            NANOARROW_OK);
+  ASSERT_EQ(ArrowSchemaSetType(schema.children[1], NANOARROW_TYPE_STRING), NANOARROW_OK);
+
+  struct ArrowArray src;
+  ASSERT_EQ(ArrowArrayInitFromSchema(&src, &schema, &error), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayStartAppending(&src), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayAppendInt(src.children[0]->children[0], 1), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayAppendInt(src.children[0]->children[0], 2), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayFinishElement(src.children[0]), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayAppendString(src.children[1], "first"_asv), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayFinishElement(&src), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayAppendNull(&src, 1), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayFinishElement(src.children[0]), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayAppendString(src.children[1], "third"_asv), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayFinishElement(&src), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayFinishBuildingDefault(&src, &error), NANOARROW_OK) << error.message;
+
+  struct ArrowArrayView src_view;
+  ASSERT_EQ(ArrowArrayViewInitFromSchema(&src_view, &schema, &error), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayViewSetArray(&src_view, &src, &error), NANOARROW_OK);
+  src_view.offset = 1;
+  src_view.length = 2;
+  src_view.null_count = 1;
+
+  struct ArrowArray dst;
+  ASSERT_EQ(AppendStorageFromArrayViewForTest(&src_view, &dst, &error), NANOARROW_OK)
+      << error.message;
+  EXPECT_EQ(dst.length, 2);
+  EXPECT_EQ(dst.children[0]->length, 2);
+  EXPECT_EQ(dst.children[0]->children[0]->length, 0);
+  EXPECT_EQ(dst.children[1]->length, 2);
+
+  struct ArrowArrayView dst_view;
+  ASSERT_EQ(ArrowArrayViewInitFromSchema(&dst_view, &schema, &error), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayViewSetArray(&dst_view, &dst, &error), NANOARROW_OK);
+  EXPECT_TRUE(ArrowArrayViewIsNull(&dst_view, 0));
+  EXPECT_EQ(ArrowArrayViewGetStringUnsafe(dst_view.children[1], 1), "third"_asv);
+
+  ArrowArrayViewReset(&dst_view);
+  ArrowArrayRelease(&dst);
+  ArrowArrayViewReset(&src_view);
+  ArrowArrayRelease(&src);
+  ArrowSchemaRelease(&schema);
+}
+
+TEST(ArrayTest, ArrayAppendStorageFromArrayViewNestedDecimal) {
+  struct ArrowError error;
+  struct ArrowSchema schema;
+  ArrowSchemaInit(&schema);
+  ASSERT_EQ(ArrowSchemaSetTypeStruct(&schema, 2), NANOARROW_OK);
+  ASSERT_EQ(ArrowSchemaSetName(schema.children[0], "scalar"), NANOARROW_OK);
+  ASSERT_EQ(
+      ArrowSchemaSetTypeDecimal(schema.children[0], NANOARROW_TYPE_DECIMAL128, 10, 2),
+      NANOARROW_OK);
+  ASSERT_EQ(ArrowSchemaSetName(schema.children[1], "values"), NANOARROW_OK);
+  ASSERT_EQ(ArrowSchemaSetType(schema.children[1], NANOARROW_TYPE_LIST), NANOARROW_OK);
+  ASSERT_EQ(ArrowSchemaSetTypeDecimal(schema.children[1]->children[0],
+                                      NANOARROW_TYPE_DECIMAL128, 10, 2),
+            NANOARROW_OK);
+
+  struct ArrowArray src;
+  ASSERT_EQ(ArrowArrayInitFromSchema(&src, &schema, &error), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayStartAppending(&src), NANOARROW_OK);
+  struct ArrowDecimal decimal;
+  ArrowDecimalInit(&decimal, 128, 10, 2);
+  ArrowDecimalSetInt(&decimal, 1234);
+  ASSERT_EQ(ArrowArrayAppendDecimal(src.children[0], &decimal), NANOARROW_OK);
+  ArrowDecimalSetInt(&decimal, 5678);
+  ASSERT_EQ(ArrowArrayAppendDecimal(src.children[1]->children[0], &decimal),
+            NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayFinishElement(src.children[1]), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayFinishElement(&src), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayFinishBuildingDefault(&src, &error), NANOARROW_OK) << error.message;
+
+  struct ArrowArrayView src_view;
+  ASSERT_EQ(ArrowArrayViewInitFromSchema(&src_view, &schema, &error), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayViewSetArray(&src_view, &src, &error), NANOARROW_OK);
+  struct ArrowArray dst;
+  ASSERT_EQ(AppendStorageFromArrayViewForTest(&src_view, &dst, &error), NANOARROW_OK)
+      << error.message;
+
+  struct ArrowArrayView dst_view;
+  ASSERT_EQ(ArrowArrayViewInitFromSchema(&dst_view, &schema, &error), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayViewSetArray(&dst_view, &dst, &error), NANOARROW_OK);
+  int identical = 0;
+  ASSERT_EQ(ArrowArrayViewCompare(&src_view, &dst_view, NANOARROW_COMPARE_IDENTICAL,
+                                  &identical, &error),
+            NANOARROW_OK);
+  EXPECT_EQ(identical, 1) << error.message;
+
+  ArrowArrayViewReset(&dst_view);
+  ArrowArrayRelease(&dst);
+  ArrowArrayViewReset(&src_view);
+  ArrowArrayRelease(&src);
+  ArrowSchemaRelease(&schema);
+}
+
+TEST(ArrayTest, ArrayAppendStorageFromArrayViewRejectsUnions) {
+  for (enum ArrowType union_type :
+       {NANOARROW_TYPE_DENSE_UNION, NANOARROW_TYPE_SPARSE_UNION}) {
+    struct ArrowError error;
+    struct ArrowSchema schema;
+    ArrowSchemaInit(&schema);
+    ASSERT_EQ(ArrowSchemaSetTypeUnion(&schema, union_type, 2), NANOARROW_OK);
+    ASSERT_EQ(ArrowSchemaSetType(schema.children[0], NANOARROW_TYPE_INT32), NANOARROW_OK);
+    ASSERT_EQ(ArrowSchemaSetType(schema.children[1], NANOARROW_TYPE_STRING),
+              NANOARROW_OK);
+
+    struct ArrowArray src;
+    ASSERT_EQ(ArrowArrayInitFromSchema(&src, &schema, &error), NANOARROW_OK);
+    ASSERT_EQ(ArrowArrayStartAppending(&src), NANOARROW_OK);
+    ASSERT_EQ(ArrowArrayAppendInt(src.children[0], 42), NANOARROW_OK);
+    ASSERT_EQ(ArrowArrayFinishUnionElement(&src, 0), NANOARROW_OK);
+    ASSERT_EQ(ArrowArrayAppendString(src.children[1], "value"_asv), NANOARROW_OK);
+    ASSERT_EQ(ArrowArrayFinishUnionElement(&src, 1), NANOARROW_OK);
+    ASSERT_EQ(ArrowArrayFinishBuildingDefault(&src, &error), NANOARROW_OK);
+
+    struct ArrowArrayView src_view;
+    ASSERT_EQ(ArrowArrayViewInitFromSchema(&src_view, &schema, &error), NANOARROW_OK);
+    ASSERT_EQ(ArrowArrayViewSetArray(&src_view, &src, &error), NANOARROW_OK);
+    struct ArrowArray dst;
+    ASSERT_EQ(AppendStorageFromArrayViewForTest(&src_view, &dst, &error), ENOTSUP);
+    EXPECT_EQ(dst.length, 0);
+    EXPECT_EQ(std::string(error.message), "Appending array views is not supported for " +
+                                              std::string(ArrowTypeString(union_type)));
+
+    ArrowArrayRelease(&dst);
+    ArrowArrayViewReset(&src_view);
+    ArrowArrayRelease(&src);
+    ArrowSchemaRelease(&schema);
+  }
+}
+
+TEST(ArrayTest, ArrayAppendStorageFromArrayViewRunEndEncoded) {
+  for (enum ArrowType run_end_type :
+       {NANOARROW_TYPE_INT16, NANOARROW_TYPE_INT32, NANOARROW_TYPE_INT64}) {
+    SCOPED_TRACE(ArrowTypeString(run_end_type));
+    struct ArrowError error;
+    struct ArrowSchema schema;
+    ArrowSchemaInit(&schema);
+    ASSERT_EQ(ArrowSchemaSetTypeRunEndEncoded(&schema, run_end_type), NANOARROW_OK);
+    ASSERT_EQ(ArrowSchemaSetType(schema.children[1], NANOARROW_TYPE_STRING),
+              NANOARROW_OK);
+
+    struct ArrowArray src;
+    ASSERT_EQ(ArrowArrayInitFromSchema(&src, &schema, &error), NANOARROW_OK);
+    ASSERT_EQ(ArrowArrayStartAppending(&src), NANOARROW_OK);
+    ASSERT_EQ(ArrowArrayAppendInt(src.children[0], 2), NANOARROW_OK);
+    ASSERT_EQ(ArrowArrayAppendInt(src.children[0], 3), NANOARROW_OK);
+    ASSERT_EQ(ArrowArrayAppendString(src.children[1], "a"_asv), NANOARROW_OK);
+    ASSERT_EQ(ArrowArrayAppendString(src.children[1], "b"_asv), NANOARROW_OK);
+    src.length = 3;
+    ASSERT_EQ(ArrowArrayFinishBuildingDefault(&src, &error), NANOARROW_OK);
+
+    struct ArrowArrayView src_view;
+    ASSERT_EQ(ArrowArrayViewInitFromSchema(&src_view, &schema, &error), NANOARROW_OK);
+    ASSERT_EQ(ArrowArrayViewSetArray(&src_view, &src, &error), NANOARROW_OK);
+    struct ArrowArray dst;
+    ASSERT_EQ(ArrowArrayInitFromArrayView(&dst, &src_view, &error), NANOARROW_OK);
+    ASSERT_EQ(ArrowArrayStartAppending(&dst), NANOARROW_OK);
+    ASSERT_EQ(ArrowArrayAppendStorageFromArrayView(&dst, &src_view, &error),
+              NANOARROW_OK);
+    ASSERT_EQ(ArrowArrayAppendStorageFromArrayView(&dst, &src_view, &error),
+              NANOARROW_OK);
+    ASSERT_EQ(ArrowArrayFinishBuildingDefault(&dst, &error), NANOARROW_OK)
+        << error.message;
+    EXPECT_EQ(dst.length, 6);
+
+    struct ArrowArrayView dst_view;
+    ASSERT_EQ(ArrowArrayViewInitFromSchema(&dst_view, &schema, &error), NANOARROW_OK);
+    ASSERT_EQ(ArrowArrayViewSetArray(&dst_view, &dst, &error), NANOARROW_OK);
+    EXPECT_EQ(ArrowArrayViewGetIntUnsafe(dst_view.children[0], 2), 5);
+    EXPECT_EQ(ArrowArrayViewGetIntUnsafe(dst_view.children[0], 3), 6);
+    ArrowArrayViewReset(&dst_view);
+
+    src_view.offset = 1;
+    src_view.length = 1;
+    ASSERT_EQ(ArrowArrayAppendStorageFromArrayView(&dst, &src_view, &error), NANOARROW_OK)
+        << error.message;
+    ASSERT_EQ(ArrowArrayFinishBuildingDefault(&dst, &error), NANOARROW_OK)
+        << error.message;
+    EXPECT_EQ(dst.length, 7);
+    EXPECT_EQ(dst.children[0]->length, 5);
+    EXPECT_EQ(dst.children[1]->length, 5);
+    ASSERT_EQ(ArrowArrayViewInitFromSchema(&dst_view, &schema, &error), NANOARROW_OK);
+    ASSERT_EQ(ArrowArrayViewSetArray(&dst_view, &dst, &error), NANOARROW_OK);
+    EXPECT_EQ(ArrowArrayViewGetIntUnsafe(dst_view.children[0], 4), 7);
+    EXPECT_EQ(ArrowArrayViewGetStringUnsafe(dst_view.children[1], 4), "a"_asv);
+
+    ArrowArrayViewReset(&dst_view);
+    ArrowArrayRelease(&dst);
+    ArrowArrayViewReset(&src_view);
+    ArrowArrayRelease(&src);
+    ArrowSchemaRelease(&schema);
+  }
+}
+
+TEST(ArrayTest, ArrayAppendStorageFromArrayViewRunEndEncodedLengthOverflow) {
+  struct ArrowError error;
+  struct ArrowSchema schema;
+  ArrowSchemaInit(&schema);
+  ASSERT_EQ(ArrowSchemaSetTypeRunEndEncoded(&schema, NANOARROW_TYPE_INT64), NANOARROW_OK);
+  ASSERT_EQ(ArrowSchemaSetType(schema.children[1], NANOARROW_TYPE_INT32), NANOARROW_OK);
+
+  struct ArrowArray src;
+  ASSERT_EQ(ArrowArrayInitFromSchema(&src, &schema, &error), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayStartAppending(&src), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayAppendInt(src.children[0], 1), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayAppendInt(src.children[1], 42), NANOARROW_OK);
+  src.length = 1;
+  ASSERT_EQ(ArrowArrayFinishBuildingDefault(&src, &error), NANOARROW_OK);
+
+  struct ArrowArrayView src_view;
+  ASSERT_EQ(ArrowArrayViewInitFromSchema(&src_view, &schema, &error), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayViewSetArray(&src_view, &src, &error), NANOARROW_OK);
+
+  struct ArrowArray dst;
+  ASSERT_EQ(ArrowArrayInitFromSchema(&dst, &schema, &error), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayStartAppending(&dst), NANOARROW_OK);
+  dst.length = INT64_MAX;
+
+  EXPECT_EQ(ArrowArrayAppendStorageFromArrayView(&dst, &src_view, &error), EOVERFLOW);
+  EXPECT_STREQ(error.message,
+               "Expected run-end encoded destination length plus source length to fit "
+               "in int64 but found 9223372036854775807 and 1");
+  EXPECT_EQ(dst.children[0]->length, 0);
+  EXPECT_EQ(dst.children[1]->length, 0);
+
+  ArrowArrayRelease(&dst);
+  ArrowArrayViewReset(&src_view);
+  ArrowArrayRelease(&src);
+  ArrowSchemaRelease(&schema);
+}
+
+TEST(ArrayTest, ArrayAppendStorageFromArrayViewStructWithRunEndEncodedChild) {
+  struct ArrowError error;
+  struct ArrowSchema schema;
+  ArrowSchemaInit(&schema);
+  ASSERT_EQ(ArrowSchemaSetTypeStruct(&schema, 1), NANOARROW_OK);
+  ASSERT_EQ(ArrowSchemaSetTypeRunEndEncoded(schema.children[0], NANOARROW_TYPE_INT32),
+            NANOARROW_OK);
+  ASSERT_EQ(ArrowSchemaSetType(schema.children[0]->children[1], NANOARROW_TYPE_STRING),
+            NANOARROW_OK);
+
+  struct ArrowArray src;
+  ASSERT_EQ(ArrowArrayInitFromSchema(&src, &schema, &error), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayStartAppending(&src), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayAppendNull(&src, 1), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayAppendInt(src.children[0]->children[0], 1), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayAppendString(src.children[0]->children[1], "value"_asv),
+            NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayFinishBuildingDefault(&src, &error), NANOARROW_OK) << error.message;
+
+  struct ArrowArrayView src_view;
+  ASSERT_EQ(ArrowArrayViewInitFromSchema(&src_view, &schema, &error), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayViewSetArray(&src_view, &src, &error), NANOARROW_OK);
+
+  struct ArrowArray dst;
+  ASSERT_EQ(AppendStorageFromArrayViewForTest(&src_view, &dst, &error), NANOARROW_OK)
+      << error.message;
+
+  struct ArrowArrayView dst_view;
+  ASSERT_EQ(ArrowArrayViewInitFromSchema(&dst_view, &schema, &error), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayViewSetArray(&dst_view, &dst, &error), NANOARROW_OK);
+  EXPECT_TRUE(ArrowArrayViewIsNull(&dst_view, 0));
+  EXPECT_EQ(ArrowArrayViewGetIntUnsafe(dst_view.children[0]->children[0], 0), 1);
+  EXPECT_EQ(ArrowArrayViewGetStringUnsafe(dst_view.children[0]->children[1], 0),
+            "value"_asv);
+
+  ArrowArrayViewReset(&dst_view);
+  ArrowArrayRelease(&dst);
+  ArrowArrayViewReset(&src_view);
+  ArrowArrayRelease(&src);
+  ArrowSchemaRelease(&schema);
+}
+
+TEST(ArrayTest, ArrayAppendStorageFromArrayViewRejectsNullToRunEndEncoded) {
+  struct ArrowError error;
+  struct ArrowArrayView src_view;
+  ArrowArrayViewInitFromType(&src_view, NANOARROW_TYPE_NA);
+  src_view.length = 1;
+
+  struct ArrowSchema schema;
+  ArrowSchemaInit(&schema);
+  ASSERT_EQ(ArrowSchemaSetTypeRunEndEncoded(&schema, NANOARROW_TYPE_INT32), NANOARROW_OK);
+  ASSERT_EQ(ArrowSchemaSetType(schema.children[1], NANOARROW_TYPE_STRING), NANOARROW_OK);
+  struct ArrowArray dst;
+  ASSERT_EQ(ArrowArrayInitFromSchema(&dst, &schema, &error), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayStartAppending(&dst), NANOARROW_OK);
+
+  EXPECT_EQ(ArrowArrayAppendStorageFromArrayView(&dst, &src_view, &error), EINVAL);
+  EXPECT_STREQ(error.message,
+               "Can't append null storage to an array whose null representation "
+               "requires appending to run-end encoded storage");
+  EXPECT_EQ(dst.length, 0);
+  EXPECT_EQ(dst.children[0]->length, 0);
+  EXPECT_EQ(dst.children[1]->length, 0);
+
+  ArrowArrayRelease(&dst);
+  ArrowSchemaRelease(&schema);
+  ArrowArrayViewReset(&src_view);
+}
+
+TEST(ArrayTest, ArrayAppendStorageFromArrayViewRejectsNullToNestedRunEndEncoded) {
+  struct ArrowError error;
+  struct ArrowArrayView src_view;
+  ArrowArrayViewInitFromType(&src_view, NANOARROW_TYPE_NA);
+  src_view.length = 1;
+
+  struct ArrowSchema schema;
+  ArrowSchemaInit(&schema);
+  ASSERT_EQ(ArrowSchemaSetTypeStruct(&schema, 1), NANOARROW_OK);
+  ASSERT_EQ(ArrowSchemaSetTypeRunEndEncoded(schema.children[0], NANOARROW_TYPE_INT32),
+            NANOARROW_OK);
+  ASSERT_EQ(ArrowSchemaSetType(schema.children[0]->children[1], NANOARROW_TYPE_STRING),
+            NANOARROW_OK);
+
+  struct ArrowArray dst;
+  ASSERT_EQ(ArrowArrayInitFromSchema(&dst, &schema, &error), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayStartAppending(&dst), NANOARROW_OK);
+
+  EXPECT_EQ(ArrowArrayAppendStorageFromArrayView(&dst, &src_view, &error), EINVAL);
+  EXPECT_STREQ(error.message,
+               "Can't append null storage to an array whose null representation "
+               "requires appending to run-end encoded storage");
+  EXPECT_EQ(dst.length, 0);
+  EXPECT_EQ(dst.children[0]->length, 0);
+  EXPECT_EQ(dst.children[0]->children[0]->length, 0);
+  EXPECT_EQ(dst.children[0]->children[1]->length, 0);
+
+  ArrowArrayRelease(&dst);
+  ArrowSchemaRelease(&schema);
+  ArrowArrayViewReset(&src_view);
+}
+
+TEST(ArrayTest, ArrayAppendStorageFromArrayViewFixedWidthSlicedValidity) {
+  struct ArrowError error;
+  struct ArrowArray src;
+  ASSERT_EQ(ArrowArrayInitFromType(&src, NANOARROW_TYPE_INT32), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayStartAppending(&src), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayAppendNull(&src, 1), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayAppendInt(&src, 1), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayAppendNull(&src, 1), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayAppendInt(&src, 3), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayAppendNull(&src, 1), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayFinishBuildingDefault(&src, &error), NANOARROW_OK);
+
+  struct ArrowArrayView src_view;
+  ArrowArrayViewInitFromType(&src_view, NANOARROW_TYPE_INT32);
+  ASSERT_EQ(ArrowArrayViewSetArray(&src_view, &src, &error), NANOARROW_OK);
+  src_view.offset = 1;
+  src_view.length = 3;
+  src_view.null_count = 1;
+
+  struct ArrowArray dst;
+  ASSERT_EQ(ArrowArrayInitFromType(&dst, NANOARROW_TYPE_INT32), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayStartAppending(&dst), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayAppendInt(&dst, 10), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayAppendStorageFromArrayView(&dst, &src_view, &error), NANOARROW_OK)
+      << error.message;
+
+  struct ArrowArray all_valid;
+  ASSERT_EQ(ArrowArrayInitFromType(&all_valid, NANOARROW_TYPE_INT32), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayStartAppending(&all_valid), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayAppendInt(&all_valid, 4), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayAppendInt(&all_valid, 5), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayFinishBuildingDefault(&all_valid, &error), NANOARROW_OK);
+  struct ArrowArrayView all_valid_view;
+  ArrowArrayViewInitFromType(&all_valid_view, NANOARROW_TYPE_INT32);
+  ASSERT_EQ(ArrowArrayViewSetArray(&all_valid_view, &all_valid, &error), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayAppendStorageFromArrayView(&dst, &all_valid_view, &error),
+            NANOARROW_OK)
+      << error.message;
+  ASSERT_EQ(ArrowArrayAppendStorageFromArrayView(&dst, &src_view, &error), NANOARROW_OK)
+      << error.message;
+  ASSERT_EQ(ArrowArrayFinishBuildingDefault(&dst, &error), NANOARROW_OK) << error.message;
+
+  struct ArrowArrayView dst_view;
+  ArrowArrayViewInitFromType(&dst_view, NANOARROW_TYPE_INT32);
+  ASSERT_EQ(ArrowArrayViewSetArray(&dst_view, &dst, &error), NANOARROW_OK);
+  EXPECT_EQ(dst.length, 9);
+  EXPECT_EQ(dst.null_count, 2);
+  EXPECT_EQ(ArrowArrayViewGetIntUnsafe(&dst_view, 0), 10);
+  EXPECT_EQ(ArrowArrayViewGetIntUnsafe(&dst_view, 1), 1);
+  EXPECT_TRUE(ArrowArrayViewIsNull(&dst_view, 2));
+  EXPECT_EQ(ArrowArrayViewGetIntUnsafe(&dst_view, 3), 3);
+  EXPECT_EQ(ArrowArrayViewGetIntUnsafe(&dst_view, 4), 4);
+  EXPECT_EQ(ArrowArrayViewGetIntUnsafe(&dst_view, 5), 5);
+  EXPECT_TRUE(ArrowArrayViewIsNull(&dst_view, 7));
+
+  struct ArrowArray dst_all_valid;
+  ASSERT_EQ(ArrowArrayInitFromType(&dst_all_valid, NANOARROW_TYPE_INT32), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayStartAppending(&dst_all_valid), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayAppendStorageFromArrayView(&dst_all_valid, &all_valid_view, &error),
+            NANOARROW_OK);
+  EXPECT_EQ(dst_all_valid.buffers[0], nullptr);
+
+  ArrowArrayRelease(&dst_all_valid);
+  ArrowArrayViewReset(&dst_view);
+  ArrowArrayViewReset(&all_valid_view);
+  ArrowArrayRelease(&all_valid);
+  ArrowArrayRelease(&dst);
+  ArrowArrayViewReset(&src_view);
+  ArrowArrayRelease(&src);
+}
+
+TEST(ArrayTest, ArrayAppendStorageFromArrayViewFixedWidthChunkedValidity) {
+  constexpr int64_t kLength = 2050;
+  struct ArrowError error;
+  struct ArrowArray src;
+  ASSERT_EQ(ArrowArrayInitFromType(&src, NANOARROW_TYPE_INT32), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayStartAppending(&src), NANOARROW_OK);
+  for (int64_t i = 0; i < kLength; i++) {
+    if (i % 3 == 0) {
+      ASSERT_EQ(ArrowArrayAppendNull(&src, 1), NANOARROW_OK);
+    } else {
+      ASSERT_EQ(ArrowArrayAppendInt(&src, i), NANOARROW_OK);
+    }
+  }
+  ASSERT_EQ(ArrowArrayFinishBuildingDefault(&src, &error), NANOARROW_OK);
+
+  struct ArrowArrayView src_view;
+  ArrowArrayViewInitFromType(&src_view, NANOARROW_TYPE_INT32);
+  ASSERT_EQ(ArrowArrayViewSetArray(&src_view, &src, &error), NANOARROW_OK);
+
+  struct ArrowArray dst;
+  ASSERT_EQ(AppendStorageFromArrayViewForTest(&src_view, &dst, &error), NANOARROW_OK)
+      << error.message;
+  EXPECT_EQ(dst.length, kLength);
+  EXPECT_EQ(dst.null_count, 684);
+
+  struct ArrowArrayView dst_view;
+  ArrowArrayViewInitFromType(&dst_view, NANOARROW_TYPE_INT32);
+  ASSERT_EQ(ArrowArrayViewSetArray(&dst_view, &dst, &error), NANOARROW_OK);
+  EXPECT_TRUE(ArrowArrayViewIsNull(&dst_view, 1023));
+  EXPECT_EQ(ArrowArrayViewGetIntUnsafe(&dst_view, 1024), 1024);
+  EXPECT_EQ(ArrowArrayViewGetIntUnsafe(&dst_view, 2048), 2048);
+  EXPECT_TRUE(ArrowArrayViewIsNull(&dst_view, 2049));
+
+  ArrowArrayViewReset(&dst_view);
+  ArrowArrayRelease(&dst);
+  ArrowArrayViewReset(&src_view);
+  ArrowArrayRelease(&src);
+}
+
+TEST(ArrayTest, ArrayAppendStorageFromArrayViewFixedToVariableWidth) {
+  struct ArrowError error;
+
+  struct ArrowSchema fixed_binary_schema;
+  ArrowSchemaInit(&fixed_binary_schema);
+  ASSERT_EQ(ArrowSchemaSetTypeFixedSize(&fixed_binary_schema,
+                                        NANOARROW_TYPE_FIXED_SIZE_BINARY, 3),
+            NANOARROW_OK);
+  struct ArrowArray fixed_binary;
+  ASSERT_EQ(ArrowArrayInitFromSchema(&fixed_binary, &fixed_binary_schema, &error),
+            NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayStartAppending(&fixed_binary), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayAppendBytes(&fixed_binary, {{"abc"}, 3}), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayFinishBuildingDefault(&fixed_binary, &error), NANOARROW_OK);
+  struct ArrowArrayView fixed_binary_view;
+  ASSERT_EQ(
+      ArrowArrayViewInitFromSchema(&fixed_binary_view, &fixed_binary_schema, &error),
+      NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayViewSetArray(&fixed_binary_view, &fixed_binary, &error),
+            NANOARROW_OK);
+
+  struct ArrowArray binary;
+  ASSERT_EQ(ArrowArrayInitFromType(&binary, NANOARROW_TYPE_BINARY), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayStartAppending(&binary), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayAppendStorageFromArrayView(&binary, &fixed_binary_view, &error),
+            NANOARROW_OK)
+      << error.message;
+  ASSERT_EQ(ArrowArrayFinishBuildingDefault(&binary, &error), NANOARROW_OK);
+  struct ArrowArrayView binary_view;
+  ArrowArrayViewInitFromType(&binary_view, NANOARROW_TYPE_BINARY);
+  ASSERT_EQ(ArrowArrayViewSetArray(&binary_view, &binary, &error), NANOARROW_OK);
+  EXPECT_EQ(ArrowArrayViewGetStringUnsafe(&binary_view, 0), "abc"_asv);
+
+  ArrowArrayViewReset(&binary_view);
+  ArrowArrayRelease(&binary);
+  ArrowArrayViewReset(&fixed_binary_view);
+  ArrowArrayRelease(&fixed_binary);
+  ArrowSchemaRelease(&fixed_binary_schema);
+
+  struct ArrowSchema fixed_list_schema;
+  ArrowSchemaInit(&fixed_list_schema);
+  ASSERT_EQ(
+      ArrowSchemaSetTypeFixedSize(&fixed_list_schema, NANOARROW_TYPE_FIXED_SIZE_LIST, 2),
+      NANOARROW_OK);
+  ASSERT_EQ(ArrowSchemaSetType(fixed_list_schema.children[0], NANOARROW_TYPE_INT32),
+            NANOARROW_OK);
+  struct ArrowArray fixed_list;
+  ASSERT_EQ(ArrowArrayInitFromSchema(&fixed_list, &fixed_list_schema, &error),
+            NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayStartAppending(&fixed_list), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayAppendInt(fixed_list.children[0], 1), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayAppendInt(fixed_list.children[0], 2), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayFinishElement(&fixed_list), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayFinishBuildingDefault(&fixed_list, &error), NANOARROW_OK);
+  struct ArrowArrayView fixed_list_view;
+  ASSERT_EQ(ArrowArrayViewInitFromSchema(&fixed_list_view, &fixed_list_schema, &error),
+            NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayViewSetArray(&fixed_list_view, &fixed_list, &error), NANOARROW_OK);
+
+  struct ArrowSchema list_schema;
+  ASSERT_EQ(ArrowSchemaInitFromType(&list_schema, NANOARROW_TYPE_LIST), NANOARROW_OK);
+  ASSERT_EQ(ArrowSchemaSetType(list_schema.children[0], NANOARROW_TYPE_INT32),
+            NANOARROW_OK);
+  struct ArrowArray list;
+  ASSERT_EQ(ArrowArrayInitFromSchema(&list, &list_schema, &error), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayStartAppending(&list), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayAppendStorageFromArrayView(&list, &fixed_list_view, &error),
+            NANOARROW_OK)
+      << error.message;
+  ASSERT_EQ(ArrowArrayFinishBuildingDefault(&list, &error), NANOARROW_OK);
+  struct ArrowArrayView list_view;
+  ASSERT_EQ(ArrowArrayViewInitFromSchema(&list_view, &list_schema, &error), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayViewSetArray(&list_view, &list, &error), NANOARROW_OK);
+  EXPECT_EQ(ArrowArrayViewListChildOffset(&list_view, 0), 0);
+  EXPECT_EQ(ArrowArrayViewListChildOffset(&list_view, 1), 2);
+  EXPECT_EQ(ArrowArrayViewGetIntUnsafe(list_view.children[0], 0), 1);
+  EXPECT_EQ(ArrowArrayViewGetIntUnsafe(list_view.children[0], 1), 2);
+
+  ArrowArrayViewReset(&list_view);
+  ArrowArrayRelease(&list);
+  ArrowSchemaRelease(&list_schema);
+  ArrowArrayViewReset(&fixed_list_view);
+  ArrowArrayRelease(&fixed_list);
+  ArrowSchemaRelease(&fixed_list_schema);
+}
+
+TEST(ArrayTest, ArrayAppendStorageFromArrayViewErrors) {
+  struct ArrowError error;
+  struct ArrowArray src;
+  ASSERT_EQ(ArrowArrayInitFromType(&src, NANOARROW_TYPE_INT64), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayStartAppending(&src), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayAppendInt(&src, INT8_MAX + 1), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayFinishBuildingDefault(&src, &error), NANOARROW_OK);
+  struct ArrowArrayView src_view;
+  ArrowArrayViewInitFromType(&src_view, NANOARROW_TYPE_INT64);
+  ASSERT_EQ(ArrowArrayViewSetArray(&src_view, &src, &error), NANOARROW_OK);
+
+  struct ArrowArray dst;
+  ASSERT_EQ(ArrowArrayInitFromType(&dst, NANOARROW_TYPE_INT8), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayStartAppending(&dst), NANOARROW_OK);
+  EXPECT_EQ(ArrowArrayAppendStorageFromArrayView(&dst, &src_view, &error), EINVAL);
+  EXPECT_NE(error.message[0], '\0');
+  EXPECT_EQ(dst.length, 0);
+
+  ArrowArrayRelease(&dst);
+  ArrowArrayViewReset(&src_view);
+  ArrowArrayRelease(&src);
+
+  struct ArrowSchema list_schema;
+  ASSERT_EQ(ArrowSchemaInitFromType(&list_schema, NANOARROW_TYPE_LIST), NANOARROW_OK);
+  ASSERT_EQ(ArrowSchemaSetType(list_schema.children[0], NANOARROW_TYPE_NA), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayInitFromSchema(&src, &list_schema, &error), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayStartAppending(&src), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayAppendNull(src.children[0], 1), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayFinishElement(&src), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayFinishBuildingDefault(&src, &error), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayViewInitFromSchema(&src_view, &list_schema, &error), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayViewSetArray(&src_view, &src, &error), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayInitFromSchema(&dst, &list_schema, &error), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayStartAppending(&dst), NANOARROW_OK);
+  dst.children[0]->length = INT32_MAX;
+  EXPECT_EQ(ArrowArrayAppendStorageFromArrayView(&dst, &src_view, &error), EOVERFLOW);
+  EXPECT_NE(error.message[0], '\0');
+
+  ArrowArrayRelease(&dst);
+  ArrowArrayViewReset(&src_view);
+  ArrowArrayRelease(&src);
+  ArrowSchemaRelease(&list_schema);
+}
+
+TEST(ArrayTest, ArrayAppendStorageFromArrayViewDictionary) {
+  struct ArrowError error;
+  struct ArrowSchema schema;
+  ASSERT_EQ(ArrowSchemaInitFromType(&schema, NANOARROW_TYPE_INT8), NANOARROW_OK);
+  ASSERT_EQ(ArrowSchemaAllocateDictionary(&schema), NANOARROW_OK);
+  ASSERT_EQ(ArrowSchemaInitFromType(schema.dictionary, NANOARROW_TYPE_STRING),
+            NANOARROW_OK);
+
+  struct ArrowArray src;
+  ASSERT_EQ(ArrowArrayInitFromSchema(&src, &schema, &error), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayStartAppending(&src), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayAppendString(src.dictionary, "a"_asv), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayAppendString(src.dictionary, "b"_asv), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayAppendInt(&src, 0), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayAppendInt(&src, 1), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayAppendInt(&src, 0), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayFinishBuildingDefault(&src, &error), NANOARROW_OK);
+  struct ArrowArrayView src_view;
+  ASSERT_EQ(ArrowArrayViewInitFromSchema(&src_view, &schema, &error), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayViewSetArray(&src_view, &src, &error), NANOARROW_OK);
+
+  struct ArrowArray dst;
+  ASSERT_EQ(ArrowArrayInitFromSchema(&dst, &schema, &error), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayStartAppending(&dst), NANOARROW_OK);
+  ASSERT_EQ(
+      ArrowArrayAppendStorageFromArrayView(dst.dictionary, src_view.dictionary, &error),
+      NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayAppendStorageFromArrayView(&dst, &src_view, &error), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayFinishBuilding(&dst, NANOARROW_VALIDATION_LEVEL_FULL, &error),
+            NANOARROW_OK)
+      << error.message;
+
+  struct ArrowArrayView dst_view;
+  ASSERT_EQ(ArrowArrayViewInitFromSchema(&dst_view, &schema, &error), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayViewSetArray(&dst_view, &dst, &error), NANOARROW_OK);
+  int identical = 0;
+  ASSERT_EQ(ArrowArrayViewCompare(&src_view, &dst_view, NANOARROW_COMPARE_IDENTICAL,
+                                  &identical, &error),
+            NANOARROW_OK);
+  EXPECT_EQ(identical, 1) << error.message;
+
+  struct ArrowArray plain_dst;
+  ASSERT_EQ(ArrowArrayInitFromType(&plain_dst, NANOARROW_TYPE_INT8), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayStartAppending(&plain_dst), NANOARROW_OK);
+  EXPECT_EQ(ArrowArrayAppendStorageFromArrayView(&plain_dst, &src_view, &error), EINVAL);
+  EXPECT_STREQ(error.message,
+               "Can't append storage when exactly one of source and destination is "
+               "dictionary-encoded");
+
+  struct ArrowArrayView plain_view;
+  ArrowArrayViewInitFromType(&plain_view, NANOARROW_TYPE_INT8);
+  ASSERT_EQ(ArrowArrayViewSetArray(&plain_view, &plain_dst, &error), NANOARROW_OK);
+  EXPECT_EQ(ArrowArrayAppendStorageFromArrayView(&dst, &plain_view, &error), EINVAL);
+  EXPECT_STREQ(error.message,
+               "Can't append storage when exactly one of source and destination is "
+               "dictionary-encoded");
+
+  ArrowArrayViewReset(&plain_view);
+  ArrowArrayRelease(&plain_dst);
+  ArrowArrayViewReset(&dst_view);
+  ArrowArrayRelease(&dst);
+  ArrowArrayViewReset(&src_view);
+  ArrowArrayRelease(&src);
+  ArrowSchemaRelease(&schema);
+}
+
+#if defined(NANOARROW_BUILD_TESTS_WITH_ARROW)
+
+enum class ArrowCppAppendValueKind { kSigned, kUnsigned, kString };
+
+static std::shared_ptr<Array> BuildArrowCppAppendArray(
+    const std::shared_ptr<DataType>& type, ArrowCppAppendValueKind value_kind) {
+  auto maybe_builder = MakeBuilder(type);
+  ARROW_EXPECT_OK(maybe_builder.status());
+  auto builder = std::move(maybe_builder).ValueUnsafe();
+
+  for (int i = 0; i < 3; i++) {
+    if (i == 1) {
+      ARROW_EXPECT_OK(builder->AppendNull());
+      continue;
+    }
+
+    std::shared_ptr<Scalar> scalar;
+    switch (value_kind) {
+      case ArrowCppAppendValueKind::kSigned: {
+        auto maybe_scalar = MakeScalar(type, (int64_t)(i == 0 ? -1 : 42));
+        ARROW_EXPECT_OK(maybe_scalar.status());
+        scalar = maybe_scalar.ValueUnsafe();
+        break;
+      }
+      case ArrowCppAppendValueKind::kUnsigned: {
+        auto maybe_scalar = MakeScalar(type, (uint64_t)(i == 0 ? 1 : 42));
+        ARROW_EXPECT_OK(maybe_scalar.status());
+        scalar = maybe_scalar.ValueUnsafe();
+        break;
+      }
+      case ArrowCppAppendValueKind::kString: {
+        auto maybe_scalar = MakeScalar(type, std::string(i == 0 ? "abc" : "def"));
+        ARROW_EXPECT_OK(maybe_scalar.status());
+        scalar = maybe_scalar.ValueUnsafe();
+        break;
+      }
+    }
+
+    ARROW_EXPECT_OK(builder->AppendScalar(*scalar));
+  }
+
+  auto maybe_array = builder->Finish();
+  ARROW_EXPECT_OK(maybe_array.status());
+  return maybe_array.ValueUnsafe();
+}
+
+static std::shared_ptr<Array> BuildArrowCppAppendListArray(
+    const std::shared_ptr<DataType>& type) {
+  auto child_builder = std::make_shared<Int32Builder>();
+  if (type->id() == Type::LIST) {
+    ListBuilder builder(default_memory_pool(), child_builder, type);
+    ARROW_EXPECT_OK(builder.Append());
+    ARROW_EXPECT_OK(child_builder->Append(1));
+    ARROW_EXPECT_OK(child_builder->Append(2));
+    ARROW_EXPECT_OK(builder.AppendNull());
+    ARROW_EXPECT_OK(builder.Append());
+    ARROW_EXPECT_OK(child_builder->Append(3));
+    auto maybe_array = builder.Finish();
+    ARROW_EXPECT_OK(maybe_array.status());
+    return maybe_array.ValueUnsafe();
+  } else {
+    LargeListBuilder builder(default_memory_pool(), child_builder, type);
+    ARROW_EXPECT_OK(builder.Append());
+    ARROW_EXPECT_OK(child_builder->Append(1));
+    ARROW_EXPECT_OK(child_builder->Append(2));
+    ARROW_EXPECT_OK(builder.AppendNull());
+    ARROW_EXPECT_OK(builder.Append());
+    ARROW_EXPECT_OK(child_builder->Append(3));
+    auto maybe_array = builder.Finish();
+    ARROW_EXPECT_OK(maybe_array.status());
+    return maybe_array.ValueUnsafe();
+  }
+}
+
+static void ExpectArrowCppStorageAppendEquals(const std::shared_ptr<Array>& src,
+                                              const std::shared_ptr<Array>& expected) {
+  struct ArrowError error;
+  struct ArrowArray src_array;
+  struct ArrowSchema src_schema;
+  ARROW_EXPECT_OK(ExportArray(*src, &src_array, &src_schema));
+  struct ArrowArrayView src_view;
+  ASSERT_EQ(ArrowArrayViewInitFromSchema(&src_view, &src_schema, &error), NANOARROW_OK)
+      << error.message;
+  ASSERT_EQ(ArrowArrayViewSetArray(&src_view, &src_array, &error), NANOARROW_OK)
+      << error.message;
+
+  struct ArrowSchema dst_schema;
+  ARROW_EXPECT_OK(ExportType(*expected->type(), &dst_schema));
+  struct ArrowArray dst;
+  ASSERT_EQ(ArrowArrayInitFromSchema(&dst, &dst_schema, &error), NANOARROW_OK)
+      << error.message;
+  ASSERT_EQ(ArrowArrayStartAppending(&dst), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayAppendStorageFromArrayView(&dst, &src_view, &error), NANOARROW_OK)
+      << error.message;
+  ASSERT_EQ(ArrowArrayFinishBuilding(&dst, NANOARROW_VALIDATION_LEVEL_FULL, &error),
+            NANOARROW_OK)
+      << error.message;
+
+  auto maybe_actual = ImportArray(&dst, &dst_schema);
+  ARROW_EXPECT_OK(maybe_actual.status());
+  EXPECT_TRUE(maybe_actual.ValueUnsafe()->Equals(expected))
+      << maybe_actual.ValueUnsafe()->ToString() << "\n!=\n"
+      << expected->ToString();
+
+  ArrowArrayViewReset(&src_view);
+  ArrowArrayRelease(&src_array);
+  ArrowSchemaRelease(&src_schema);
+}
+
+TEST(ArrayTest, ArrayAppendStorageFromArrayViewArrowCppSignedIntegers) {
+  std::vector<std::shared_ptr<DataType>> types = {int8(), int16(), int32(), int64()};
+  for (const auto& src_type : types) {
+    auto src = BuildArrowCppAppendArray(src_type, ArrowCppAppendValueKind::kSigned);
+    for (const auto& dst_type : types) {
+      SCOPED_TRACE(src_type->ToString() + " -> " + dst_type->ToString());
+      auto expected =
+          BuildArrowCppAppendArray(dst_type, ArrowCppAppendValueKind::kSigned);
+      ExpectArrowCppStorageAppendEquals(src, expected);
+    }
+  }
+}
+
+TEST(ArrayTest, ArrayAppendStorageFromArrayViewArrowCppUnsignedIntegers) {
+  std::vector<std::shared_ptr<DataType>> types = {uint8(), uint16(), uint32(), uint64()};
+  for (const auto& src_type : types) {
+    auto src = BuildArrowCppAppendArray(src_type, ArrowCppAppendValueKind::kUnsigned);
+    for (const auto& dst_type : types) {
+      SCOPED_TRACE(src_type->ToString() + " -> " + dst_type->ToString());
+      auto expected =
+          BuildArrowCppAppendArray(dst_type, ArrowCppAppendValueKind::kUnsigned);
+      ExpectArrowCppStorageAppendEquals(src, expected);
+    }
+  }
+}
+
+TEST(ArrayTest, ArrayAppendStorageFromArrayViewArrowCppStrings) {
+  std::vector<std::shared_ptr<DataType>> types = {utf8(), large_utf8()};
+  for (const auto& src_type : types) {
+    auto src = BuildArrowCppAppendArray(src_type, ArrowCppAppendValueKind::kString);
+    for (const auto& dst_type : types) {
+      SCOPED_TRACE(src_type->ToString() + " -> " + dst_type->ToString());
+      auto expected =
+          BuildArrowCppAppendArray(dst_type, ArrowCppAppendValueKind::kString);
+      ExpectArrowCppStorageAppendEquals(src, expected);
+    }
+  }
+}
+
+TEST(ArrayTest, ArrayAppendStorageFromArrayViewArrowCppBinary) {
+  std::vector<std::shared_ptr<DataType>> types = {binary(), large_binary()};
+  for (const auto& src_type : types) {
+    auto src = BuildArrowCppAppendArray(src_type, ArrowCppAppendValueKind::kString);
+    for (const auto& dst_type : types) {
+      SCOPED_TRACE(src_type->ToString() + " -> " + dst_type->ToString());
+      auto expected =
+          BuildArrowCppAppendArray(dst_type, ArrowCppAppendValueKind::kString);
+      ExpectArrowCppStorageAppendEquals(src, expected);
+    }
+  }
+}
+
+TEST(ArrayTest, ArrayAppendStorageFromArrayViewArrowCppLists) {
+  std::vector<std::shared_ptr<DataType>> types = {list(int32()), large_list(int32())};
+  for (const auto& src_type : types) {
+    auto src = BuildArrowCppAppendListArray(src_type);
+    for (const auto& dst_type : types) {
+      SCOPED_TRACE(src_type->ToString() + " -> " + dst_type->ToString());
+      auto expected = BuildArrowCppAppendListArray(dst_type);
+      ExpectArrowCppStorageAppendEquals(src, expected);
+    }
+  }
+}
+
+#endif

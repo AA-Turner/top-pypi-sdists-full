@@ -70,6 +70,7 @@ from qtpy.QtWidgets import QApplication
 from qtpy.QtWidgets import QFrame
 from qtpy.QtWidgets import QGestureEvent
 from qtpy.QtWidgets import QGridLayout
+from qtpy.QtWidgets import QLayout
 from qtpy.QtWidgets import QMenuBar
 from qtpy.QtWidgets import QPinchGesture
 from qtpy.QtWidgets import QToolBar
@@ -83,6 +84,7 @@ from .dialog import FileDialog
 from .dialog import ScaleAxesDialog
 from .editor import Editor
 from .rwi import QVTKRenderWindowInteractor
+from .rwi import _device_size
 from .utils import _check_type
 from .utils import _create_menu_bar
 from .utils import _declared_gl_backend
@@ -195,9 +197,19 @@ class QtInteractor(QVTKRenderWindowInteractor, BasePlotter):
         If True, enable polygon smoothing
 
     auto_update :
-        Number of updates per second.  Useful for automatically
-        updating the render window when actors are change without
-        being automatically ``Modified``.
+        Number of times per second to re-render the scene on a timer,
+        whether or not anything changed. ``True`` means once per second.
+        Defaults to ``False`` (off): the scene re-renders when you call
+        PyVista methods such as ``add_mesh``, interact with the mouse, or
+        call ``render()``. Turn it on only if you change data in place
+        (for example ``mesh.points[:] = ...``) and do not want to call
+        ``render()`` yourself. Each timed render redraws the whole scene,
+        so the cost grows with window size and scene complexity, and with
+        software OpenGL (such as Mesa llvmpipe) it can use several CPU
+        cores while the window sits idle.
+
+        .. versionchanged:: 0.15
+           The default changed from ``5.0`` to ``False``.
 
     wflags : optional
         Qt window flags passed to the underlying ``QOpenGLWidget``.
@@ -222,7 +234,7 @@ class QtInteractor(QVTKRenderWindowInteractor, BasePlotter):
         line_smoothing: bool = False,  # noqa: FBT001, FBT002
         point_smoothing: bool = False,  # noqa: FBT001, FBT002
         polygon_smoothing: bool = False,  # noqa: FBT001, FBT002
-        auto_update: float | bool = 5.0,  # noqa: FBT001
+        auto_update: float | bool = False,  # noqa: FBT001, FBT002
         **kwargs: Any,  # noqa: ANN401
     ) -> None:
         """Initialize Qt interactor."""
@@ -545,7 +557,9 @@ class BackgroundPlotter(QtInteractor):
         Creates a `QApplication` if left as `None`.
 
     window_size :
-        Window size in pixels.  Defaults to ``[1024, 768]``
+        Size of the render area in pixels (the menu bar, toolbars and
+        margins are added around it). Defaults to the theme's
+        ``window_size``, ``[1024, 768]`` unless changed.
 
     off_screen :
         Renders off screen when True.  Useful for automated
@@ -587,11 +601,15 @@ class BackgroundPlotter(QtInteractor):
         If True, enable polygon smoothing
 
     auto_update : float, bool, optional
-        Number of updates per second.  Useful for automatically
-        updating the render window when actors are change without
-        being automatically ``Modified``.  If set to ``True``, the
-        window updates once per second; ``False`` or ``0`` disables
-        automatic updates.
+        Number of times per second to re-render the scene on a timer,
+        whether or not anything changed. Defaults to ``5.0``, so data
+        changed in place (for example ``mesh.points[:] = ...``) shows up
+        without calling ``render()``. ``True`` means once per second;
+        ``False`` or ``0`` turns the timer off. Each timed render redraws
+        the whole scene, so with large windows, complex scenes, or
+        software OpenGL (such as Mesa llvmpipe) the idle CPU cost can be
+        high. Pass ``auto_update=False`` and call ``render()`` after your
+        changes to avoid it.
 
     app_window_class : None, class, optional
         A subclass of MainWindow to use when creating the app window.
@@ -606,6 +624,8 @@ class BackgroundPlotter(QtInteractor):
     """
 
     ICON_TIME_STEP = 5.0
+    # app window size minus render area, measured by the window_size setter
+    _window_chrome: tuple[int, int] = (0, 0)
 
     def __init__(  # noqa: PLR0913, PLR0915
         self,
@@ -619,6 +639,7 @@ class BackgroundPlotter(QtInteractor):
         editor: bool = True,  # noqa: FBT001, FBT002
         update_app_icon: bool | None = None,  # noqa: FBT001
         app_window_class: type[MainWindow] | None = None,
+        auto_update: float | bool = 5.0,  # noqa: FBT001
         **kwargs: Any,  # noqa: ANN401
     ) -> None:
         """Initialize the qt plotter."""
@@ -681,7 +702,7 @@ class BackgroundPlotter(QtInteractor):
         self.frame.setFrameStyle(QFrame.Shape.NoFrame)
         vlayout = QVBoxLayout()
         LOG.debug("BackgroundPlotter init super")
-        super().__init__(parent=self.frame, off_screen=off_screen, **kwargs)
+        super().__init__(parent=self.frame, off_screen=off_screen, auto_update=auto_update, **kwargs)
         assert not self._closed  # noqa: S101
         vlayout.addWidget(self)
         self.frame.setLayout(vlayout)
@@ -852,29 +873,77 @@ class BackgroundPlotter(QtInteractor):
 
     @property
     def window_size(self) -> tuple[int, int]:
-        """Return the application window size."""
-        the_size = self.app_window.size()
-        return the_size.width(), the_size.height()
+        """
+        Return or set the render area size in logical pixels.
+
+        As with :class:`pyvista.Plotter`, this is the size of the rendered
+        scene (and of screenshots at a device pixel ratio of 1), not of the
+        application window: setting it grows the window around the render
+        area to make room for the menu bar, toolbars and margins.
+
+        .. versionchanged:: 0.15
+           This used to be the size of the whole application window.
+        """
+        if self.isVisible():
+            return self.width(), self.height()
+        # A hidden window only lays out its children when shown, so derive the
+        # render area from the window size and the chrome measured when the
+        # size was last set; this follows resizes of the hidden window.
+        extra_w, extra_h = self._window_chrome
+        return self.app_window.width() - extra_w, self.app_window.height() - extra_h
 
     @window_size.setter
     def window_size(self, window_size: tuple[int, int]) -> None:  # ty: ignore[incompatible-property-override]
-        """Set the render window size."""
-        self.app_window.setBaseSize(*window_size)
-        self.app_window.resize(*window_size)
+        """Set the render area size, resizing the window around it."""
+        width, height = (int(s) for s in window_size)
+        # The window chrome (menu bar, toolbars, layout margins) is whatever
+        # the layout gives the window beyond the render area. Activating the
+        # layouts settles it synchronously, even for a window not shown yet.
+        # It can depend on the window width (toolbars wrap), so re-measure
+        # after resizing and correct; one pass is normally enough. Always end
+        # with a layout at the final size, so that no child keeps a stale
+        # geometry (embedding code may move the widget into its own layout).
+        for _ in range(3):
+            self._activate_layouts()
+            extra_w = self.app_window.width() - self.width()
+            extra_h = self.app_window.height() - self.height()
+            self._window_chrome = (extra_w, extra_h)
+            if (self.width(), self.height()) == (width, height):
+                break
+            target = (width + extra_w, height + extra_h)
+            self.app_window.setBaseSize(*target)
+            self.app_window.resize(*target)
         # The FBO widget only syncs VTK's size to the widget in resizeGL,
         # which needs a realized widget, so seed the size for rendering APIs
         # (image/screenshot) used before the window is ever shown -- the old
         # native-window interactor created a correctly-sized window on demand.
-        # Once realized, resizeGL owns the size: pushing here would fight
-        # callers that size the window and the interactor independently (e.g.
-        # MNE's Brain sets the *interactor* to the requested size and grows
-        # the window around it).
+        # Once realized, resizeGL owns the size.
         if self._ctx is None:
             # Match resizeGL, which sizes VTK in device pixels.
             dpr = self.devicePixelRatioF()
             render_window = self.GetRenderWindow()
-            render_window.SetSize(*(max(1, round(s * dpr)) for s in window_size))
+            render_window.SetSize(*_device_size(width, height, dpr))
             render_window.SetDPI(round(72 * dpr))
+
+    def _activate_layouts(self) -> None:
+        """Lay out every widget from here up to the window now, not at the next event."""
+        chain = []
+        widget = self.parentWidget()
+        while widget is not None and all(widget is not w for w in chain):
+            chain.append(widget)
+            widget = widget.parentWidget()
+        # Top down: each layout sizes its children from its own widget's size,
+        # which the layout above it has to settle first.
+        for widget in reversed(chain):
+            layout = widget.layout()
+            # isinstance, not "is not None": PySide can hand back a stale
+            # wrapper that is not a QLayout
+            if isinstance(layout, QLayout):
+                # A hidden widget defers its resize event, which is what
+                # normally invalidates the layout, so activate() alone would
+                # keep the old geometry.
+                layout.invalidate()
+                layout.activate()
 
     def __del__(self) -> None:  # pragma: no cover
         """Delete the qt plotter."""

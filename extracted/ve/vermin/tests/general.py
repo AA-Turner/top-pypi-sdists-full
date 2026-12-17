@@ -811,6 +811,17 @@ c = 3
     sys.argv = [sys.argv[0]]
     self.assertEqual(ex.exception.code, 1)
 
+  def test_main_contextvar_annotation_meets_python38_target(self):
+    fp = ScopedTemporaryFile()
+    fp.writeln(b"import contextvars\ncontextvars.ContextVar[str]")
+    fp.close()
+    with self.assertRaises(SystemExit) as ex:
+      sys.argv = [sys.argv[0], "--eval-annotations", "--no-tips", "--processes=1",
+                  "-t=3.8-", fp.path()]
+      main()
+    sys.argv = [sys.argv[0]]
+    self.assertEqual(ex.exception.code, 0)
+
   def test_main_no_rules_hit_target_not_met_violations_mode(self):
     # Python file that doesn't hit any rules, even with targets, should exit successfully for
     # violations mode.
@@ -1113,7 +1124,7 @@ print('hello')     # print(expr) requires 2+ or 3+
     vermin.processor.mp.Pool = raise_pool
     try:
       (mins, incomp, unique_versions, backports, used_novermin, maybe_anns) = \
-        Processor().process([abspath("vermin")], self.config)
+        Processor().process([abspath("vermin")], self.config, processes=2)
     finally:
       vermin.processor.mp.Pool = orig
     self.assertEqual(mins, [(0, 0), (0, 0)])
@@ -1131,7 +1142,7 @@ print('hello')     # print(expr) requires 2+ or 3+
     vermin.processor.mp.Pool = raise_pool
     try:
       with self.assertRaises(RuntimeError):
-        Processor().process([abspath("vermin")], self.config)
+        Processor().process([abspath("vermin")], self.config, processes=2)
     finally:
       vermin.processor.mp.Pool = orig
 
@@ -1143,7 +1154,7 @@ print('hello')     # print(expr) requires 2+ or 3+
     vermin.processor.mp.Pool = lambda *_, **__: mock
     try:
       (mins, incomp, unique_versions, backports, used_novermin, maybe_anns) = \
-        Processor().process([abspath("vermin")], self.config)
+        Processor().process([abspath("vermin")], self.config, processes=2)
     finally:
       vermin.processor.mp.Pool = orig
     self.assertEqual(mins, [(0, 0), (0, 0)])
@@ -1161,7 +1172,7 @@ print('hello')     # print(expr) requires 2+ or 3+
     vermin.processor.mp.Pool = lambda *_, **__: mock
     try:
       with self.assertRaises(RuntimeError):
-        Processor().process([abspath("vermin")], self.config)
+        Processor().process([abspath("vermin")], self.config, processes=2)
     finally:
       vermin.processor.mp.Pool = orig
     self.assertTrue(mock.close_called)
@@ -1176,7 +1187,7 @@ print('hello')     # print(expr) requires 2+ or 3+
       raise RuntimeError(msg)
     vermin.detection.Pool = raise_pool
     try:
-      paths = detect_paths([abspath("vermin")], config=self.config)
+      paths = detect_paths([abspath("vermin")], config=self.config, processes=2)
     finally:
       vermin.detection.Pool = orig
     self.assertEmpty(paths)
@@ -1189,7 +1200,7 @@ print('hello')     # print(expr) requires 2+ or 3+
     vermin.detection.Pool = raise_pool
     try:
       with self.assertRaises(RuntimeError):
-        detect_paths([abspath("vermin")], config=self.config)
+        detect_paths([abspath("vermin")], config=self.config, processes=2)
     finally:
       vermin.detection.Pool = orig
 
@@ -1200,7 +1211,7 @@ print('hello')     # print(expr) requires 2+ or 3+
     mock = _MockPool(imap_raise=RuntimeError(msg))
     vermin.detection.Pool = lambda *_, **__: mock
     try:
-      paths = detect_paths([abspath("vermin")], config=self.config)
+      paths = detect_paths([abspath("vermin")], config=self.config, processes=2)
     finally:
       vermin.detection.Pool = orig
     self.assertEmpty(paths)
@@ -1213,7 +1224,7 @@ print('hello')     # print(expr) requires 2+ or 3+
     vermin.detection.Pool = lambda *_, **__: mock
     try:
       with self.assertRaises(RuntimeError):
-        detect_paths([abspath("vermin")], config=self.config)
+        detect_paths([abspath("vermin")], config=self.config, processes=2)
     finally:
       vermin.detection.Pool = orig
     self.assertTrue(mock.close_called)

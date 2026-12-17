@@ -1,4 +1,6 @@
 # -*- coding: utf-8 -*-
+# pyright: reportArgumentType=error, reportIndexIssue=error, reportOperatorIssue=error
+# pyright: reportGeneralTypeIssues=error, reportAttributeAccessIssue=error
 """
 Prepare PDF output and publish serialized PDFs to filesystem paths.
 
@@ -15,13 +17,9 @@ existing permission bits, and cleans up failed temporary writes.
 import os
 import stat
 from contextlib import suppress
-from functools import lru_cache
-from io import BytesIO
 from tempfile import NamedTemporaryFile
 from typing import Dict, Optional, cast
-from warnings import catch_warnings, filterwarnings
 
-from pikepdf import Pdf
 from pypdf import PdfWriter
 from pypdf.generic import (
     ArrayObject,
@@ -32,6 +30,7 @@ from pypdf.generic import (
     StreamObject,
 )
 
+from .cache import cached
 from .constants import (
     AP,
     AS,
@@ -50,7 +49,6 @@ from .constants import (
     MacRomanEncoding,
     N,
     Off,
-    Parent,
     Q,
     R,
     Resources,
@@ -62,13 +60,15 @@ from .constants import (
 )
 from .encryption import use_encryption
 from .errors import OutputOSError
-from .field_tree import is_widget_annotation, share_inline_objects
+from .field_graph import FieldGraph
+from .field_tree import share_inline_objects
 from .middleware.checkbox import Checkbox
 from .middleware.dropdown import Dropdown
 from .middleware.radio import Radio
 from .middleware.text import Text
 from .patterns import (
     check_field_flag,
+    decode_text_stream,
     get_field_rect,
     get_selected_option,
     get_text_field_style,
@@ -78,7 +78,17 @@ from .patterns import (
     parse_alignment,
     resolve_inherited_entry,
 )
-from .utils import get_array, get_dictionary, get_entry, is_appearance_dictionary
+from .pikepdf_adapter import generate_appearances
+from .pypdf_adapter import (
+    add_object,
+    edit_pdf,
+    field_writer,
+    get_array,
+    get_dictionary,
+    get_entry,
+    write_pdf,
+)
+from .utils import is_appearance_dictionary
 
 # the Python codecs of the font encodings qpdf draws generated appearances in;
 # it draws in ASCII with a font of any other encoding
@@ -130,7 +140,7 @@ def write_path(dest: str | bytes | os.PathLike, content: bytes) -> None:
                     os.unlink(temporary_path)
 
 
-@lru_cache(maxsize=8)
+@cached
 def appearance_streams_handler(pdf: bytes, generate_appearance_streams: bool) -> bytes:
     """
     Handles appearance streams and the /NeedAppearances flag for a PDF form.
@@ -141,12 +151,13 @@ def appearance_streams_handler(pdf: bytes, generate_appearance_streams: bool) ->
        adds a new one.
     2. Setting the /NeedAppearances flag in the AcroForm dictionary, which asks
        PDF viewers to generate appearance streams for form fields.
-    3. Optionally generating appearance streams explicitly using pikepdf if
-       `generate_appearance_streams` is True, then removing the ones that
-       `_remove_unsupported_appearances` describes, so PDF viewers draw those
-       fields instead.
+    3. Generating appearance streams with pikepdf if `generate_appearance_streams`
+       is True. `generate_appearances` restores the original values of
+       text streams and checkboxes without `/AP` after generation. Then
+       `_remove_unsupported_appearances` removes appearances that the generator
+       cannot draw correctly so PDF viewers draw those fields instead.
 
-    The result is cached using lru_cache for performance.
+    The result can be reused while caching is enabled.
 
     Args:
         pdf (bytes): The PDF file content as a bytes stream.
@@ -155,9 +166,9 @@ def appearance_streams_handler(pdf: bytes, generate_appearance_streams: bool) ->
     Returns:
         bytes: The modified PDF content as a bytes stream.
     """
-    writer = PdfWriter(BytesIO(pdf))
+    writer = edit_pdf(pdf)
 
-    root_object = writer._root_object  # type: ignore # noqa: SLF001 # # pylint: disable=W0212
+    root_object = writer.root_object
     if AcroForm in root_object and get_entry(root_object, AcroForm) is None:
         del root_object[AcroForm]
     acroform = get_dictionary(root_object, AcroForm)
@@ -166,24 +177,10 @@ def appearance_streams_handler(pdf: bytes, generate_appearance_streams: bool) ->
 
     writer.set_need_appearances_writer()
 
-    with BytesIO() as f:
-        writer.write(f)
-        f.seek(0)
-        result = f.read()
+    result = write_pdf(writer)
 
     if generate_appearance_streams:
-        with Pdf.open(BytesIO(result)) as f, catch_warnings():
-            filterwarnings(
-                "ignore", message=".*/AcroForm.*"
-            )  # handled by sync_acroform_fields
-
-            f.generate_appearance_streams()
-            with BytesIO() as r:
-                f.save(r, deterministic_id=True)
-                r.seek(0)
-                result = r.read()
-
-        result = _remove_unsupported_appearances(result)
+        result = _remove_unsupported_appearances(generate_appearances(result))
 
     return result
 
@@ -211,7 +208,7 @@ def _remove_unsupported_appearances(pdf: bytes) -> bytes:
         bytes: The PDF without those appearances, or `pdf` when no widget
             loses one.
     """
-    writer = PdfWriter(BytesIO(pdf))
+    writer = edit_pdf(pdf)
     acroform = get_dictionary(writer.root_object, AcroForm)
     removed = False
     for page in writer.pages:
@@ -228,10 +225,7 @@ def _remove_unsupported_appearances(pdf: bytes) -> bytes:
     if not removed:
         return pdf
 
-    with BytesIO() as f:
-        writer.write(f)
-        f.seek(0)
-        return f.read()
+    return write_pdf(writer)
 
 
 def _can_generator_draw(
@@ -281,6 +275,8 @@ def _can_generator_draw_value(
             text than its value, and True otherwise.
     """
     value = _resolve_entry(widget, V, None)
+    if _type is Text and isinstance(value, StreamObject):
+        value = decode_text_stream(value)
     if not isinstance(value, str):
         return True
     option = get_selected_option(widget) if _type is Dropdown else None
@@ -373,7 +369,9 @@ def sync_acroform_fields(
     PDF. An AcroForm dictionary is created when necessary, and null entries
     are treated as absent. The appearance (`/AP`) of every page widget is
     made valid, as `_repair_appearance` describes, such as by removing the
-    value string that earlier versions of PyPDFForm wrote. When no page has
+    value string that earlier versions of PyPDFForm wrote. A checkbox left
+    without an appearance gets its state from its own value, as
+    `_repair_checkbox_state` describes. When no page has
     a widget annotation, the original PDF stream is returned unchanged to
     avoid an unnecessary rewrite.
 
@@ -399,23 +397,27 @@ def sync_acroform_fields(
             original stream when no page has a widget annotation and there is
             no encryption, or `keep_unchanged` is True.
     """
-    writer = PdfWriter(BytesIO(pdf))
+    writer = field_writer(pdf)
     share_inline_objects(writer)
-    root = writer._root_object  # type: ignore # noqa: SLF001 # # pylint: disable=W0212
+    root = writer.root_object
 
     fields = ArrayObject([])
-    seen_fields = set()
-    for page in writer.pages:
-        for annot in get_array(page, Annots):
-            widget = annot.get_object()
-            if not is_widget_annotation(widget):
-                continue
-            _repair_appearance(writer, widget)
-            field_ref = _get_root_field_reference(annot)
-            field_key = _field_reference_key(field_ref)
-            if field_key not in seen_fields:
-                fields.append(field_ref)
-                seen_fields.add(field_key)
+    seen_fields: set[_FieldKey] = set()
+    graph = FieldGraph.discover(writer)
+    for occurrence in graph.widgets:
+        widget = occurrence.widget.obj
+        _repair_appearance(writer, widget)
+        if AP not in widget and AS in widget:
+            _repair_checkbox_state(widget)
+        # Inline references were shared above. In a cycle the first
+        # repeated field remains the catalog entry, as on earlier writes.
+        last = graph.last_in_lineage(occurrence.widget)
+        field = last if last.parent is None else graph.nodes[last.parent]
+        field_ref = cast(IndirectObject, field.obj.indirect_reference)
+        field_key = _field_reference_key(field_ref)
+        if field_key not in seen_fields:
+            fields.append(field_ref)
+            seen_fields.add(field_key)
 
     if seen_fields:
         acroform = get_dictionary(root, AcroForm)
@@ -433,10 +435,7 @@ def sync_acroform_fields(
 
     if encryption is not None:
         use_encryption(writer, encryption)
-    with BytesIO() as f:
-        writer.write(f)
-        f.seek(0)
-        return f.read()
+    return write_pdf(writer)
 
 
 def _repair_appearance(writer: PdfWriter, widget: DictionaryObject) -> None:
@@ -444,7 +443,8 @@ def _repair_appearance(writer: PdfWriter, widget: DictionaryObject) -> None:
     Makes the appearance (`/AP`) of a page widget valid.
 
     An appearance that isn't an appearance dictionary, such as the value
-    string that earlier versions of PyPDFForm wrote or a stream, is removed,
+    string that earlier versions of PyPDFForm wrote or a stream, is removed
+    (after recovering any checkbox state dictionary from a stream),
     and so is one whose normal appearance (`/N`) is missing or is neither a
     stream nor a dictionary or array of appearance states. When `/N` is a
     dictionary of states, each state must be a stream and the appearance
@@ -474,6 +474,15 @@ def _repair_appearance(writer: PdfWriter, widget: DictionaryObject) -> None:
     if AP not in widget:
         return
     appearance = widget[AP].get_object()
+    # A malformed stream can still hold the states that identify which
+    # widget displays its parent's value. Salvage those without stream data.
+    if (
+        isinstance(appearance, StreamObject)
+        and is_appearance_dictionary(get_entry(appearance, N))
+        and get_widget_type(widget) is Checkbox
+    ):
+        appearance = DictionaryObject({NameObject(N): appearance.raw_get(N)})
+        widget[NameObject(AP)] = appearance
     normal = get_entry(appearance, N) if is_appearance_dictionary(appearance) else None
     # pypdf's streams are dictionaries too, so a single appearance passes
     if not isinstance(normal, (DictionaryObject, ArrayObject)):
@@ -493,13 +502,36 @@ def _repair_appearance(writer: PdfWriter, widget: DictionaryObject) -> None:
         ):
             _repair_button_states(writer, widget, _type, normal, changes)
 
+    # A valid normal appearance above requires an appearance dictionary.
+    appearance = cast(DictionaryObject, appearance)
     for key in (R, D):
         entry = get_entry(appearance, key)
         if entry is not None and not _is_valid_states_entry(entry):
             changes[key] = _get_stream_states(entry)
 
     if changes:
-        _replace_appearance(widget, cast(DictionaryObject, appearance), changes)
+        _replace_appearance(widget, appearance, changes)
+
+
+def _repair_checkbox_state(widget: DictionaryObject) -> None:
+    """
+    Repairs an existing appearance state when a checkbox has no appearance.
+
+    Without states to choose from, only the widget's own named value can
+    identify its on state. An inherited value can belong to another widget.
+    As with a dictionary of states, `/Off` is always a valid selection.
+
+    Args:
+        widget (DictionaryObject): A widget with `/AS` and no `/AP`.
+    """
+    value = get_entry(widget, V)
+    state = get_entry(widget, AS)
+    if (
+        isinstance(value, NameObject)
+        and not (isinstance(state, NameObject) and state in (Off, value))
+        and get_widget_type(widget) is Checkbox
+    ):
+        widget[NameObject(AS)] = value
 
 
 def _repair_button_states(
@@ -762,7 +794,7 @@ def _create_empty_appearance(
         }
     )
 
-    return writer._add_object(stream)  # type: ignore # noqa: SLF001 # # pylint: disable=W0212
+    return add_object(writer, stream)
 
 
 def _get_stream_states(entry: object) -> Optional[DictionaryObject]:
@@ -789,54 +821,21 @@ def _get_stream_states(entry: object) -> Optional[DictionaryObject]:
     return states or None
 
 
-def _get_root_field_reference(annot):
-    """
-    Returns the top-level AcroForm field reference for an annotation.
-
-    Widget annotations can be leaf nodes under a parent field dictionary. The
-    catalog `/AcroForm/Fields` array must point at root fields rather than
-    child widgets, otherwise readers such as pypdf will not expose hierarchical
-    fields like radio groups via `get_fields`. The annotation and its parents
-    are expected to be referenced indirectly, as `share_inline_objects` makes
-    them.
-
-    Args:
-        annot: The widget annotation reference.
-
-    Returns:
-        IndirectObject: The top-level AcroForm field reference.
-    """
-    field = annot
-    field_object = field.get_object()
-    visited = set()
-
-    while (parent := get_dictionary(field_object, Parent)) is not None and id(
-        field_object
-    ) not in visited:
-        visited.add(id(field_object))
-        field = field_object.raw_get(Parent)
-        field_object = parent
-
-    return field
+_FieldKey = tuple[int, int] | tuple[int]
 
 
-def _field_reference_key(field_ref) -> tuple:
+def _field_reference_key(field_ref: IndirectObject | DictionaryObject) -> _FieldKey:
     """
     Returns a stable key for deduplicating root fields in one writer.
 
     Args:
-        field_ref: The field reference to identify.
+        field_ref (IndirectObject | DictionaryObject): A root reference or inline field.
 
     Returns:
-        tuple: A stable key for the field reference.
+        _FieldKey: Object number and generation, or the inline object's identity.
     """
     field_object = field_ref.get_object()
     indirect_reference = getattr(field_object, "indirect_reference", field_ref)
-    idnum = getattr(indirect_reference, "idnum", None)
-    generation = getattr(indirect_reference, "generation", None)
-
-    result = (id(field_object),)
-    if idnum is not None:
-        result = idnum, generation
-
-    return result
+    if isinstance(indirect_reference, IndirectObject):
+        return indirect_reference.idnum, indirect_reference.generation
+    return (id(field_object),)

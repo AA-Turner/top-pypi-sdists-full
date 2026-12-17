@@ -75,13 +75,14 @@ class DistillationRecorder(Recorder):
             step = self.tracker.get_step()
             split = "train" if getattr(trainer.model, "training", True) else "eval"
             call = self.tracker.take_call(split, step)
+            epoch = self.tracker.get_data_epoch()  # as the batch is drawn
             self._live = guard.call("a live sample", self._start_live, inputs, step, split, call) or LiveBatch()
             try:
                 output = score(inputs, *args, **kwargs)
             except BaseException as exc:
                 guard.call("a live sample", self._live.end_rest, exc)
                 raise
-            guard.call("a generation batch", self._record, inputs, step, split, call)
+            guard.call("a generation batch", self._record, inputs, step, split, call, epoch)
             guard.call("a live sample", self._live.end_rest)
             return output
 
@@ -113,7 +114,7 @@ class DistillationRecorder(Recorder):
                            "host": self.tracker.host})
         return self.tracker.start_live(starts)
 
-    def _record(self, inputs: Sequence[Any], step: int, split: str, call: int) -> None:
+    def _record(self, inputs: Sequence[Any], step: int, split: str, call: int, data_epoch: int | None = None) -> None:
         if self._generated is None or not self.tracker.is_recording():
             return
         prompt_ids, completion_ids, tool_masks = self._generated
@@ -140,6 +141,7 @@ class DistillationRecorder(Recorder):
                 "response_tokens": len(ids),
                 "finish_reason": "stop" if ids and ids[-1] in stops else "length",
                 "host": self.tracker.host,
+                "data_epoch": data_epoch,
             }
             if self._completions is not None and row < len(self._completions):
                 built = build_completion(self._completions[row])

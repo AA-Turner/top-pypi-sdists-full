@@ -25,7 +25,6 @@ from opentelemetry.semconv._incubating.attributes import (
 from opentelemetry.semconv._incubating.attributes import (
     server_attributes as ServerAttributes,
 )
-from opentelemetry.semconv._incubating.metrics import gen_ai_metrics
 from opentelemetry.util.genai.utils import is_experimental_mode
 
 from .test_utils import (
@@ -105,7 +104,7 @@ def test_embeddings_with_dimensions(
         (
             m
             for m in metric_data
-            if m.name == gen_ai_metrics.GEN_AI_CLIENT_OPERATION_DURATION
+            if m.name == "gen_ai.client.embeddings.duration"
         ),
         None,
     )
@@ -206,6 +205,11 @@ def test_embeddings_with_encoding_format(
     assert spans[0].attributes["gen_ai.request.encoding_formats"] == (
         encoding_format,
     )
+    assert (
+        GenAIAttributes.GEN_AI_EMBEDDINGS_DIMENSION_COUNT
+        in spans[0].attributes
+    )
+    assert isinstance(response.data[0].embedding, str)
 
 
 @pytest.mark.parametrize("not_given_value", [NOT_GIVEN, not_given])
@@ -284,7 +288,7 @@ def test_embeddings_bad_endpoint(
         (
             m
             for m in metric_data
-            if m.name == gen_ai_metrics.GEN_AI_CLIENT_OPERATION_DURATION
+            if m.name == "gen_ai.client.embeddings.duration"
         ),
         None,
     )
@@ -336,7 +340,7 @@ def test_embeddings_model_not_found(
         (
             m
             for m in metric_data
-            if m.name == gen_ai_metrics.GEN_AI_CLIENT_OPERATION_DURATION
+            if m.name == "gen_ai.client.embeddings.duration"
         ),
         None,
     )
@@ -386,7 +390,7 @@ def test_embeddings_token_metrics(
         (
             m
             for m in metric_data
-            if m.name == gen_ai_metrics.GEN_AI_CLIENT_OPERATION_DURATION
+            if m.name == "gen_ai.client.embeddings.duration"
         ),
         None,
     )
@@ -397,23 +401,13 @@ def test_embeddings_token_metrics(
         (
             m
             for m in metric_data
-            if m.name == gen_ai_metrics.GEN_AI_CLIENT_TOKEN_USAGE
+            if m.name == "gen_ai.client.embeddings.operation.input_tokens"
         ),
         None,
     )
     assert token_metric is not None
 
-    # Find the input token data point
-    input_token_point = None
-    for point in token_metric.data.data_points:
-        if (
-            point.attributes[GenAIAttributes.GEN_AI_TOKEN_TYPE]
-            == GenAIAttributes.GenAiTokenTypeValues.INPUT.value
-        ):
-            input_token_point = point
-            break
-
-    assert input_token_point is not None, "Input token metric not found"
+    (input_token_point,) = token_metric.data.data_points
 
     # Verify the token counts match what was reported in the response
     assert input_token_point.sum == response.usage.prompt_tokens

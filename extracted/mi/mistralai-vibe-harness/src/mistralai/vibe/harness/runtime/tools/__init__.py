@@ -1,5 +1,8 @@
 """Runtime built-in tool contracts, policy, and shared result mapping."""
 
+from typing import TYPE_CHECKING
+
+from .._lazy_exports import submodules_on_first_access as _submodules_on_first_access
 from .handler import BuiltinToolHandler
 from .models import (
     ToolExecutionFailed,
@@ -35,3 +38,8 @@ __all__ = [
     "build_background_process_tool_handlers",
     "build_tool_execution_failure",
 ]
+
+# A module `__getattr__` makes type checkers accept any imported name, so they do not see it.
+if not TYPE_CHECKING:
+    __getattr__ = _submodules_on_first_access(__name__)
+    del TYPE_CHECKING, _submodules_on_first_access

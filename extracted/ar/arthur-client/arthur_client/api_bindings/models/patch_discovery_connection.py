@@ -37,7 +37,8 @@ class PatchDiscoveryConnection(BaseModel):
     lookback_window_seconds: Optional[StrictInt] = None
     engine_ids: Optional[List[StrictStr]] = None
     vendors: Optional[Annotated[List[DiscoverySourceVendor], Field(min_length=1)]] = None
-    __properties: ClassVar[List[str]] = ["name", "is_enabled", "fields", "schedule_cron", "schedule_timezone", "lookback_window_seconds", "engine_ids", "vendors"]
+    adopt_discovery_source_ids: Optional[List[StrictStr]] = Field(default=None, description="Existing discovery sources of this platform to move under the connection, which keeps one source per vendor. The first of a vendor the connection has no source for keeps its ID, its configs and what it has found; its own copies of the fields the connection holds, credentials included, are deleted. Any other is merged into the connection's source of its vendor: what it found moves there, a record both hold becomes one, and the source is deleted. Each must be of a vendor the connection reads once this update is applied.")
+    __properties: ClassVar[List[str]] = ["name", "is_enabled", "fields", "schedule_cron", "schedule_timezone", "lookback_window_seconds", "engine_ids", "vendors", "adopt_discovery_source_ids"]
 
     model_config = ConfigDict(
         populate_by_name=True,
@@ -139,7 +140,8 @@ class PatchDiscoveryConnection(BaseModel):
             "schedule_timezone": obj.get("schedule_timezone"),
             "lookback_window_seconds": obj.get("lookback_window_seconds"),
             "engine_ids": obj.get("engine_ids"),
-            "vendors": obj.get("vendors")
+            "vendors": obj.get("vendors"),
+            "adopt_discovery_source_ids": obj.get("adopt_discovery_source_ids")
         })
         return _obj
 

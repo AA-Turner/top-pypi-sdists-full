@@ -21,9 +21,13 @@ from ...delivery.context import get_page_pin, set_page_pin
 class EpisodesView(StrEnum):
     """What to read. `list`: one step's episodes, the Episodes tab's list (`run`, `step` default latest, `split`,
     `group_by`, `order`; `filter`, `task`, `search`, `snapshot`, `sort`, `direction`, `then_by` as the page, never
-    with `order`). `step_tasks`: one step's task rows, the Episodes tab's own read, ranked by `filter` when given
+    with `order`); `step=all`: every step's, newest first (`split`, `filter`, `task`). `step_tasks`: one step's task rows, the Episodes tab's own read, ranked by `filter` when given
     (`run`, `step`, `split`, `filter`, `search`, `task_search`, `mixed_only`, `task`, `snapshot`, `sort`,
-    `direction`, `then_by`; `summary` is the whole step's). `episode`: one episode as an outline, each message cut to `text` characters (`run` and `episode` = its
+    `direction`, `then_by`; `summary` is the whole step's). `task_list`: one part's tasks over the whole run, worst
+    first (`run`, `split` train|eval the part, default train; `sort` worst|name|episodes|rate|scoredSteps,
+    `direction`, `search`, `filter` an outcome, `snapshot`): train worst = least learning signal, eval worst = last
+    validation failed. `task_history`: one task's rows per (step, writing) in a part, with data pass and time
+    (`run`, `task` its key, `split`, `snapshot`). `episode`: one episode as an outline, each message cut to `text` characters (`run` and `episode` = its
     key, with `epoch_of` a list row's, or `branch` = any of its branches; `snapshot` reads it as the list did). `failures`: why one step's rollouts failed (`run`,
     `step`, `split`). `verdict`: why a branch's rollout passed or failed (`branch`). `tokens`: a branch's per-token arrays (`branch`, `start`, `end`). `hardware`: where it ran (`branch`).
     `live`: the rollouts running now, slow, hung or abandoned, and what is failing (`run`, `state`,
@@ -38,6 +42,8 @@ class EpisodesView(StrEnum):
 
     LIST = "list"
     STEP_TASKS = "step_tasks"
+    TASK_LIST = "task_list"
+    TASK_HISTORY = "task_history"
     EPISODE = "episode"
     TOKENS = "tokens"
     HARDWARE = "hardware"
@@ -63,7 +69,7 @@ class EpisodesView(StrEnum):
 
 class EpisodesSort(StrEnum):
     """A sort column, the route's own name: list's are the episode table's (server `EPISODE_ORDER`), step_tasks'
-    the task ranking's (`EpisodeStepIndex.get_task_page`)."""
+    the task ranking's (`EpisodeStepIndex.get_task_page`), task_list's the run-wide list's (`EpisodeTaskSort`)."""
 
     EPISODE = "episode"
     TASK = "task"
@@ -84,6 +90,8 @@ class EpisodesSort(StrEnum):
     COUNT = "count"
     RATE = "rate"
     SCORED_STEPS = "scoredSteps"
+    WORST = "worst"
+    EPISODES = "episodes"
 
 
 class SortDirection(StrEnum):
@@ -93,9 +101,11 @@ class SortDirection(StrEnum):
 
 _TASK_SORTS = frozenset({EpisodesSort.MIXED, EpisodesSort.NAME, EpisodesSort.TASK, EpisodesSort.COUNT,
                          EpisodesSort.RATE, EpisodesSort.SCORED_STEPS})
+_TOTALS_SORTS = frozenset({EpisodesSort.WORST, EpisodesSort.NAME, EpisodesSort.EPISODES, EpisodesSort.RATE,
+                           EpisodesSort.SCORED_STEPS})
 #: The columns each view's route sorts by; any other is refused here, not by an opaque 422.
-SORTS = {EpisodesView.LIST: frozenset(EpisodesSort) - (_TASK_SORTS - {EpisodesSort.TASK}),
-         EpisodesView.STEP_TASKS: _TASK_SORTS}
+SORTS = {EpisodesView.LIST: frozenset(EpisodesSort) - (_TASK_SORTS - {EpisodesSort.TASK}) - _TOTALS_SORTS,
+         EpisodesView.STEP_TASKS: _TASK_SORTS, EpisodesView.TASK_LIST: _TOTALS_SORTS}
 
 
 @dataclass(frozen=True)
@@ -108,7 +118,8 @@ class EpisodesQuery:
     branch: str = ""
     rollout: str = ""
     task: str = ""
-    step: int | None = None
+    #: A step, or `ALL_STEPS` (view=list: every step, newest first).
+    step: int | str | None = None
     result: str = ""
     reward: float | None = None
     split: str = ""
@@ -171,9 +182,26 @@ def _get_default_sorts(view: EpisodesView, query: EpisodesQuery) -> set[str]:
     return {EpisodesSort.MIXED, *([EpisodesSort.COUNT] if query.filter else [])}
 
 
+#: `step` on view=list: every step's episodes, newest step first (the route's `step=all`).
+ALL_STEPS = "all"
+
+
+def _list_all_episodes(client: Any, query: EpisodesQuery) -> dict:
+    """Every step's episodes newest first, narrowed by `split`, `filter` and `task`; the route reads no other."""
+    if query.order not in ("", "recent") or query.group_by not in ("", "episode") or query.search or query.sort \
+            or query.direction or query.then_by:
+        raise ToolError("episodes view=list step=all lists episodes newest first, narrowed by `split`, `filter` and "
+                        "`task` only: drop `order`, `group_by`, `search` and the sort")
+    return _read_page(query, lambda snapshot: client.list_all_episodes(
+        query.run, split=query.split or None, filter_id=query.filter or None, task_key=query.task or None,
+        cursor=query.cursor, limit=query.limit, evidence_snapshot=snapshot))
+
+
 def _list_episodes(client: Any, query: EpisodesQuery) -> dict:
     """One step's episodes; `order` is refused beside a filter, task, search or sort, which the server reads in the
     page's own order."""
+    if query.step == ALL_STEPS:
+        return _list_all_episodes(client, query)
     if query.order and (query.filter or query.task or query.search or query.sort or query.direction or query.then_by):
         raise ToolError("episodes view=list cannot take `order` with `filter`, `task`, `search` or a sort: the server "
                         "lists them in the page's order; drop `order`")
@@ -263,6 +291,39 @@ def _get_coverage_source(query: EpisodesQuery) -> str | None:
     """`native_mixed` when the ranking sorts by `scoredSteps`, as the page asks, so archived steps count too."""
     columns = {query.sort, *(rule.partition(":")[0] for rule in query.then_by.split(",") if rule)}
     return "native_mixed" if EpisodesSort.SCORED_STEPS in columns else None
+
+
+#: The run-wide task reads' parts (`EpisodeTaskPart`) and outcomes (server `selection.OUTCOMES`).
+_PARTS = ("train", "eval")
+_OUTCOMES = ("passed", "failed", "no_verdict", "no_score")
+
+
+def _get_part(view: EpisodesView, query: EpisodesQuery) -> str:
+    part = query.split or "train"
+    if part not in _PARTS:
+        raise ToolError(f"episodes view={view.value} reads one part: `split` train (default) or eval, not `{part}`")
+    return part
+
+
+def _list_task_totals(client: Any, query: EpisodesQuery) -> dict:
+    """One part's tasks over the whole run (`/episode-task-totals`); `filter` is an outcome, `outcomes.<name>` as
+    step_tasks takes it, or the bare name."""
+    _check_sort(EpisodesView.TASK_LIST, query)
+    outcome = query.filter.removeprefix("outcomes.") or None
+    if outcome is not None and outcome not in _OUTCOMES:
+        raise ToolError(f"episodes view=task_list filters by an outcome, `outcomes.<name>` with name one of "
+                        f"{', '.join(_OUTCOMES)}; not `{query.filter}`")
+    sort = "scored_steps" if query.sort == EpisodesSort.SCORED_STEPS else query.sort or None
+    return _read_page(query, lambda snapshot: client.list_episode_task_totals(
+        query.run, part=_get_part(EpisodesView.TASK_LIST, query), sort=sort, direction=query.direction or None,
+        search=query.search or None, outcome=outcome, cursor=query.cursor, limit=query.limit,
+        evidence_snapshot=snapshot))  # fmt: skip
+
+
+def _read_task_history(client: Any, query: EpisodesQuery) -> dict:
+    """One task's `rows` per (step, writing) in a part, and its `points` (passed and failed per step)."""
+    return _read_page(query, lambda snapshot: client.get_episode_task_history(
+        query.run, query.task, evidence_snapshot=snapshot, part=_get_part(EpisodesView.TASK_HISTORY, query)))
 
 
 def _list_branches(client: Any, query: EpisodesQuery) -> dict:
@@ -694,22 +755,22 @@ _PAGE_READS = frozenset({EpisodesView.LIST, EpisodesView.STEP_TASKS, EpisodesVie
 #: `best_checkpoint` and `points` the run's: a page's `task` dropped there reads as that task's. A branch's own views
 #: name one branch, never a narrowed list.
 _TASK_READS = frozenset(EpisodesView) - {
-    EpisodesView.FAILURES, EpisodesView.BRANCHES, EpisodesView.LIVE, EpisodesView.CAPTURE, EpisodesView.WEIGHTS,
+    EpisodesView.TASK_LIST, EpisodesView.FAILURES, EpisodesView.BRANCHES, EpisodesView.LIVE, EpisodesView.CAPTURE, EpisodesView.WEIGHTS,
     EpisodesView.BEST_CHECKPOINT, EpisodesView.POINTS, EpisodesView.POINTS_CAPTURE}
 #: The Episodes page's own arguments (tool name, query field) and the views that read them. Any other view refuses
 #: one rather than answer unnarrowed (or, for `snapshot`, newer) rows as the page's. `list` takes `task_search` and
 #: `mixed_only` so the page's query copies whole: they narrow only the task rows, never its episodes.
 _PAGE_ARGUMENTS: tuple[tuple[str, str, frozenset[EpisodesView]], ...] = (
     ("task", "task", _TASK_READS),
-    ("filter", "filter", _PAGE_READS),
-    ("search", "search", _PAGE_READS),
+    ("filter", "filter", _PAGE_READS | {EpisodesView.TASK_LIST}),
+    ("search", "search", _PAGE_READS | {EpisodesView.TASK_LIST}),
     ("task_search", "task_search", _PAGE_READS),
     ("mixed_only", "show_mixed_only", _PAGE_READS),
-    ("sort", "sort", _PAGE_READS),
-    ("direction", "direction", _PAGE_READS),
+    ("sort", "sort", _PAGE_READS | {EpisodesView.TASK_LIST}),
+    ("direction", "direction", _PAGE_READS | {EpisodesView.TASK_LIST}),
     ("then_by", "then_by", _PAGE_READS),
     # verdict's route reads the branch as it is now and takes no snapshot.
-    ("snapshot", "snapshot", _PAGE_READS | {EpisodesView.EPISODE}),
+    ("snapshot", "snapshot", _PAGE_READS | {EpisodesView.TASK_LIST, EpisodesView.TASK_HISTORY}),
 )
 
 
@@ -723,9 +784,10 @@ def _check_page_arguments(view: EpisodesView, query: EpisodesQuery) -> None:
             raise ToolError(f"episodes view={view.value} cannot take `{name}`, which only view={readers} take; "
                             f"drop it" + (" and say the answer may be newer than the page" if name == "snapshot" else ""))
 
-#: The views whose route takes a smaller `limit` than the tool's 1,000 (`/episodes` and `/episode-tasks`, `le=500` in
+#: The views whose route takes a smaller `limit` than the tool's 1,000 (`/episodes`, `/episode-tasks` and
+#: `/episode-task-totals`, `le=500` in
 #: `app/runs/samples/router.py`): a larger one is read at the cap, with a note, never sent for a 422.
-_LIMITS = {EpisodesView.LIST: 500, EpisodesView.STEP_TASKS: 500}
+_LIMITS = {EpisodesView.LIST: 500, EpisodesView.STEP_TASKS: 500, EpisodesView.TASK_LIST: 500}
 
 
 def _cap_limit(view: EpisodesView, query: EpisodesQuery) -> tuple[EpisodesQuery, str | None]:
@@ -741,6 +803,8 @@ def _cap_limit(view: EpisodesView, query: EpisodesQuery) -> tuple[EpisodesQuery,
 READS: dict[EpisodesView, tuple[tuple[str, ...], Callable[[Any, EpisodesQuery], dict]]] = {
     EpisodesView.LIST: (("run",), _list_episodes),
     EpisodesView.STEP_TASKS: (("run",), _list_step_tasks),
+    EpisodesView.TASK_LIST: (("run",), _list_task_totals),
+    EpisodesView.TASK_HISTORY: (("run", "task"), _read_task_history),
     EpisodesView.EPISODE: (("run",), _read_episode),
     EpisodesView.TOKENS: (("branch",), lambda c, q: c.get_branch_tokens(q.branch, start=q.start, end=q.end)),
     EpisodesView.HARDWARE: (("branch",), lambda c, q: c.get_branch_hardware(q.branch)),
@@ -771,6 +835,26 @@ READS: dict[EpisodesView, tuple[tuple[str, ...], Callable[[Any, EpisodesQuery], 
 }
 
 
+#: Said beside a page read again from the start: a live run's next page restarts whenever rollouts landed since.
+_RESTARTED = ("`cursor`'s page could not be read: the run moved on since the page before (409; a live run does while "
+              "rollouts land), so this is the first page again, read now{snapshot} (without a `step`: the latest "
+              "step's). Rows already read may show again; to see more at once, read with a larger `limit` or narrow "
+              "by `step`, `split` or `filter`")
+
+
+def _read_restarting(read: Callable[[EpisodesQuery], dict], query: EpisodesQuery) -> dict:
+    """`read`; a next page whose run moved on (409: restart at the first page) is read once from the first page,
+    unpinned, and says so (`restart_note`), never failing the agent. A first page that 409s is the server's answer."""
+    try:
+        return read(query)
+    except errors.ConflictError:
+        if not query.cursor:
+            raise
+    answer = read(replace(query, cursor=None, snapshot=""))
+    answer["restart_note"] = _RESTARTED.format(snapshot=", not at the given `snapshot`" if query.snapshot else "")
+    return answer
+
+
 class EpisodesToolMixin:
     """Part of ResearchReadService: its methods run with `self` the ResearchReadService; compose() folds them into ResearchReadService."""
 
@@ -783,6 +867,9 @@ class EpisodesToolMixin:
         missing = [name for name in needed if getattr(query, name) in (None, "", [])]
         if missing:
             raise ToolError(f"episodes view={view.value} needs {' and '.join(f'`{name}`' for name in missing)}")
+        if isinstance(query.step, str) and (query.step != ALL_STEPS or view is not EpisodesView.LIST):
+            raise ToolError(f"`step` is a step number; `step=all` reads every step on view=list only, not "
+                            f"view={view.value}")
         if query.epoch_of and view is not EpisodesView.EPISODE:
             raise ToolError(f"`epoch_of` opens a list row's writing: use view=episode with `episode`, not "
                             f"view={view.value}")
@@ -796,7 +883,7 @@ class EpisodesToolMixin:
         _check_page_arguments(view, query)
         query, limit_note = _cap_limit(view, query)
         try:
-            answer = dict(read(self.source.client, query) or {})
+            answer = _read_restarting(lambda q: dict(read(self.source.client, q) or {}), query)
         except errors.NotFoundError as exc:
             if not errors.is_route_absent(exc):
                 raise

@@ -19,6 +19,7 @@ from ..models.callbacks import CallbackResult, EncryptedCallbackResult, TreeCall
 from ..models.common import (
     DEFAULT_INTERRUPT_REASON,
     AbsolutePath,
+    AppToolCallId,
     EventId,
     HistoryEntryId,
     OutputType,
@@ -929,7 +930,7 @@ class ToolCallParams(SessionModel):
     tool_name: Annotated[str, Field(min_length=1)]
     arguments: dict[str, JsonValue] = Field(default_factory=dict)
     # Names the call in the tool's logs and its server's request.
-    call_id: Annotated[str, Field(min_length=1)]
+    call_id: AppToolCallId
 
 
 class ToolCallResponse(SessionModel):

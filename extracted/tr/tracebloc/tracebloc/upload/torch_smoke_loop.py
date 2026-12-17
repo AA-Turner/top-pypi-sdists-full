@@ -26,6 +26,7 @@ from tracebloc.utils.constants import PYTORCH_FRAMEWORK, TRAINED_WEIGHTS_FILENAM
 from tracebloc.utils.device import light_validation_setup
 from tracebloc.utils.errors import format_exception
 from tracebloc.utils.model_params import get_model_parameters
+from tracebloc.validation.pytorch_checks import smoke_batches
 
 NOT_SUPPORTED_TEMPLATE = (
     "\nModel not support training on {category} dataset as there is error {error} "
@@ -125,9 +126,9 @@ class TorchSmokeLoop:
         optimizer: Any,
         step: Callable[[Any], Any],
     ) -> None:
-        """One pass: ``zero_grad`` → ``step(batch)`` (forward + loss) →
-        ``backward`` → ``optimizer.step`` per batch."""
-        for batch in batches:
+        """``zero_grad`` → ``step(batch)`` (forward + loss) → ``backward`` →
+        ``optimizer.step`` per batch, for at most ``smoke_batches``' few."""
+        for batch in smoke_batches(batches):
             optimizer.zero_grad()
             loss = step(batch)
             loss.backward()

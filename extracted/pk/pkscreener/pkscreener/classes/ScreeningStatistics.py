@@ -4740,7 +4740,62 @@ class ScreeningStatistics:
             saveDict['MA-Signal'] = saved[1] + f'RSI-MA-Sell'
             return True if (rsiKey == "RSIi") else (self.findRSICrossingMA(df, screenDict, saveDict,lookFor=lookFor, maLength=maLength, rsiKey="RSIi") or True)
         return False if (rsiKey == "RSIi") else (self.findRSICrossingMA(df, screenDict, saveDict,lookFor=lookFor, maLength=maLength, rsiKey="RSIi"))
-    
+
+    # Find price/RSI(14) divergence using swing highs/lows.
+    # Bullish: price makes a lower low while RSI makes a higher low (momentum fading on the downside).
+    # Bearish: price makes a higher high while RSI makes a lower high (momentum fading on the upside).
+    def findRSIDivergence(self, df, screenDict=None, saveDict=None, lookFor=3, lookback=14, rsiKey="RSI"):
+        if df is None or len(df) == 0:
+            return False
+        if rsiKey not in df.columns or "close" not in df.columns:
+            return False
+        data = df.copy()
+        data = data[::-1]  # oldest first, so swings read left-to-right in time
+        data = data.tail(lookback + 4)
+        if len(data) < 9:
+            return False
+        closes = data["close"].to_numpy()
+        rsis = data[rsiKey].to_numpy()
+        n = len(closes)
+        order = 2  # a bar must be the extreme within +/- `order` bars to count as a swing point
+
+        def swingIndices(values, findHigh):
+            indices = []
+            for i in range(order, n - order):
+                window = values[i - order:i + order + 1]
+                if (findHigh and values[i] == window.max()) or (not findHigh and values[i] == window.min()):
+                    indices.append(i)
+            return indices
+
+        foundBullish = False
+        foundBearish = False
+
+        if lookFor in [1, 3]:
+            lows = swingIndices(closes, findHigh=False)
+            if len(lows) >= 2:
+                i1, i2 = lows[-2], lows[-1]
+                if closes[i2] < closes[i1] and rsis[i2] > rsis[i1]:
+                    foundBullish = True
+                    if screenDict is not None and saveDict is not None:
+                        saved = self.findCurrentSavedValue(screenDict, saveDict, "Pattern")
+                        label = f"Bullish RSI({lookback}) Divergence"
+                        screenDict["Pattern"] = saved[0] + colorText.GREEN + label + colorText.END
+                        saveDict["Pattern"] = saved[1] + label
+
+        if lookFor in [2, 3]:
+            highs = swingIndices(closes, findHigh=True)
+            if len(highs) >= 2:
+                i1, i2 = highs[-2], highs[-1]
+                if closes[i2] > closes[i1] and rsis[i2] < rsis[i1]:
+                    foundBearish = True
+                    if screenDict is not None and saveDict is not None:
+                        saved = self.findCurrentSavedValue(screenDict, saveDict, "Pattern")
+                        label = f"Bearish RSI({lookback}) Divergence"
+                        screenDict["Pattern"] = saved[0] + colorText.FAIL + label + colorText.END
+                        saveDict["Pattern"] = saved[1] + label
+
+        return foundBullish or foundBearish
+
     def findRSRating(self, stock_rs_value=-1, index_rs_value=-1,df=None,screenDict={}, saveDict={}):
         if stock_rs_value <= 0:
             stock_rs_value = self.calc_relative_strength(df=df)
@@ -7697,17 +7752,33 @@ class ScreeningStatistics:
         data = df.copy()
         data = data.fillna(0)
         data = data.replace([np.inf, -np.inf], 0)
-        recent = data.head(1)
-        # Either the rolling volume of past 20 sessions or today's volume should be > min volume
-        hasMinimumVolume = (
-            recent["VolMA"].iloc[0] >= minVolume
-            or recent["volume"].iloc[0] >= minVolume
-        )
-        if recent["VolMA"].iloc[0] == 0:  # Handles Divide by 0 warning
+        volumes = pd.to_numeric(data["volume"], errors="coerce").fillna(0)
+        current_volume = float(volumes.iloc[0])
+
+        session_volumes = None
+        if isinstance(data.index, pd.DatetimeIndex) or (
+            not pd.api.types.is_numeric_dtype(data.index.dtype)
+            and pd.to_datetime(data.index, errors="coerce").notna().all()
+        ):
+            session_dates = pd.to_datetime(data.index, errors="coerce")
+            session_volumes = pd.Series(
+                volumes.to_numpy(),
+                index=session_dates.date
+            ).groupby(level=0, sort=False).sum()
+            current_volume = float(session_volumes.iloc[0])
+            previous_volumes = session_volumes.iloc[1:8]
+        else:
+            previous_volumes = volumes.iloc[1:8]
+
+        average_volume = float(previous_volumes.mean()) if not previous_volumes.empty else 0
+        hasMinimumVolume = current_volume >= minVolume or average_volume >= minVolume
+
+        if average_volume <= 0:
             saveDict["volume"] = 0  # "Unknown"
             screenDict["volume"] = 0
             return False, hasMinimumVolume
-        ratio = round(recent["volume"].iloc[0] / recent["VolMA"].iloc[0], 2)
+
+        ratio = round(current_volume / average_volume, 2)
         saveDict["volume"] = ratio
         if ratio >= volumeRatio and ratio != np.nan and (not math.isinf(ratio)):
             screenDict["volume"] = ratio

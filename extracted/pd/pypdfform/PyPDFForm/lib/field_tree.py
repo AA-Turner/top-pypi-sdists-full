@@ -13,11 +13,10 @@ page and the field tree refer to one object.
 import math
 import struct
 import sys
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
-from io import BytesIO
 from itertools import repeat
-from typing import Dict, List, NamedTuple, Optional, TypeGuard, cast
+from typing import Dict, List, NamedTuple, Optional, cast
 
 from pypdf import PdfReader, PdfWriter
 from pypdf.generic import (
@@ -51,22 +50,24 @@ from .constants import (
     Parent,
     Rect,
     S,
-    Subtype,
     T,
     Type,
     U,
-    Widget,
 )
 from .errors import UnsupportedFeatureValueError, field_label, naming_field
+from .field_graph import FieldGraph, is_widget_annotation
 from .patterns import get_widget_key
-from .utils import (
+from .pypdf_adapter import (
+    add_object,
+    edit_pdf,
     get_array,
     get_dictionary,
     get_entry,
-    get_version,
-    has_name,
-    set_version,
+    get_name,
+    read_pdf,
+    write_pdf,
 )
+from .utils import get_version, has_name, set_version
 
 
 def remove_widgets_by_keys(
@@ -113,42 +114,49 @@ def remove_widgets_by_keys(
         return pdf
 
     key_set = set(keys)
-    writer = PdfWriter(BytesIO(pdf))
+    writer = edit_pdf(pdf)
     acroform = get_dictionary(writer.root_object, AcroForm) or DictionaryObject()
-    names = _get_field_names(writer)
+    graph = FieldGraph.discover(writer)
+    names = _get_field_names(graph)
     actions = _find_actions(writer.root_object)
 
+    # Resolve every direct match before checking descendants. A child can
+    # precede its parent in /Annots, even on an earlier page.
     matched = {
         id(field): field
-        for field in _get_terminal_fields(acroform)
+        for field in _removal_candidates(graph)
         if get_widget_key(field, use_full_widget_name) in key_set
     }
+    # Validate the original links before editing either the catalog or pages.
+    # A chain ending on a node with a parent stopped at a cycle.
+    top_matches = []
+    for field in matched.values():
+        chain = list(graph.lineage(graph.nodes[id(field)]))
+        if chain[-1].parent is not None:
+            with naming_field(field_label(get_widget_key(field, use_full_widget_name))):
+                msg = "Cannot remove the field: the /Parent chain of the field has a cycle."
+                raise UnsupportedFeatureValueError(msg)
+        if not any(id(parent.obj) in matched for parent in chain[1:]):
+            top_matches.append(field)
 
+    removed = {
+        key
+        for key, node in graph.nodes.items()
+        if any(id(ancestor.obj) in matched for ancestor in graph.lineage(node))
+    }
     for page in writer.pages:
         annots = get_array(page, Annots)
-        page_annots = ArrayObject([])
-        for reference in annots:
-            annot = reference.get_object()
-            if is_widget_annotation(annot) and (
-                get_widget_key(annot, use_full_widget_name) in key_set
-                or _has_ancestor_in(annot, matched)
-            ):
-                matched.setdefault(id(annot), annot)
-            else:
-                page_annots.append(reference)
-
-        if len(page_annots) != len(annots):
-            page[NameObject(Annots)] = page_annots
-
-    # every match first, so that a cycle raises before anything is detached
-    for each in matched.values():
-        with naming_field(field_label(get_widget_key(each, use_full_widget_name))):
-            _check_parent_chain(each)
+        kept = ArrayObject(ref for ref in annots if id(ref.get_object()) not in removed)
+        if len(kept) != len(annots):
+            page[NameObject(Annots)] = kept
 
     detached = {}
-    for field in matched.values():
-        if not _has_ancestor_in(field, matched):
-            detached.update((id(each), each) for each in detach_field(writer, field))
+    for field in top_matches:
+        detached.update((id(each), each) for each in detach_field(writer, field))
+
+    # Some producers also list descendants as independent catalog roots.
+    roots = get_array(acroform, Fields)
+    roots[:] = [ref for ref in roots if id(ref.get_object()) not in removed]
 
     calculation_order = get_array(acroform, CO)
     if calculation_order:
@@ -160,19 +168,16 @@ def remove_widgets_by_keys(
         if not calculation_order:
             del acroform[CO]
 
-    _remove_action_targets(actions, detached, names - _get_field_names(writer))
+    _remove_action_targets(
+        actions, detached, names - _get_field_names(FieldGraph.discover(writer))
+    )
 
     if detached:
         # detached objects are still in the writer, and cloning the written
         # PDF copies only the objects reachable from its trailer
-        with BytesIO() as f:
-            writer.write(f)
-            writer = PdfWriter(BytesIO(f.getvalue()))
+        writer = edit_pdf(write_pdf(writer))
 
-    with BytesIO() as f:
-        writer.write(f)
-        f.seek(0)
-        return f.read()
+    return write_pdf(writer)
 
 
 def get_field_keys(pdf: bytes, use_full_widget_name: bool) -> set:
@@ -192,70 +197,29 @@ def get_field_keys(pdf: bytes, use_full_widget_name: bool) -> set:
     Returns:
         set: The keys of the terminal fields and page widgets.
     """
-    reader = PdfReader(BytesIO(pdf))
-    acroform = get_dictionary(reader.root_object, AcroForm) or DictionaryObject()
-    page_widgets = [
-        annot
-        for page in reader.pages
-        for annot in (each.get_object() for each in get_array(page, Annots))
-        if is_widget_annotation(annot)
-    ]
-
+    reader = read_pdf(pdf)
     return {
         get_widget_key(each, use_full_widget_name)
-        for each in _get_terminal_fields(acroform) + page_widgets
+        for each in _removal_candidates(FieldGraph.discover(reader))
     }
 
 
-def is_widget_annotation(obj: object) -> TypeGuard[DictionaryObject]:
-    """
-    Checks whether an object is a widget annotation dictionary.
-
-    The field tree and `sync_acroform_fields` both use it, so they treat the
-    same page annotations as widgets.
-
-    Args:
-        obj (object): A resolved object, such as a page annotation.
-
-    Returns:
-        bool: True if `obj` is a dictionary whose `/Subtype`, resolved as
-            `get_widget_type` resolves it, is `/Widget`.
-    """
-    return isinstance(obj, DictionaryObject) and get_entry(obj, Subtype) == Widget
-
-
-def _get_terminal_fields(acroform: DictionaryObject) -> List[DictionaryObject]:
-    """
-    Collects the terminal fields of an AcroForm field tree.
-
-    A terminal field has no `/Kids`, or only kids without a name, which are
-    its widget annotations; a null `/T` is absent, as `has_name` describes.
-    Other fields are walked into, and each object is visited once.
-
-    Args:
-        acroform (DictionaryObject): The AcroForm dictionary.
-
-    Returns:
-        List[DictionaryObject]: The terminal fields, in tree order.
-    """
-    result = []
-    stack = list(reversed(get_array(acroform, Fields)))
+def _removal_candidates(graph: FieldGraph) -> Iterator[DictionaryObject]:
+    """Yield terminal catalog fields followed by every page widget."""
+    stack = list(reversed(graph.roots))
     seen = set()
     while stack:
-        field = stack.pop().get_object()
-        if isinstance(field, DictionaryObject) and id(field) not in seen:
-            seen.add(id(field))
-            kids = get_array(field, Kids)
-            if any(
-                isinstance(kid.get_object(), DictionaryObject)
-                and has_name(kid.get_object())
-                for kid in kids
-            ):
-                stack.extend(reversed(kids))
-            else:
-                result.append(field)
-
-    return result
+        node = stack.pop()
+        if node in seen:
+            continue
+        seen.add(node)
+        children = [graph.nodes[key] for key in node.children]
+        if any(has_name(child.obj) for child in children):
+            stack.extend(reversed(children))
+        else:
+            yield node.obj
+    for occurrence in graph.widgets:
+        yield occurrence.widget.obj
 
 
 def _has_ancestor_in(
@@ -282,27 +246,6 @@ def _has_ancestor_in(
     return False
 
 
-def _check_parent_chain(obj: DictionaryObject) -> None:
-    """
-    Checks that the `/Parent` chain of a field or widget to remove has no cycle.
-
-    Args:
-        obj (DictionaryObject): A field or widget annotation.
-
-    Raises:
-        UnsupportedFeatureError: If the chain reaches an object a second
-            time. It is also a `ValueError`.
-    """
-    seen = set()
-    node: Optional[DictionaryObject] = obj
-    while node is not None:
-        if id(node) in seen:
-            msg = "Cannot remove the field: the /Parent chain of the field has a cycle."
-            raise UnsupportedFeatureValueError(msg)
-        seen.add(id(node))
-        node = get_dictionary(node, Parent)
-
-
 def _is_detached(obj: object, detached: Dict[int, DictionaryObject]) -> bool:
     """
     Checks whether an object or one of its ancestors was detached.
@@ -319,7 +262,7 @@ def _is_detached(obj: object, detached: Dict[int, DictionaryObject]) -> bool:
     )
 
 
-def _get_field_names(writer: PdfWriter) -> set:
+def _get_field_names(graph: FieldGraph) -> set:
     """
     Gets the fully qualified names of the fields in a PDF.
 
@@ -331,87 +274,34 @@ def _get_field_names(writer: PdfWriter) -> set:
     such as a null, is treated as absent. Each object is visited once.
 
     Args:
-        writer (PdfWriter): The PDF writer that owns the pages and field tree.
+        graph (FieldGraph): The fields before or after removal.
 
     Returns:
         set: The fully qualified names of the fields.
     """
-    acroform = get_dictionary(writer.root_object, AcroForm) or DictionaryObject()
     result = set()
-    stack = [(field, "") for field in get_array(acroform, Fields)]
+    stack = [(node, "") for node in graph.roots]
     seen = set()
     while stack:
-        reference, prefix = stack.pop()
-        node = reference.get_object()
-        if not isinstance(node, DictionaryObject) or id(node) in seen:
+        node, prefix = stack.pop()
+        if node in seen:
             continue
-        seen.add(id(node))
-        name = get_entry(node, T)
+        seen.add(node)
+        name = get_entry(node.obj, T)
         if isinstance(name, str):
             prefix = f"{prefix}.{name}" if prefix else str(name)
             result.add(prefix)
-        stack.extend((kid, prefix) for kid in get_array(node, Kids))
+        stack.extend((graph.nodes[key], prefix) for key in node.children)
 
-    for page in writer.pages:
-        for annot in get_array(page, Annots):
-            widget = annot.get_object()
-            if is_widget_annotation(widget) and (name := get_full_name(widget)):
-                result.add(name)
+    for occurrence in graph.widgets:
+        if name := get_full_name(occurrence.widget.obj):
+            result.add(name)
 
     return result
 
 
-def get_page_widgets(pages: Sequence) -> List[DictionaryObject]:
-    """
-    Gets the widget annotations of a PDF's pages.
-
-    Args:
-        pages (Sequence): The pages, such as a `PdfWriter`'s.
-
-    Returns:
-        List[DictionaryObject]: The annotations that `is_widget_annotation`
-            accepts, in page order.
-    """
-    return [
-        annot
-        for page in pages
-        for annot in (each.get_object() for each in get_array(page, Annots))
-        if is_widget_annotation(annot)
-    ]
-
-
-def get_fields(pdf: PdfReader | PdfWriter) -> List[DictionaryObject]:
-    """
-    Gets the fields and widgets of a PDF.
-
-    These are the fields in the AcroForm's `/Fields` and below them, and the
-    widgets on the pages and the fields above them, each once.
-
-    Args:
-        pdf (PdfReader | PdfWriter): The PDF.
-
-    Returns:
-        List[DictionaryObject]: The fields and widgets.
-    """
-    acroform = get_dictionary(pdf.root_object, AcroForm)
-    pending = list(get_array(acroform, Fields)) if acroform is not None else []
-    pending.extend(get_page_widgets(pdf.pages))
-
-    result: Dict[int, DictionaryObject] = {}
-    while pending:
-        obj = pending.pop().get_object()
-        if isinstance(obj, DictionaryObject) and id(obj) not in result:
-            result[id(obj)] = obj
-            pending.extend(get_array(obj, Kids))
-            parent = get_dictionary(obj, Parent)
-            if parent is not None:
-                pending.append(parent)
-
-    return list(result.values())
-
-
 @contextmanager
-def keep_action_targets(writer: PdfWriter) -> Iterator[None]:
+def keep_action_targets(writer: PdfWriter, graph: FieldGraph) -> Iterator[None]:
     """
     Keeps the form actions of a PDF acting on the same fields while its fields are renamed.
 
@@ -425,11 +315,12 @@ def keep_action_targets(writer: PdfWriter) -> Iterator[None]:
 
     Args:
         writer (PdfWriter): The PDF, whose fields the block renames.
+        graph (FieldGraph): Its fields before the rename.
 
     Yields:
         None: Control returns to the block.
     """
-    fields = [(field, get_full_name(field)) for field in get_fields(writer)]
+    fields = [(node.obj, get_full_name(node.obj)) for node in graph.nodes.values()]
     yield
 
     # an ordered dict for each old name, whose keys are its new names
@@ -478,21 +369,6 @@ def get_full_name(obj: DictionaryObject) -> str:
         node = get_dictionary(node, Parent)
 
     return ".".join(reversed(parts))
-
-
-def _get_action_type(action: DictionaryObject) -> Optional[NameObject]:
-    """
-    Gets the type of an action.
-
-    Args:
-        action (DictionaryObject): A dictionary in an action entry.
-
-    Returns:
-        Optional[NameObject]: Its resolved `/S` entry, or None when that is
-            missing or not a name, as in some structure attributes.
-    """
-    kind = get_entry(action, S)
-    return kind if isinstance(kind, NameObject) else None
 
 
 class _FormActions(NamedTuple):
@@ -604,7 +480,7 @@ def _list_actions(entries: list, chains: list) -> tuple[dict, list]:
     targets = []
     for action in actions.values():
         following[id(action)] = (action, _get_next(action))
-        key = NAMED_TARGETS.get(_get_action_type(action))
+        key = NAMED_TARGETS.get(get_name(action, S))
         if key is not None and key in action:
             value = action[key]
             targets.append(
@@ -782,7 +658,7 @@ def _remove_targets(
 
     flags = get_entry(action, Flags)
     if not remaining and (
-        _get_action_type(action) == Hide
+        get_name(action, S) == Hide
         or not (isinstance(flags, int) and flags & INCLUDE_EXCLUDE)
     ):
         return True
@@ -898,9 +774,7 @@ def _is_no_op(action: DictionaryObject) -> bool:
     """
     targets = get_entry(action, T)
     return (
-        _get_action_type(action) == Hide
-        and isinstance(targets, ArrayObject)
-        and not targets
+        get_name(action, S) == Hide and isinstance(targets, ArrayObject) and not targets
     )
 
 
@@ -969,11 +843,9 @@ def share_inline_fields(pdf: bytes, reader: PdfReader) -> bytes:
     if not _has_inline_fields(reader):
         return pdf
 
-    writer = PdfWriter(BytesIO(pdf))
+    writer = edit_pdf(pdf)
     share_inline_objects(writer)
-    with BytesIO() as f:
-        writer.write(f)
-        result = f.getvalue()
+    result = write_pdf(writer)
 
     return set_version(result, get_version(result), get_version(pdf))
 
@@ -1094,9 +966,7 @@ def _share_inline_widget(
         IndirectObject: The reused copy, or a new indirect object.
     """
     container, copy = finder.find_widget_copy(widget, page)
-    reference = (
-        copy if copy is not None else writer._add_object(widget)  # type: ignore[attr-defined] # noqa: SLF001 # pylint: disable=W0212
-    )
+    reference = copy if copy is not None else add_object(writer, widget)
     finder.claim(reference)
     if copy is None:
         finder.append(container, reference)
@@ -1154,7 +1024,7 @@ def _share_inline_parent(
     """
     container, copy = finder.find_parent_copy(parent, child)
     if copy is None:
-        reference = writer._add_object(parent)  # type: ignore[attr-defined] # noqa: SLF001 # pylint: disable=W0212
+        reference = add_object(writer, parent)
         finder.append(container, reference)
         return reference
 

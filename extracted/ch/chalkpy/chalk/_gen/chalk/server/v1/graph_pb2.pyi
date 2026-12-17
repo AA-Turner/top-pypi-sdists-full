@@ -4,6 +4,7 @@ from chalk._gen.chalk.artifacts.v1 import export_pb2 as _export_pb2
 from chalk._gen.chalk.auth.v1 import permissions_pb2 as _permissions_pb2
 from chalk._gen.chalk.common.v1 import chalk_error_pb2 as _chalk_error_pb2
 from chalk._gen.chalk.graph.v1 import graph_pb2 as _graph_pb2
+from chalk._gen.chalk.graph.v1 import bloom_filters_pb2 as _bloom_filters_pb2
 from chalk._gen.chalk.graph.v1 import source_file_reference_pb2 as _source_file_reference_pb2
 from chalk._gen.chalk.graph.v1 import sql_resolver_retry_policy_pb2 as _sql_resolver_retry_policy_pb2
 from chalk._gen.chalk.utils.v1 import large_pb2 as _large_pb2

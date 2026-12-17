@@ -3,8 +3,8 @@ import threading
 from typing import TYPE_CHECKING
 
 from pyvex.errors import LiftingException
-from pyvex.native import ffi, pvc
-from pyvex.types import CLiftSource, LibvexArch
+from pyvex.native import pvc
+from pyvex.types import LibvexArch
 
 from .lift_function import Lifter
 
@@ -49,21 +49,17 @@ class LibVEXLifter(Lifter):
 
     @staticmethod
     def get_vex_log():
-        return bytes(ffi.buffer(pvc.msg_buffer, pvc.msg_current_size)).decode() if pvc.msg_buffer != ffi.NULL else None
+        log_bytes = pvc.get_log()
+        return log_bytes.decode() if log_bytes is not None else None
 
     def _lift(self):
         if TYPE_CHECKING:
             assert isinstance(self.irsb.arch, LibvexArch)
-            assert isinstance(self.data, CLiftSource)
-        arch_vex_archinfo = self.vex_archinfo if self.vex_archinfo is not None else self.irsb.arch.vex_archinfo
-        # Do not mutate the (possibly shared) arch object: libvex needs an explicit NULL for the cache pointer, so hand
-        # it a copy with that field filled in instead.
-        vex_archinfo = dict(arch_vex_archinfo)
-        vex_archinfo["hwcache_info"] = {**arch_vex_archinfo["hwcache_info"], "caches": ffi.NULL}
+        vex_archinfo = self.vex_archinfo if self.vex_archinfo is not None else self.irsb.arch.vex_archinfo
         try:
             _libvex_lock.acquire()
 
-            pvc.log_level = log.getEffectiveLevel()
+            pvc.set_log_level(log.getEffectiveLevel())
             vex_arch = getattr(pvc, self.irsb.arch.vex_arch, None)
             assert vex_arch is not None
 
@@ -92,7 +88,8 @@ class LibVEXLifter(Lifter):
             lift_r = pvc.vex_lift(
                 vex_arch,
                 vex_archinfo,
-                self.data + self.bytes_offset,
+                self.data,
+                self.bytes_offset,
                 self.irsb.addr,
                 max_inst,
                 max_bytes,
@@ -104,10 +101,9 @@ class LibVEXLifter(Lifter):
                 1 if self.load_from_ro_regions else 0,
                 1 if self.const_prop else 0,
                 px_control,
-                self.bytes_offset,
             )
             log_str = self.get_vex_log()
-            if lift_r == ffi.NULL:
+            if lift_r is None:
                 raise LiftingException("libvex: unknown error" if log_str is None else log_str)
             else:
                 if log_str is not None:

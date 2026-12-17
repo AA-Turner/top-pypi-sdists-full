@@ -33,6 +33,17 @@ class EpisodesMixin:
         query = {name: value for name, value in values if value is not None}
         return self.transport.get(f"/v1/runs/{_quote(run_id)}/episodes", params=query or None)
 
+    def list_all_episodes(self, run_id: str, *, split: str | None = None, filter_id: str | None = None,
+                          task_key: str | None = None, cursor: str | None = None, limit: int | None = None,
+                          evidence_snapshot: str | None = None) -> dict:  # fmt: skip
+        """`GET /v1/runs/{id}/episodes?step=all`: every step's episodes, newest step first and newest first inside a
+        step (`EpisodeList`, each row naming its `step`), narrowed by ``split``, ``filter_id`` and ``task_key``. A page
+        reads at most 16 steps, so a rare filter can answer few rows and a `next_cursor`: pass it back."""
+        values = (("split", split), ("filter_id", filter_id), ("task_key", task_key), ("cursor", cursor),
+                  ("limit", limit), ("evidence_snapshot", evidence_snapshot))
+        query = {"step": "all", "order": "recent", **{name: value for name, value in values if value is not None}}
+        return self.transport.get(f"/v1/runs/{_quote(run_id)}/episodes", params=query)
+
     def list_episode_tasks(self, run_id: str, *, step: int | None = None, split: str | None = None,
                            cursor: str | None = None, limit: int | None = None, search: str | None = None,
                            sort: str | None = None, direction: str | None = None, show_mixed_only: bool | None = None,
@@ -59,12 +70,30 @@ class EpisodesMixin:
         query = {k: v for k, v in pairs if v is not None}
         return self.transport.get(f"/v1/runs/{_quote(run_id)}/episode-rewards", params=query or None)
 
-    def get_episode_task_history(self, run_id: str, task_key: str, *, evidence_snapshot: str | None = None) -> dict:
-        """Passed and failed episode counts at every recorded step for one task."""
+    def get_episode_task_history(self, run_id: str, task_key: str, *, evidence_snapshot: str | None = None,
+                                 part: str | None = None) -> dict:
+        """Passed and failed episode counts at every recorded step for one task. ``part`` (train or eval) adds
+        `rows`: one per (step, writing) with its data pass, time (`time_source`: server or producer, never mixed),
+        outcome counts, rewards and learning signal."""
         query = {"task_key": task_key}
         if evidence_snapshot is not None:
             query["evidence_snapshot"] = evidence_snapshot
+        if part is not None:
+            query["part"] = part
         return self.transport.get(f"/v1/runs/{_quote(run_id)}/episode-task-history", params=query)
+
+    def list_episode_task_totals(self, run_id: str, *, part: str | None = None, sort: str | None = None,
+                                 direction: str | None = None, search: str | None = None, outcome: str | None = None,
+                                 cursor: str | None = None, limit: int | None = None,
+                                 evidence_snapshot: str | None = None) -> dict:  # fmt: skip
+        """`GET /v1/runs/{id}/episode-task-totals`: one part's (train or eval) tasks over the whole run
+        (`EpisodeTaskTotals`), worst first by default: train by least learning signal, eval by last validation
+        failed. ``sort``: worst, name, episodes, rate or scored_steps; ``direction`` descending flips it; pass back
+        `next_cursor`."""
+        values = (("part", part), ("sort", sort), ("direction", direction), ("search", search), ("outcome", outcome),
+                  ("cursor", cursor), ("limit", limit), ("evidence_snapshot", evidence_snapshot))
+        query = {name: value for name, value in values if value is not None}
+        return self.transport.get(f"/v1/runs/{_quote(run_id)}/episode-task-totals", params=query or None)
 
     def get_episode_task_coverage(self, run_id: str, *, evidence_snapshot: str | None = None) -> dict:
         """The recorded steps and the steps where each task received a grade."""

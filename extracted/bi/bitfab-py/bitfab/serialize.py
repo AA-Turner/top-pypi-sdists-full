@@ -307,6 +307,7 @@ _MAX_SAFE_DEPTH = 16
 _SHALLOW_OBJECT_DEPTH = 4
 _DEFAULT_GETSTATE = getattr(object, "__getstate__", None)
 _FLAT_SCALAR_TYPES = frozenset({int, float, bool, type(None)})
+_ONLY_STRINGS = frozenset({str})
 _MAX_SKIPPED_PER_BUDGET_BYTE = 3
 
 
@@ -567,6 +568,85 @@ def exceeds_readable_budget(values: Iterable[Any], budget: int) -> bool:
     except Exception:
         return False
     return total > budget
+
+
+@dataclasses.dataclass(frozen=True)
+class PlainJson:
+    nodes: int
+    too_large: bool
+
+
+class _NotPlainJson(Exception):
+    pass
+
+
+class _OverBudget(Exception):
+    pass
+
+
+def plain_json_shape(values: list[Any], budget: int) -> PlainJson | None:
+    total = 0
+    nodes = len(values)
+    seen: set[int] = set()
+
+    def visit_dict(node: dict[Any, Any], depth: int) -> None:
+        nonlocal total
+        for key, item in node.items():
+            if type(key) is not str:
+                raise _NotPlainJson
+            total += len(key) + 3
+            if type(item) is str:
+                total += len(item) + 2
+            else:
+                visit(item, depth + 1)
+
+    def visit_list(node: list[Any], depth: int) -> None:
+        nonlocal total
+        separators = max(len(node) - 1, 0)
+        if separators + len(node) > budget - total:
+            raise _OverBudget
+        total += separators
+        kinds = set(map(type, node))
+        if kinds == _ONLY_STRINGS:
+            total += sum(map(len, node)) + 2 * len(node)
+        elif kinds <= _FLAT_SCALAR_TYPES:
+            if float in kinds and not all(map(math.isfinite, node)):
+                raise _NotPlainJson
+            total += len(node)
+        else:
+            for item in node:
+                visit(item, depth + 1)
+
+    def visit(node: Any, depth: int) -> None:
+        nonlocal total, nodes
+        kind = type(node)
+        if kind is dict or kind is list:
+            if total > budget:
+                raise _OverBudget
+            if depth >= _MAX_SAFE_DEPTH or id(node) in seen:
+                raise _NotPlainJson
+            seen.add(id(node))
+            nodes += len(node)
+            total += 2
+            if kind is dict:
+                visit_dict(node, depth)
+            else:
+                visit_list(node, depth)
+        elif kind is str:
+            total += len(node) + 2
+        elif kind in _FLAT_SCALAR_TYPES and (kind is not float or math.isfinite(node)):
+            total += 1
+        else:
+            raise _NotPlainJson
+
+    try:
+        for value in values:
+            visit(value, 0)
+    except _OverBudget:
+        return PlainJson(nodes, too_large=True)
+    except Exception:
+        return None
+    return PlainJson(nodes, too_large=total > budget)
 
 
 def _describe_value(value: Any) -> str:

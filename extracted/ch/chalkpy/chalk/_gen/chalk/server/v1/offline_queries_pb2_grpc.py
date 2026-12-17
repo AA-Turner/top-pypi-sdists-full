@@ -111,6 +111,11 @@ class OfflineQueryMetadataServiceStub(object):
             request_serializer=chalk_dot_server_dot_v1_dot_offline__queries__pb2.ListOfflineQueryNamesRequest.SerializeToString,
             response_deserializer=chalk_dot_server_dot_v1_dot_offline__queries__pb2.ListOfflineQueryNamesResponse.FromString,
         )
+        self.GetOfflineQueryUtilizationOverview = channel.unary_unary(
+            "/chalk.server.v1.OfflineQueryMetadataService/GetOfflineQueryUtilizationOverview",
+            request_serializer=chalk_dot_server_dot_v1_dot_offline__queries__pb2.GetOfflineQueryUtilizationOverviewRequest.SerializeToString,
+            response_deserializer=chalk_dot_server_dot_v1_dot_offline__queries__pb2.GetOfflineQueryUtilizationOverviewResponse.FromString,
+        )
 
 
 class OfflineQueryMetadataServiceServicer(object):
@@ -230,6 +235,12 @@ class OfflineQueryMetadataServiceServicer(object):
         context.set_details("Method not implemented!")
         raise NotImplementedError("Method not implemented!")
 
+    def GetOfflineQueryUtilizationOverview(self, request, context):
+        """CPU and memory utilization of the offline queries created in a window, rolled up by resource group, query name and day."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details("Method not implemented!")
+        raise NotImplementedError("Method not implemented!")
+
 
 def add_OfflineQueryMetadataServiceServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -327,6 +338,11 @@ def add_OfflineQueryMetadataServiceServicer_to_server(servicer, server):
             servicer.ListOfflineQueryNames,
             request_deserializer=chalk_dot_server_dot_v1_dot_offline__queries__pb2.ListOfflineQueryNamesRequest.FromString,
             response_serializer=chalk_dot_server_dot_v1_dot_offline__queries__pb2.ListOfflineQueryNamesResponse.SerializeToString,
+        ),
+        "GetOfflineQueryUtilizationOverview": grpc.unary_unary_rpc_method_handler(
+            servicer.GetOfflineQueryUtilizationOverview,
+            request_deserializer=chalk_dot_server_dot_v1_dot_offline__queries__pb2.GetOfflineQueryUtilizationOverviewRequest.FromString,
+            response_serializer=chalk_dot_server_dot_v1_dot_offline__queries__pb2.GetOfflineQueryUtilizationOverviewResponse.SerializeToString,
         ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -880,6 +896,35 @@ class OfflineQueryMetadataService(object):
             "/chalk.server.v1.OfflineQueryMetadataService/ListOfflineQueryNames",
             chalk_dot_server_dot_v1_dot_offline__queries__pb2.ListOfflineQueryNamesRequest.SerializeToString,
             chalk_dot_server_dot_v1_dot_offline__queries__pb2.ListOfflineQueryNamesResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+        )
+
+    @staticmethod
+    def GetOfflineQueryUtilizationOverview(
+        request,
+        target,
+        options=(),
+        channel_credentials=None,
+        call_credentials=None,
+        insecure=False,
+        compression=None,
+        wait_for_ready=None,
+        timeout=None,
+        metadata=None,
+    ):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            "/chalk.server.v1.OfflineQueryMetadataService/GetOfflineQueryUtilizationOverview",
+            chalk_dot_server_dot_v1_dot_offline__queries__pb2.GetOfflineQueryUtilizationOverviewRequest.SerializeToString,
+            chalk_dot_server_dot_v1_dot_offline__queries__pb2.GetOfflineQueryUtilizationOverviewResponse.FromString,
             options,
             channel_credentials,
             insecure,

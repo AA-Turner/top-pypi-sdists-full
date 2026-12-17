@@ -274,8 +274,35 @@ class PyArrowToPolarsConverter:
 
     @staticmethod
     def _source_type_of_extension_type(dtype: pa.DataType) -> pa.DataType:
-        if isinstance(dtype, pa.ExtensionType):
-            return dtype.storage_type
+        # Unwrap storage recursively because extension storage can itself contain extension leaves.
+        if isinstance(dtype, pa.BaseExtensionType):
+            return PyArrowToPolarsConverter._source_type_of_extension_type(dtype.storage_type)
+        if pa.types.is_struct(dtype):
+            return pa.struct(
+                [
+                    field.with_type(PyArrowToPolarsConverter._source_type_of_extension_type(field.type))
+                    for field in dtype
+                ]
+            )
+        if pa.types.is_list(dtype):
+            return pa.list_(
+                dtype.value_field.with_type(PyArrowToPolarsConverter._source_type_of_extension_type(dtype.value_type))
+            )
+        if pa.types.is_large_list(dtype):
+            return pa.large_list(
+                dtype.value_field.with_type(PyArrowToPolarsConverter._source_type_of_extension_type(dtype.value_type))
+            )
+        if pa.types.is_fixed_size_list(dtype):
+            return pa.list_(
+                dtype.value_field.with_type(PyArrowToPolarsConverter._source_type_of_extension_type(dtype.value_type)),
+                dtype.list_size,
+            )
+        if pa.types.is_map(dtype):
+            return pa.map_(
+                dtype.key_field.with_type(PyArrowToPolarsConverter._source_type_of_extension_type(dtype.key_type)),
+                dtype.item_field.with_type(PyArrowToPolarsConverter._source_type_of_extension_type(dtype.item_type)),
+                keys_sorted=dtype.keys_sorted,
+            )
         return dtype
 
     @staticmethod

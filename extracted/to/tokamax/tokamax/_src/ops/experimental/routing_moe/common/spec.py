@@ -12,7 +12,6 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 # ==============================================================================
-
 """Static specifications of materialized kernel inputs and outputs.
 
 A spec describes the concrete shape, dtype, and layout of a tensor and is
@@ -31,6 +30,8 @@ class SubchannelQuantSpec:
   """Contiguous blocks of `block_size` elements share a scale."""
 
   block_size: int
+  # Set to True when scale value is replicated along lane dimension.
+  is_replicated_scale: bool
 
   def __post_init__(self) -> None:
     if self.block_size <= 0:
@@ -124,59 +125,75 @@ class BlockScaledQuantSpec:
 type WeightQuantSpec = SubchannelQuantSpec | BlockScaledQuantSpec
 
 
+def _cdiv(a: int, b: int) -> int:
+  return (a + b - 1) // b
+
+
 @dataclass_util.require_no_default
 @dataclasses.dataclass(frozen=True)
 class ActivationSpec:
   """Static shape, dtype, and quantization spec of a compact activation."""
 
   row_size: int
-  # Logical column size. Physical column size is `col_size + quant_col_size`.
+  # Logical column size. Physical compact storage rounds this up to
+  # `padded_col_size` before appending `quant_col_size`.
   col_size: int
   dtype: jnp.dtype
   quant: QuantSpec | None
 
   def __post_init__(self) -> None:
     match self.quant:
-      case None:
+      case None | SubchannelQuantSpec():
         return
-      case SubchannelQuantSpec(block_size=block_size):
-        if self.col_size % block_size != 0:
-          raise ValueError(
-              f"quant block_size ({block_size}) must divide col_size"
-              f" ({self.col_size})."
-          )
       case LaneStridedQuantSpec(block_col_size=block_col_size):
         if self.col_size % block_col_size != 0:
           raise ValueError(
               f"quant block_col_size ({block_col_size}) must divide col_size"
               f" ({self.col_size})."
           )
+        chunk_cols = layout_util.get_packing(self.dtype) * 128
+        if block_col_size != self.col_size and block_col_size % chunk_cols != 0:
+          raise ValueError(
+              f"quant block_col_size ({block_col_size}) must be a multiple of"
+              f" compact chunk width ({chunk_cols})."
+          )
+      case _:
+        raise NotImplementedError(f"Not supported QuantSpec {self.quant}.")
 
   @property
   def quant_col_size(self) -> int:
     """Extra physical column width in dtype elements for embedded scales."""
+    lanes = 128
     match self.quant:
       case None:
         return 0
-      case SubchannelQuantSpec():
-        raise NotImplementedError(
-            "Only LaneStridedQuantSpec is supported for compact activations."
-        )
+      case SubchannelQuantSpec(block_size=block_size):
+        # Each lane in a scale chunk holds one block's f32 scale.
+        num_blocks = _cdiv(self.col_size, block_size)
+        num_scale_chunks = _cdiv(num_blocks, lanes)
+        return num_scale_chunks * lanes * layout_util.get_packing(self.dtype)
       case LaneStridedQuantSpec(block_col_size=block_col_size):
-        if block_col_size != self.col_size:
-          raise NotImplementedError(
-              "Sub-row LaneStridedQuantSpec is not supported yet."
-          )
-        lanes = 128
-        return lanes * layout_util.get_packing(self.dtype)
+        num_blocks = self.col_size // block_col_size
+        return num_blocks * lanes * layout_util.get_packing(self.dtype)
+      case _:
+        raise NotImplementedError(f"Not supported QuantSpec {self.quant}.")
 
   @property
   def num_logical_chunks(self) -> int:
     return self.logical_compact_shape[1]
 
   @property
+  def num_scale_chunks(self) -> int:
+    return self.num_physical_chunks - self.num_logical_chunks
+
+  @property
   def num_physical_chunks(self) -> int:
     return self.physical_compact_shape[1]
+
+  @property
+  def padded_col_size(self) -> int:
+    """Logical column width padded up to a whole compact chunk."""
+    return layout_util.to_large_shape(self.logical_compact_shape)[1]
 
   @property
   def logical_compact_shape(self) -> tuple[int, int, int, int]:
@@ -187,7 +204,7 @@ class ActivationSpec:
   @property
   def physical_compact_shape(self) -> tuple[int, int, int, int]:
     return layout_util.to_compact_shape(
-        (self.row_size, self.col_size + self.quant_col_size), self.dtype
+        (self.row_size, self.padded_col_size + self.quant_col_size), self.dtype
     )
 
   @property
@@ -265,11 +282,47 @@ class WeightSpec:
     return (self.group_size, 1, self.out_size)
 
 
+type AxisSpec = str | tuple[str, ...] | None
+
+
+def normalize_axis(axis: AxisSpec) -> tuple[str, ...]:
+  """Normalizes an axis spec to a flat, duplicate-free tuple of axis names."""
+  if axis is None:
+    return ()
+  if isinstance(axis, str):
+    return (axis,)
+  if isinstance(axis, tuple):
+    for ax in axis:
+      if not isinstance(ax, str):
+        raise TypeError(
+            f"Axis tuple elements must be str, got {ax!r} in {axis!r}."
+        )
+    if len(set(axis)) != len(axis):
+      raise ValueError(f"Axis tuple contains duplicate names: {axis!r}.")
+    return axis
+  raise TypeError(
+      f"Axis spec must be str, tuple[str, ...], or None. Got {axis!r}."
+  )
+
+
 @dataclass_util.require_no_default
 @dataclasses.dataclass(frozen=True)
 class RoutingSpec:
   """Static description of a row-index map."""
 
   num_indices: int
-  # Mesh axis across which indices address remote devices via collective DMA.
-  remote_axis: str | None
+  # Mesh axes across which indices address remote devices via collective DMA.
+  # None when routing stays local to the device.
+  remote_axis: tuple[str, ...] | None
+
+  def __post_init__(self) -> None:
+    if self.remote_axis is None:
+      return
+    if not isinstance(self.remote_axis, tuple):
+      raise TypeError(
+          "remote_axis must be tuple[str, ...] or None, got"
+          f" {self.remote_axis!r}."
+      )
+    if not self.remote_axis:
+      raise ValueError("remote_axis must be non-empty or None.")
+    normalize_axis(self.remote_axis)

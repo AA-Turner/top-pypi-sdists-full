@@ -1,25 +1,29 @@
-import pandas as pd
+import json
+import time
 import typing as t
-from requests import Response
+from collections.abc import Callable
+from enum import Enum
 
-from tyba_client.forecast import Forecast
-from generation_models import JobModel, GenerationModel, PVStorageModel, StandaloneStorageModel
-
+import pandas as pd
+import requests
+from generation_models import (
+    GenerationModel,
+    JobModel,
+    PVStorageModel,
+    StandaloneStorageModel,
+)
 from generation_models.v0_output_schema import (
     GenerationModelResults,
     PVStorageModelResults,
     StandaloneStorageModelSimpleResults,
-    StandaloneStorageModelWithDownstreamResults
+    StandaloneStorageModelWithDownstreamResults,
 )
-import json
-import requests
-import time
-from structlog import get_logger
-from typing import Callable
-
-from tyba_client.operations import Operations
 from pydantic import BaseModel, Field
-from enum import Enum
+from requests import Response
+from structlog import get_logger
+
+from tyba_client.forecast import Forecast
+from tyba_client.operations import Operations
 
 logger = get_logger()
 
@@ -50,12 +54,12 @@ class AncillaryService(str, Enum):
     ECRS = "ECRS"
     """Indicates pricing data for the ERCOT Contingency Reserve Service is desired"""
 
-class Ancillary(object):
+class Ancillary:
     """Interface for accessing Tyba's historical *ancillary* price data"""
     def __init__(self, services: 'Services'):
         self.services = services
 
-    def get(self, route, params=None):
+    def get(self, route, params=None) -> Response:
         return self.services.get(f"ancillary/{route}", params=params)
 
     def get_pricing_regions(self, *, iso: str, service: AncillaryService, market: Market) -> Response:
@@ -129,17 +133,17 @@ class Ancillary(object):
         )
 
 
-class LMP(object):
+class LMP:
     """Interface for accessing Tyba's historical *energy* price data
     """
     def __init__(self, services: 'Services'):
         self.services = services
         self._route_base = "lmp"
 
-    def get(self, route, params=None):
+    def get(self, route, params=None) -> Response:
         return self.services.get(f"{self._route_base}/{route}", params=params)
 
-    def post(self, route, json):
+    def post(self, route, json) -> Response:
         return self.services.post(f"{self._route_base}/{route}", json=json)
 
     def get_all_nodes(self, *, iso: str) -> requests.Response:
@@ -221,8 +225,8 @@ class LMP(object):
             },
         )
 
-    def search_nodes(self, location: t.Optional[str] = None, node_name_filter: t.Optional[str] = None,
-                     iso_override: t.Optional[str] = None) -> Response:
+    def search_nodes(self, location: str | None = None, node_name_filter: str | None = None,
+                     iso_override: str | None = None) -> Response:
         """Get a list of matching nodes based on search criteria. Multiple search criteria (e.g. `location`
         and `node_name_filter`) can be applied in a single request.
 
@@ -266,7 +270,7 @@ class LMP(object):
                                 "iso_override": iso_override})
 
 
-class Services(object):
+class Services:
     """Interface for accessing Tyba's historical price data
     """
     def __init__(self, client: 'Client'):
@@ -278,10 +282,10 @@ class Services(object):
         """Interface for accessing Tyba's historical *energy* price data"""
         self._route_base = "services"
 
-    def get(self, route, params=None):
+    def get(self, route, params=None) -> Response:
         return self.client.get(f"{self._route_base}/{route}", params=params)
 
-    def post(self, route, json):
+    def post(self, route, json) -> Response:
         return self.client.post(f"{self._route_base}/{route}", json=json)
 
     def get_all_isos(self) -> requests.Response:
@@ -293,7 +297,7 @@ class Services(object):
         return self.get("isos")
 
 
-class Client(object):
+class Client:
     """High level interface for interacting with Tyba's API.
 
     :param personal_access_token: required for using the python client/API, contact Tyba to obtain
@@ -305,7 +309,7 @@ class Client(object):
         self,
         personal_access_token: str,
         host: str = "https://dev.tybaenergy.com",
-        request_args: t.Optional[dict] = None,
+        request_args: dict[str, t.Any] | None = None,
     ):
         self.personal_access_token = personal_access_token
         self.host = host
@@ -336,7 +340,7 @@ class Client(object):
     def _base_url(self):
         return self.host + "/public/" + self.DEFAULT_OPTIONS["version"] + "/"
 
-    def get(self, route, params=None):
+    def get(self, route, params=None) -> Response:
         return requests.get(
             self._base_url() + route,
             params=params,
@@ -344,7 +348,7 @@ class Client(object):
             **self.request_args,
         )
 
-    def post(self, route, json):
+    def post(self, route, json) -> Response:
         return requests.post(
             self._base_url() + route,
             json=json,
@@ -404,7 +408,7 @@ class Client(object):
         wait_time: int,
         log_progress: bool,
         getter: Callable[[str], Response],
-    ) -> dict:
+    ) -> dict[str, t.Any]:
         while True:
             resp = getter(run_id)
             resp.raise_for_status()
@@ -422,7 +426,7 @@ class Client(object):
 
     def wait_on_result(
         self, run_id: str, wait_time: int = 5, log_progress: bool = False
-    ) -> dict:
+    ) -> dict[str, t.Any]:
         """Poll for simulation status and, once complete, return the model results
 
         :param run_id: ID of the scheduled model simulation
@@ -437,7 +441,7 @@ class Client(object):
         )
 
 
-def parse_v1_result(res: dict):
+def parse_v1_result(res: dict[str, t.Any]):
     """:meta private:"""
     return {
         "hourly": pd.concat(
@@ -488,7 +492,7 @@ class NodeData(BaseModel):
     """First year in the Real Time (RT) market price dataset for this node"""
     rt_end_year: int
     """Final year in the Real Time (RT) market price dataset for this node"""
-    substation: t.Optional[str] = None
+    substation: str | None = None
     """Indicator of the grid substation associated with this node (not always present)"""
 
 class PriceTimeSeries(BaseModel):
@@ -521,7 +525,7 @@ class NodeSearchData(BaseModel):
     """longitude of the point on the electrical grid associated with the node"""
     node_latitude: float = Field(..., alias='node/lat')
     """latitude of the point on the electrical grid associated with the node"""
-    node_distance_meters: t.Optional[float] = Field(default=None, alias='node/distance-meters')
+    node_distance_meters: float | None = Field(default=None, alias='node/distance-meters')
     """Distance from the node to the `location` parameter passed to :meth:`~LMP.search_nodes`. Not present if
     `location` is not given.
     """
@@ -542,7 +546,7 @@ class ModelStatus(BaseModel):
     status: str
     """Status of the scheduled run. Possible values are explained in
     :ref:`Tyba Model Run Status Codes <status_codes>`"""
-    progress: t.Optional[str]
+    progress: str | None
     """Percentage value indicating the progress towards completing a model simulation. Only present if :attr:`status`
     is not ``'complete'``.
     
@@ -550,7 +554,7 @@ class ModelStatus(BaseModel):
       to start over as each additional iteration is undertaken
     
     """
-    result: t.Optional[V0Results]
+    result: V0Results | None
     """Model simulation results dictionary with schema defined depending on the model inputs, e.g. scheduling a
     :class:`~generation_models.generation_models.PVGenerationModel` will return a dictionary with
     schema :class:`~generation_models.v0_output_schema.GenerationModelResults`. Only present if

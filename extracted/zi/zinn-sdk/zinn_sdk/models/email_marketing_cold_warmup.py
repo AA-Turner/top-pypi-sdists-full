@@ -25,6 +25,9 @@ class EmailMarketingColdWarmup:
     Attributes:
         mailbox_id (UUID):
         state (EmailMarketingColdWarmupState):
+        available (bool): False when warm-up is not offered for this mailbox: a customer's Google account (Gmail or
+            Google Workspace, by Sign in with Google or app password). Turning it on is refused with
+            refusal.campaigns.coldWarmupNotForGoogle (409).
         paused_code (EmailMarketingColdWarmupPausedCode):
         started_at (datetime.datetime | None):
         ramp_day (int | None): Days since the ramp started (0 = first day).
@@ -37,6 +40,7 @@ class EmailMarketingColdWarmup:
 
     mailbox_id: UUID
     state: EmailMarketingColdWarmupState
+    available: bool
     paused_code: EmailMarketingColdWarmupPausedCode
     started_at: datetime.datetime | None
     ramp_day: int | None
@@ -51,6 +55,8 @@ class EmailMarketingColdWarmup:
         mailbox_id = str(self.mailbox_id)
 
         state = self.state.value
+
+        available = self.available
 
         paused_code = self.paused_code.value
 
@@ -82,6 +88,7 @@ class EmailMarketingColdWarmup:
             {
                 "mailbox_id": mailbox_id,
                 "state": state,
+                "available": available,
                 "paused_code": paused_code,
                 "started_at": started_at,
                 "ramp_day": ramp_day,
@@ -104,6 +111,8 @@ class EmailMarketingColdWarmup:
         mailbox_id = UUID(d.pop("mailbox_id"))
 
         state = EmailMarketingColdWarmupState(d.pop("state"))
+
+        available = d.pop("available")
 
         paused_code = EmailMarketingColdWarmupPausedCode(d.pop("paused_code"))
 
@@ -147,6 +156,7 @@ class EmailMarketingColdWarmup:
         email_marketing_cold_warmup = cls(
             mailbox_id=mailbox_id,
             state=state,
+            available=available,
             paused_code=paused_code,
             started_at=started_at,
             ramp_day=ramp_day,

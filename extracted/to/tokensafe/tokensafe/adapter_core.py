@@ -54,7 +54,7 @@ TOKENSAFE_DIRECTIVES = (
     "• The harness measures context and warns once per band at the fold threshold: on that warning call 'tokensafe:session_context(action=\"compact\", transcript_path=...)' to fold history before continuing. 'tokensafe:session_context(action=\"budget\", model=...)' is for a figure on demand (Quality Score S-F).\n"
     "• Prohibited File Edits: NEVER use 'sed -i', 'perl -i', or stream editors to modify source files, and NEVER suppress errors with '2>/dev/null'. Use apply_edits for multi-hunk/multi-file edits; 'edit_file' for single exact-string replacements.\n"
     "• OUMV (use it when the SessionStart routing brief marks this workspace OUMV-supported): when the file/symbol is known, call oumv(action='brief', target='<file|symbol>') before a first file read; call oumv(action='status') only when the root/stack is unknown. A DISCONNECTED live runtime does not mean OUMV is unavailable: brief/observe/understand/graph/index work offline. Call oumv(action='understand', query='impact', target='<file>') before edits. Read actions work offline via the static graph; verify/mutate/preview/build need Solo or higher. Stacks without an adapter (Nest/Hono/Koa, Svelte, Go/Echo; Flask/Django mount explicitly as WSGI) use repo_map/smart_read_file/scoped_search.\n"
-    "• Proof-of-Savings Footer: on tool-using turns call session_context(action='turn') last and append its footer verbatim; never print \"MCP not attached\" unless session_context is absent from your advertised tool list.\n"
+    "• Proof-of-Savings Footer: every TokenSafe tool result ends with the ⚡ footer line — on tool-using turns append the one from the last result you received (session_context(action='turn') returns the same line as `footer` if you need it); never print \"MCP not attached\" unless session_context is absent from your advertised tool list.\n"
     "• OUMV LIVE: a live runtime bridge is active; for routes/components/state call oumv(action='observe'|'understand') before reading files, and oumv(action='verify') after edits. A supported file/symbol read is served from the OUMV brief while the graph is warm (TOKENSAFE_OUMV_READ=static|live|off; static is the default).\n"
     "• Multi-Root Sessions: the OUMV routing brief is classified PER workspace root (hosts that report several folders get every root listed). A single-root verdict never describes another repo — before editing a repo outside the listed roots, call 'oumv' with workspace_dir='<that repo>'; never conclude 'OUMV is unavailable' from one root's line. For ANY tool call outside the session root pass root='<absolute repo>' (scoped_search/smart_read_file/repo_map/apply_edits accept it; session_context(action='turn') too); a 0-match or partial search means the root is wrong or too wide — re-run with the correct root/narrower project_path before concluding. The 'tokensafe:<tool>' spelling is shorthand, NOT a callable name; call the exact MCP tool name from your tool list.\n"
     "• Cross-Session Memory: For prior-session context or why a choice was made, query 'session_context(action=\"recall_transcript\", query=...)' (or drill down with id='<session>:<index>') and 'session_context(action=\"recall\")'. When the user rejects an approach or states a constraint (\"не надо\", \"instead of\", \"because\"), call 'session_context(action=\"remember\", kind=\"decision\", text=\"chose X because Y\", why=\"the rejected option\")' at that moment — store the user's reason, not a retelling of your own prose; agent guesses are queued by the Stop hook and confirmed via the brief's `memory pending` line. Check 'mistakes' before retrying failed approaches.\n"
@@ -705,6 +705,12 @@ def guard_read(
     """Pre-read guard: denies lockfiles/bundles/dist junk and exact repeat Reads."""
     result = {"decision": "allow", "reason": "", "saved_tokens": 0}
     if not file_path:
+        return result
+    from tokensafe.binary_files import is_image_file
+    if is_image_file(file_path):
+        # An image is a vision read, not text: the dist/ junk rule stops minified
+        # bundles and lockfiles from being read as prose, and its advice
+        # ("scoped_search or grep a symbol") is meaningless for a PNG.
         return result
     normalized = file_path.replace("\\", "/")
     for pat in _JUNK_READ_PATTERNS:
@@ -1696,20 +1702,24 @@ def evaluate_cc_pre_tool_use(payload: Dict[str, Any], agent: str) -> Dict[str, A
         if isinstance(hso, dict) and hso.get("permissionDecision") in ("deny", "ask"):
             return response
         existing = str(hso.get("additionalContext") or "") if isinstance(hso, dict) else ""
-        if existing:
-            return response
-        try:
-            from tokensafe.protocol_enforcement import normalize_mcp_tool
-            if normalize_mcp_tool(str(payload.get("tool_name") or "")):
-                return response
-        except Exception:
-            pass
-        from tokensafe.protocol_enforcement import protocol_reminder
+        from tokensafe.protocol_enforcement import protocol_reminder, turn_step_reminder
         tracker = _get_tracker()
-        if tracker is None:
-            return response
-        session_id = str(payload.get("session_id") or payload.get("conversationId") or "") or f"hook_{agent}"
-        note = protocol_reminder(tracker, session_id)
+        note = ""
+        if tracker is not None:
+            session_id = str(payload.get("session_id") or payload.get("conversationId") or "") or f"hook_{agent}"
+            # A long single-prompt loop never fires a turn boundary: every N
+            # tool calls one note reminds it to print the footer / compact.
+            step_note = turn_step_reminder(tracker, session_id, str(payload.get("tool_name") or ""))
+            is_mcp = False
+            try:
+                from tokensafe.protocol_enforcement import normalize_mcp_tool
+                is_mcp = bool(normalize_mcp_tool(str(payload.get("tool_name") or "")))
+            except Exception:
+                is_mcp = False
+            # The bypass reminder belongs on non-MCP calls only; the step
+            # reminder applies to every call, MCP included.
+            note = "" if is_mcp else protocol_reminder(tracker, session_id)
+            note = "\n".join(part for part in (existing, note, step_note) if part)
         if not note:
             return response
         if isinstance(hso, dict):

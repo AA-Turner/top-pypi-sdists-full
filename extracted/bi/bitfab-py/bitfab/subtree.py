@@ -35,15 +35,12 @@ SUPPORTED = sys.version_info >= (3, 12)
 
 AUTO_TRACE_PROTOCOL = "py-auto-v1"
 
-DEFAULT_MAX_DEPTH: int | None = None
 DEFAULT_MAX_CAPTURED_SUBTREE_SPANS = 500
 DEFAULT_MAX_PAYLOAD_BYTES_PER_FUNCTION = 250_000_000
 
-MAX_DEPTH_LIMIT = "max_depth"
 MAX_CAPTURED_SUBTREE_SPANS_LIMIT = "max_captured_subtree_spans"
 MAX_PAYLOAD_BYTES_PER_FUNCTION_LIMIT = "max_payload_bytes_per_function"
 TRUNCATION_LIMIT_ORDER = (
-    MAX_DEPTH_LIMIT,
     MAX_CAPTURED_SUBTREE_SPANS_LIMIT,
     MAX_PAYLOAD_BYTES_PER_FUNCTION_LIMIT,
 )
@@ -315,7 +312,6 @@ class _Open:
     inputs: dict[str, Any]
     started_at: str
     emit: bool = True
-    counts_toward_depth: bool = True
     nested_trace: Session | None = None
     nested_link: dict[str, str] | None = None
     span_type: str = "function"
@@ -398,7 +394,6 @@ class Session:
     now: Callable[[], str]
     roots: tuple[str, ...]
     libraries: tuple[str, ...] = ()
-    max_depth: int | None = DEFAULT_MAX_DEPTH
     max_captured_subtree_spans: int = DEFAULT_MAX_CAPTURED_SUBTREE_SPANS
     max_payload_bytes_per_function: int = DEFAULT_MAX_PAYLOAD_BYTES_PER_FUNCTION
     content_off: Callable[[str], bool] | None = None
@@ -457,17 +452,10 @@ class Session:
         except Exception:
             return False
 
-    def exceeds_depth(self, depth: int) -> bool:
-        return self.max_depth is not None and depth >= self.max_depth
-
     def _drop_for(self, limit: str) -> None:
         self.truncated = True
         self.fired_limits.add(limit)
         self.dropped_spans += 1
-
-    def refuse_for_depth(self) -> None:
-        with self._lock:
-            self._drop_for(MAX_DEPTH_LIMIT)
 
     def take_discovery_budget(self, span_name: str) -> bool:
         with self._lock:
@@ -510,7 +498,7 @@ class Session:
         warn_once(
             f"subtree-truncated:{self.label}",
             f"'{self.label}' hit a subtree capture limit (max_captured_subtree_spans="
-            f"{self.max_captured_subtree_spans}, max_depth={self.max_depth}, "
+            f"{self.max_captured_subtree_spans}, "
             "max_payload_bytes_per_function="
             f"{self.max_payload_bytes_per_function}) "
             "and its trace is "
@@ -649,15 +637,6 @@ def _without(stack: tuple[_Open, ...], index: int) -> tuple[_Open, ...]:
     )
 
 
-def admits_llm_call(session: Session) -> bool:
-    stack = (_open.get() or {}).get(session, ())
-    depth = sum(entry.counts_toward_depth for entry in stack)
-    if session.exceeds_depth(depth):
-        session.refuse_for_depth()
-        return False
-    return True
-
-
 def _allocate(
     session: Session,
     stack: tuple[_Open, ...],
@@ -669,10 +648,6 @@ def _allocate(
     parent_span_id = parent.span_id if parent else session.root_span_id
     if declared:
         return parent_span_id, str(uuid.uuid4()), False
-    depth = sum(entry.counts_toward_depth for entry in stack)
-    if session.exceeds_depth(depth):
-        session.refuse_for_depth()
-        return parent_span_id, None, False
     if session.hidden_by_sim_plan(span_name):
         return parent_span_id, str(uuid.uuid4()), False
     if not session.take_discovery_budget(span_name):
@@ -1143,7 +1118,6 @@ class SubtreeCapture:
                     inputs={},
                     started_at="",
                     emit=False,
-                    counts_toward_depth=False,
                 ),
             )
         else:
@@ -1359,7 +1333,6 @@ class SuppressedNode:
                 inputs={},
                 started_at="",
                 emit=False,
-                counts_toward_depth=False,
             )
             updated[session] = (*stacks.get(session, ()), entry)
             self._entries[session] = entry
@@ -1406,7 +1379,6 @@ def enter_framework_span(
         inputs={},
         started_at="",
         emit=False,
-        counts_toward_depth=False,
         framework_span=True,
         records_llm_call=records_llm_call,
     )

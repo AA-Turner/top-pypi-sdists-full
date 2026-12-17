@@ -16,10 +16,10 @@
 # under the License.
 
 import pytest
-from nanoarrow._buffer import CBuffer
-from nanoarrow._utils import obj_is_capsule
 
 import nanoarrow as na
+from nanoarrow._buffer import CBuffer
+from nanoarrow._utils import obj_is_capsule
 
 np = pytest.importorskip("numpy")
 
@@ -42,7 +42,7 @@ def check_dlpack_export(view, expected_arr):
 
 
 @pytest.mark.parametrize(
-    ("value_type", "np_type"),
+    "value_type,np_type",
     [
         (na.uint8(), np.uint8),
         (na.uint16(), np.uint16),

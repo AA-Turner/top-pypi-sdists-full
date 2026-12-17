@@ -75,8 +75,7 @@ class CompletionHistoryUnavailableError(Exception):
     """A stored completion history reference cannot be read or extended permanently.
 
     Raised when a reference belongs to another backend, is malformed, or names a head the store
-    no longer holds. Signals the caller to fall back once to sending the full message list;
-    transient failures raise retryable errors instead.
+    no longer holds. Signals the caller to fall back once to sending the full message list.
     """
 
 
@@ -101,8 +100,11 @@ class CompletionHistoryStore(Protocol):
     A history is a chain of immutable appends. Each append gives a new head, and the heads before
     it stay readable, so two appends on the same base make two branches.
 
-    Error contract: raise `CompletionHistoryUnavailableError` for permanent or unreadable references
-    (triggering one full-list fallback), and raise retryable errors for transient failures.
+    Error contract: raise `CompletionHistoryUnavailableError` (or
+    `CompletionHistoryPayloadTooLargeError` when an append exceeds the store's payload limit) for
+    permanent or unreadable references. Any other exception is treated the same way: the Harness
+    never retries a failed store call. An adapter that should survive transient failures retries
+    them itself within the activity's read timeout and append wait.
     """
 
     async def read(
@@ -111,8 +113,8 @@ class CompletionHistoryStore(Protocol):
         """The records of every append from the first one to `ref`, in append order.
 
         Raises `CompletionHistoryUnavailableError` when the reference is permanently unreadable
-        (unknown head, wrong backend, or corrupt payload), and a retryable error on transient
-        failure.
+        (unknown head, wrong backend, or corrupt payload). Any other exception also triggers one
+        full-list fallback; an adapter that should survive transient failures retries them itself.
         """
         ...
 
@@ -129,7 +131,9 @@ class CompletionHistoryStore(Protocol):
         With no `base`, the append starts a new history, which `sequence_key` names within the
         Workflow run: a retried first append gets the same history. The same records appended
         again after the same base give the same head. Raises `CompletionHistoryUnavailableError`
-        when `base` is permanently unreadable, and a retryable error on transient failure.
+        when `base` is permanently unreadable (or `CompletionHistoryPayloadTooLargeError` when the
+        payload exceeds the store limit). Any failure keeps the previous head without failing the
+        model call; an adapter that should survive transient failures retries them itself.
         """
         ...
 

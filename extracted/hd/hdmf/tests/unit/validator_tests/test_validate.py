@@ -10,14 +10,18 @@ from hdmf.spec import (GroupSpec, AttributeSpec, DatasetSpec, SpecCatalog, SpecN
                        LinkSpec, RefSpec, NamespaceCatalog, DtypeSpec)
 from hdmf.spec.spec import ONE_OR_MANY, ZERO_OR_MANY, ZERO_OR_ONE
 from hdmf.testing import TestCase, remove_test_file
-from hdmf.validate import ValidatorMap
+from hdmf.validate import ValidatorMap, ValidationResult, GroupValidator
+from hdmf.validate.validator import get_type
 from hdmf.validate.errors import (DtypeError, MissingError, ExpectedArrayError, MissingDataType,
-                                  IncorrectQuantityError, IllegalLinkError, ShapeError, IncorrectDataType)
+                                  IncorrectQuantityError, IllegalLinkError, ShapeError, IncorrectDataType,
+                                  ValidationWarning, Error)
 from hdmf.backends.hdf5 import HDF5IO
 from hdmf.utils import ZARR_INSTALLED, StrDataset
-from hdmf.validate.errors import Error
 
 CORE_NAMESPACE = 'test_core'
+# reading a dataset as a numpy variable-length string array needs numpy 2.0+ and h5py 3.14+
+STRINGDTYPE_READ = (int(np.__version__.split('.')[0]) >= 2
+                    and tuple(int(p) for p in h5py.__version__.split('.')[:2]) >= (3, 14))
 
 
 class ValidatorTestBase(TestCase, metaclass=ABCMeta):
@@ -958,6 +962,39 @@ class TestLinkAndChildMatchingDataType(TestCase):
         self.validate_matching_link_data_type_case(datasets, groups, links)
 
 
+class TestSubtypeFromAnotherNamespace(TestCase):
+
+    def test_device_subtype_from_another_extension(self):
+        """Test that a Device subtype from one extension is accepted as the device of an ImagingPlane when
+        validating against another extension that does not include the first one"""
+        other_extension_catalog = SpecCatalog()
+        other_extension_catalog.register_spec(GroupSpec('A device', data_type_def='Device'), 'core.yaml')
+        imaging_plane_spec = GroupSpec('An imaging plane', data_type_def='ImagingPlane',
+                                       links=[LinkSpec('The device used', name='device', target_type='Device')])
+        other_extension_catalog.register_spec(imaging_plane_spec, 'core.yaml')
+        other_extension = SpecNamespace('another extension', 'ndx-other-extension', [{'namespace': CORE_NAMESPACE}],
+                                        version='0.1.0', catalog=other_extension_catalog)
+
+        device_extension_catalog = SpecCatalog()
+        custom_device_spec = GroupSpec('A custom device', data_type_def='CustomDevice', data_type_inc='Device')
+        device_extension_catalog.register_spec(custom_device_spec, 'ndx-custom-device.yaml')
+        schema = [{'namespace': CORE_NAMESPACE}, {'source': 'ndx-custom-device.yaml'}]
+        device_extension = SpecNamespace('an extension with a custom device', 'ndx-custom-device', schema,
+                                         version='0.1.0', catalog=device_extension_catalog)
+
+        ns_catalog = NamespaceCatalog()
+        ns_catalog.add_namespace(other_extension.name, other_extension)
+        ns_catalog.add_namespace(device_extension.name, device_extension)
+
+        custom_device = GroupBuilder('custom_device',
+                                     attributes={'data_type': 'CustomDevice', 'namespace': 'ndx-custom-device'})
+        imaging_plane = GroupBuilder('imaging_plane', attributes={'data_type': 'ImagingPlane'},
+                                     links=[LinkBuilder(name='device', builder=custom_device)])
+
+        result = ValidatorMap(other_extension).validate(imaging_plane)
+        self.assertEqual(result, [])
+
+
 class TestMultipleChildrenAtDifferentLevelsOfInheritance(TestCase):
     """When multiple children can satisfy multiple specs due to data_type
     inheritance, the validation needs to carefully match builders against specs
@@ -1685,12 +1722,10 @@ class TestVlenStringData(ValidatorTestBase):
     def test_object_dtype_array_utf(self):
         """Test that validator can determine dtype for non-empty zarr.Array with object dtype"""
         import zarr
-        import numcodecs
+        from zarr.dtype import VariableLengthUTF8
 
         # Create a zarr array with object dtype containing strings
-        zarr_array = zarr.array(['string1', 'string2', 'string3'],
-                                dtype=object,
-                                object_codec=numcodecs.VLenUTF8())
+        zarr_array = zarr.array(['string1', 'string2', 'string3'], dtype=VariableLengthUTF8())
         bar_builder = GroupBuilder('my_bar',
                                    attributes={'data_type': 'Bar', 'attr1': 'a string attribute'},
                                    datasets=[DatasetBuilder('data', zarr_array)])
@@ -1703,12 +1738,11 @@ class TestVlenStringData(ValidatorTestBase):
     def test_object_dtype_array_ascii_bytes(self):
         """Test that validator can determine dtype for zarr.Array with object dtype containing ASCII bytes"""
         import zarr
-        import numcodecs
+        from zarr.dtype import VariableLengthBytes
 
         # Create a zarr array with object dtype containing bytes (ASCII strings)
-        zarr_array = zarr.array(np.array(['string1', 'string2'], dtype=bytes),
-                                dtype=object,
-                                object_codec=numcodecs.VLenBytes())
+        zarr_array = zarr.array(np.array(['string1', 'string2'], dtype=bytes).astype(object),
+                                dtype=VariableLengthBytes())
         bar_builder = GroupBuilder('my_bar',
                                    attributes={'data_type': 'Bar', 'attr1': 'a string attribute'},
                                    datasets=[DatasetBuilder('data', zarr_array)])
@@ -1720,10 +1754,10 @@ class TestVlenStringData(ValidatorTestBase):
     def test_empty_object_dtype_array(self):
         """Test that validator can determine dtype for empty zarr.Array with object dtype"""
         import zarr
-        import numcodecs
+        from zarr.dtype import VariableLengthUTF8
 
         # Create an empty zarr array with object dtype
-        empty_zarr_array = zarr.array([], dtype=object, object_codec=numcodecs.VLenUTF8())
+        empty_zarr_array = zarr.array([], dtype=VariableLengthUTF8())
         bar_builder = GroupBuilder('my_bar',
                                    attributes={'data_type': 'Bar', 'attr1': 'a string attribute'},
                                    datasets=[DatasetBuilder('data', empty_zarr_array)])
@@ -1735,10 +1769,10 @@ class TestVlenStringData(ValidatorTestBase):
     def test_utf8_for_ascii_zarr(self):
         """Test that validator does not allow UTF-8 data where ASCII is specified for zarr object dtype arrays"""
         import zarr
-        import numcodecs
+        from zarr.dtype import VariableLengthUTF8
 
         # Create a zarr array with UTF-8 strings
-        zarr_array = zarr.array(['string1', 'string2', 'string3'], dtype=object, object_codec=numcodecs.VLenUTF8())
+        zarr_array = zarr.array(['string1', 'string2', 'string3'], dtype=VariableLengthUTF8())
         bar_builder = GroupBuilder('my_foo',
                                    attributes={'data_type': 'Foo', 'attr1': 'a string attribute'},
                                    datasets=[DatasetBuilder('data', zarr_array)])
@@ -1764,6 +1798,17 @@ class TestVlenStringData(ValidatorTestBase):
         self.assertEqual(len(results), 1)
         self.assertIsInstance(results[0], DtypeError)
         self.assertEqual("Foo/data (my_foo/data): incorrect type - expected 'bytes', got 'utf'", str(results[0]))
+
+    @skipIf(not STRINGDTYPE_READ, "Reading a dataset as StringDType requires numpy 2.0+ and h5py 3.14+")
+    def test_stringdtype_array_utf(self):
+        """Test that the dtype of a lazy dataset holding numpy variable-length strings is detected as 'utf'.
+
+        A zarr v3 array of strings reports this dtype, as does an h5py dataset viewed with astype.
+        """
+        f = h5py.File(name='test_stringdtype_validation.h5', mode='w', driver='core', backing_store=False)
+        dset = f.create_dataset('data', data=['string1', 'string2', 'string3']).astype(np.dtypes.StringDType())
+        self.assertEqual(dset.dtype.kind, 'T')
+        self.assertEqual(get_type(dset), ('utf', None))
 
     def test_dataset_reference_type_validation_hierarchy_success(self):
         """Test that subtype references are accepted via type hierarchy."""
@@ -2043,3 +2088,97 @@ class TestISODateTimeTimezone(ValidatorTestBase):
                 # This confirms it fails because it lacks the 'T' and timezone
                 self.assertEqual(len(result), 1)
                 self.assertIsInstance(result[0], Error)
+
+
+class TestValidationResult(ValidatorTestBase):
+    """Tests for the ValidationResult returned by ValidatorMap.validate.
+
+    The cases here follow how validation results are consumed:
+    - Testing the result for truth and iterating it
+    - Taking its length and indexing into it
+    - Accumulating results for several namespaces into one list with ``+=``
+    - Reading name, reason, and location off each item
+    - Comparing a clean result against ``[]``
+    """
+
+    def getSpecs(self):
+        ret = GroupSpec('A test group specification with a data type',
+                        data_type_def='Bar',
+                        datasets=[DatasetSpec('an example dataset', 'int', name='data',
+                                              attributes=[AttributeSpec(
+                                                  'attr2', 'an example integer attribute', 'int')])],
+                        attributes=[AttributeSpec('attr1', 'an example string attribute', 'text')])
+        return (ret,)
+
+    def valid_builder(self):
+        return GroupBuilder('my_bar',
+                            attributes={'data_type': 'Bar', 'attr1': 'a string attribute'},
+                            datasets=[DatasetBuilder('data', 100, attributes={'attr2': 10})])
+
+    def invalid_builder(self):
+        """A builder that is missing both the 'attr1' attribute and the 'data' dataset"""
+        return GroupBuilder('my_bar', attributes={'data_type': 'Bar'})
+
+    def test_clean_result_is_falsy_and_equal_to_empty_list(self):
+        result = self.vmap.validate(self.valid_builder())
+        self.assertIsInstance(result, ValidationResult)
+        self.assertFalse(result)
+        self.assertEqual(len(result), 0)
+        self.assertEqual(result, [])
+        self.assertEqual([], result)
+        self.assertEqual(result.warnings, [])
+
+    def test_result_with_errors_is_truthy_and_equal_to_a_list_of_those_errors(self):
+        result = self.vmap.validate(self.invalid_builder())
+        self.assertTrue(result)
+        self.assertNotEqual(result, [])
+        self.assertEqual(len(result), 2)
+        self.assertEqual(result, [MissingError(name='Bar/attr1', location='my_bar'),
+                                  MissingError(name='Bar/data', location='my_bar')])
+
+    def test_result_supports_indexing_and_iteration(self):
+        result = self.vmap.validate(self.invalid_builder())
+        self.assertValidationError(result[0], MissingError, name='Bar/attr1')
+        self.assertValidationError(result[1], MissingError, name='Bar/data')
+        self.assertEqual([(issue.name, issue.reason, issue.location) for issue in result],
+                         [('Bar/attr1', 'argument missing', 'my_bar'),
+                          ('Bar/data', 'argument missing', 'my_bar')])
+
+    def test_results_accumulate_into_a_list(self):
+        accumulated = []
+        accumulated += self.vmap.validate(self.invalid_builder())
+        accumulated += self.vmap.validate(self.valid_builder())
+        self.assertEqual([str(issue) for issue in accumulated],
+                         ['Bar/attr1 (my_bar): argument missing', 'Bar/data (my_bar): argument missing'])
+
+    def test_warnings_are_reported_separately_from_errors(self):
+        error = Error(name='Bar/attr1', reason='argument missing', location='my_bar')
+        warning = ValidationWarning(name='Bar/attr9', reason='unrecognized attribute', location='my_bar')
+        validator = self.vmap.get_validator('Bar')
+        with mock.patch.object(validator, 'validate', return_value=[error, warning]):
+            result = self.vmap.validate(self.invalid_builder())
+        self.assertEqual(result.errors, [error])
+        self.assertEqual(result.warnings, [warning])
+
+    def test_a_result_with_only_warnings_is_falsy(self):
+        warning = ValidationWarning(name='Bar/attr9', reason='unrecognized attribute', location='my_bar')
+        validator = self.vmap.get_validator('Bar')
+        with mock.patch.object(validator, 'validate', return_value=[warning]):
+            result = self.vmap.validate(self.valid_builder())
+        self.assertFalse(result)
+        self.assertEqual(result, [])
+        self.assertEqual(result.warnings, [warning])
+
+    def test_error_and_warning_with_same_attributes_are_not_equal(self):
+        """Test that an Error and a ValidationWarning with the same name, reason, and location are not equal. """
+        error = Error(name="TestIssue", reason="Same issue", location="root")
+        warning = ValidationWarning(name="TestIssue", reason="Same issue", location="root")
+
+        self.assertNotEqual(error, warning)
+
+    def test_warning_survives_deduplication_against_a_matching_error(self):
+        """Test that GroupValidator dedup keeps a warning whose text matches that of an error."""
+        error = Error(name="TestIssue", reason="Same issue", location="root")
+        warning = ValidationWarning(name="TestIssue", reason="Same issue", location="root")
+
+        self.assertEqual(GroupValidator._remove_duplicates([error, warning]), [error, warning])

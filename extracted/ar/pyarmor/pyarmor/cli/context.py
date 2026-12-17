@@ -790,3 +790,17 @@ class Context(object):
     @property
     def pack_obfpath(self):
         return os.path.join(self.pack_basepath, 'dist')
+
+    #
+    # Get project default path
+    #
+    def project_path(self, name=None):
+        """Store project work files.
+
+        For example, rft_autofix.rules etc.
+        """
+        return os.path.join(self.project_cfgpath(name=name),
+                            name if name else 'project')
+
+    def project_cfgpath(self, name=None):
+        return os.path.abspath(os.path.dirname(self.local_config))

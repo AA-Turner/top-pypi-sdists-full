@@ -1,6 +1,6 @@
 [project]
 name = "tyba-client"
-version = "0.6.5"
+version = "0.6.6"
 description = "A Python API client for the Tyba Public API"
 requires-python = ">=3.10,<4.0"
 license = "MIT"
@@ -42,13 +42,220 @@ module-root = ""
 [tool.pytest.ini_options]
 testpaths = ["test"]
 
-[tool.mypy]
-files = [
+[tool.ruff]
+target-version = "py310"
+extend-exclude = ["*.ipynb"]
+
+[tool.ruff.lint]
+preview = true
+explicit-preview-rules = true
+extend-select = [
+    "PLC0415",
+    "PLC2701",
+    "TID252",
+    "UP045",
+    "PLE0604",
+    "PLE0605",
+    "F821",
+    "PYI056",
+    "RUF022",
+]
+select = [
+    "A",
+    "ANN",
+    "B",
+    "BLE001",
+    "C901",
+    "E",
+    "EXE",
+    "F",
+    "G",
+    "I",
+    "ISC",
+    "LOG",
+    "PD",
+    "PL",
+    "PT",
+    "RET503",
+    "RSE",
+    "RUF",
+    "SIM",
+    "T20",
+    "TID252",
+    "UP",
+]
+ignore = [
+    "G004",
+    "E712",
+    "E741",
+    "E501",
+    "E721",
+    "PLR2004",
+    "PLR0913",
+    "PLR0917",
+    "PLR0915",
+    "PLR0912",
+    "PLR0911",
+    "PLR5501",
+    "PLW0603",
+    "PLW0602",
+    "PLE1205",
+    "PLW1508",
+    "ANN401",
+    "PD010",
+    "PD013",
+    "RUF005",
+    "ISC003",
+]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
+[tool.ruff.lint.flake8-annotations]
+mypy-init-return = true
+
+[tool.ruff.lint.per-file-ignores]
+"examples/**" = ["T20"]
+"docs/**" = ["T20"]
+"test/**" = ["PLC2701"]
+"docs/source/conf.py" = ["A001"]
+"docs/upload_to_s3.py" = [
+    "B007",
+    "UP031",
+]
+"examples/forecast_example.py" = [
+    "ANN001",
+    "ANN201",
+    "C901",
+]
+"examples/operations_example.py" = [
+    "ANN001",
+    "ANN201",
+    "EXE001",
+]
+"examples/search_nodes_example.py" = ["ANN201"]
+"test/test_asset_documents.py" = ["PT006"]
+"test/test_check_version_change.py" = [
+    "ANN001",
+    "ANN002",
+    "ANN201",
+    "PLW1510",
+]
+"test/test_clients.py" = [
+    "ANN001",
+    "ANN201",
+    "PT006",
+    "RUF012",
+]
+"test/test_da_reruns.py" = [
+    "PT006",
+    "PT011",
+]
+"test/test_forecast_helpers.py" = [
+    "ANN001",
+    "ANN201",
+]
+"test/test_outages.py" = ["PT006"]
+"test/test_sim.py" = ["ANN201"]
+"tyba_client/client.py" = [
+    "ANN001",
+    "ANN201",
+    "ANN202",
+    "RUF012",
+    "UP007",
+]
+"tyba_client/forecast.py" = [
+    "ANN001",
+    "ANN201",
+    "ANN204",
+]
+"tyba_client/operations.py" = [
+    "ANN001",
+    "ANN201",
+    "ANN204",
+]
+
+[tool.ty.environment]
+python-version = "3.10"
+
+[tool.ty.src]
+include = [
     "tyba_client",
     "test",
     "examples",
 ]
-warn_unused_configs = true
+
+[tool.ty.analysis]
+strict-equality-semantics = true
+respect-type-ignore-comments = false
+
+[tool.ty.rules]
+blanket-ignore-comment = "error"
+ambiguous-protocol-member = "error"
+deprecated = "error"
+disjoint-cast = "error"
+division-by-zero = "error"
+dynamic-function-decorator-return = "error"
+experimental-syntax = "error"
+ineffective-final = "error"
+invalid-enum-member-annotation = "error"
+invalid-ignore-comment = "error"
+invalid-legacy-positional-parameter = "error"
+invalid-named-tuple-override = "error"
+mismatched-enum-name = "error"
+mismatched-namedtuple-name = "error"
+mismatched-newtype-name = "error"
+mismatched-paramspec-name = "error"
+mismatched-sentinel-name = "error"
+mismatched-type-alias-name = "error"
+mismatched-typeddict-name = "error"
+mismatched-typevar-name = "error"
+mismatched-typevartuple-name = "error"
+missing-type-argument = "error"
+possibly-missing-attribute = "error"
+possibly-missing-implicit-call = "error"
+possibly-missing-import = "error"
+possibly-missing-submodule = "error"
+possibly-unresolved-reference = "error"
+pydantic-discarded-extra-argument = "error"
+redundant-cast = "error"
+redundant-condition = "error"
+redundant-condition-strict = "error"
+redundant-final-classvar = "error"
+renamed-rule-in-ignore-comment = "error"
+single-overload = "error"
+subclass-of-dataclass-with-order = "error"
+suspicious-type-is-narrowing = "error"
+truthiness-test-of-callable = "error"
+truthiness-test-of-iterable = "error"
+truthiness-test-of-none-union = "error"
+undefined-reveal = "error"
+unknown-rule-in-ignore-comment = "error"
+unresolved-global = "error"
+unsound-assignment = "error"
+unsound-return = "error"
+unsound-yield = "error"
+unsupported-base = "error"
+unsupported-dynamic-base = "error"
+unused-awaitable = "error"
+unused-ignore-comment = "error"
+unused-type-ignore-comment = "error"
+useless-overload-body = "error"
+
+[tool.ty.terminal]
+error-on-warning = true
+
+[[tool.ty.overrides]]
+include = ["tyba_client/client.py"]
+
+[tool.ty.overrides.rules]
+deprecated = "ignore"
+
+[[tool.ty.overrides]]
+include = ["tyba_client/operations.py"]
+
+[tool.ty.overrides.rules]
+truthiness-test-of-none-union = "ignore"
 
 [dependency-groups]
 dev = [
@@ -60,10 +267,11 @@ test = [
     "pytz>=2026.5,<2027",
 ]
 typing = [
-    "mypy>=2.3.1,<3",
+    "ty==1.0.0",
     "types-pytz>=2026.3.1.20260727,<2027",
     "pandas-stubs>=3.0.5,<4; python_version >= '3.11'",
 ]
+lint = ["ruff==0.17.6"]
 docs = [
     "pandoc>=2.4,<3",
     "sphinx>=8.2; python_full_version >= '3.11.5'",

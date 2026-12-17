@@ -48,12 +48,22 @@ class LinkToken(_message.Message):
     ) -> None: ...
 
 class GetLinkSessionRequest(_message.Message):
-    __slots__ = ("link_code", "project_name")
+    __slots__ = ("link_code", "project_name", "hostname", "operating_system")
     LINK_CODE_FIELD_NUMBER: _ClassVar[int]
     PROJECT_NAME_FIELD_NUMBER: _ClassVar[int]
+    HOSTNAME_FIELD_NUMBER: _ClassVar[int]
+    OPERATING_SYSTEM_FIELD_NUMBER: _ClassVar[int]
     link_code: str
     project_name: str
-    def __init__(self, link_code: _Optional[str] = ..., project_name: _Optional[str] = ...) -> None: ...
+    hostname: str
+    operating_system: str
+    def __init__(
+        self,
+        link_code: _Optional[str] = ...,
+        project_name: _Optional[str] = ...,
+        hostname: _Optional[str] = ...,
+        operating_system: _Optional[str] = ...,
+    ) -> None: ...
 
 class GetLinkSessionResponse(_message.Message):
     __slots__ = ("status", "message", "token", "session_id")

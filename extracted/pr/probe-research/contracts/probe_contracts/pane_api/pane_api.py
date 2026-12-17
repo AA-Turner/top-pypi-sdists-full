@@ -70,10 +70,16 @@ class PaneApi:
     file_errors: tuple[PaneApiName, ...]
     #: `PROBE.<name>(...)` calls that read no recipe entry and no file (`onData`, `open`).
     page_calls: tuple[PaneApiName, ...]
+    #: `PROBE.audio(el, row, {view})`: the views of Probe's audio view.
+    audio_views: tuple[PaneApiName, ...]
     #: The one key of a `PROBE.open` ref: what it opens.
     open_refs: tuple[PaneApiName, ...]
     #: What a refused `PROBE.open` rejects with.
     open_errors: tuple[PaneApiName, ...]
+    #: What `PROBE.chart` draws (`spec.kind`).
+    chart_kinds: tuple[PaneApiName, ...]
+    #: What a refused `PROBE.chart` rejects with.
+    chart_errors: tuple[PaneApiName, ...]
     #: A resolved entry's `state`.
     states: tuple[PaneApiName, ...]
     #: Why an entry is `partial`.
@@ -84,6 +90,10 @@ class PaneApi:
     check_states: tuple[PaneApiName, ...]
     #: What kind of error a check state saw.
     check_error_kinds: tuple[PaneApiName, ...]
+    #: How much of the middle column a pane takes (D24).
+    widths: tuple[PaneApiName, ...]
+    #: Which page lists a pane (D32).
+    shows_on: tuple[PaneApiName, ...]
     #: A project's canvas preview choice (`project_previews`).
     preview_states: tuple[PaneApiName, ...]
     #: Who last wrote a pane or a preview choice, from the credential.
@@ -110,13 +120,18 @@ class PaneApi:
             file_calls=read_names("file_calls"),
             file_errors=read_names("file_errors"),
             page_calls=read_names("page_calls"),
+            audio_views=read_names("audio_views"),
             open_refs=read_names("open_refs"),
             open_errors=read_names("open_errors"),
+            chart_kinds=read_names("chart_kinds"),
+            chart_errors=read_names("chart_errors"),
             states=read_names("states"),
             reasons=read_names("reasons"),
             check_statuses=read_names("check_statuses"),
             check_states=read_names("check_states"),
             check_error_kinds=read_names("check_error_kinds"),
+            widths=read_names("widths"),
+            shows_on=read_names("shows_on"),
             preview_states=read_names("preview_states"),
             writer_kinds=read_names("writer_kinds"),
             preview_error_codes=read_names("preview_error_codes"),

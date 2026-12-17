@@ -88,6 +88,15 @@ void clear_log() {
 	}
 }
 
+const char *get_log(size_t *size) {
+	*size = msg_current_size;
+	return msg_buffer;
+}
+
+void set_log_level(int level) {
+	log_level = level;
+}
+
 static Bool chase_into_ok(void *closureV, Addr addr64) {
 	return False;
 }
@@ -389,6 +398,7 @@ VEXLiftResult *vex_lift(
 	if (setjmp(jumpout) == 0) {
 		LibVEX_set_VexControl(vc);
 		_lift_r.is_noop_block = False;
+		_lift_r.uses_x87_stack = False;
 		_lift_r.data_ref_count = 0;
 		_lift_r.const_val_count = 0;
 		_lift_r.irsb = LibVEX_FrontEnd(&vta, &vtr, &pxControl);
@@ -409,6 +419,7 @@ VEXLiftResult *vex_lift(
 		}
 		zero_division_side_exits(_lift_r.irsb);
 		get_is_noop_block(_lift_r.irsb, &_lift_r);
+		get_uses_x87_stack(_lift_r.irsb, &_lift_r, guest);
 		if (collect_data_refs || const_prop) {
 			execute_irsb(_lift_r.irsb, &_lift_r, guest, (Bool)load_from_ro_regions, (Bool)collect_data_refs, (Bool)const_prop);
 		}

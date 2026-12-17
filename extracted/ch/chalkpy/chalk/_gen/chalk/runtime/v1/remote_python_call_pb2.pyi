@@ -1,5 +1,6 @@
 from chalk._gen.chalk.auth.v1 import permissions_pb2 as _permissions_pb2
 from chalk._gen.chalk.common.v1 import chalk_error_pb2 as _chalk_error_pb2
+from chalk._gen.chalk.runtime.v1 import remote_function_failure_pb2 as _remote_function_failure_pb2
 from google.protobuf import duration_pb2 as _duration_pb2
 from google.protobuf import timestamp_pb2 as _timestamp_pb2
 from google.protobuf.internal import containers as _containers
@@ -186,19 +187,21 @@ class RemoteCallBatchChunkAccepted(_message.Message):
     ) -> None: ...
 
 class RemoteCallBatchResult(_message.Message):
-    __slots__ = ("row_index", "call_id", "sequence", "status", "result", "errors")
+    __slots__ = ("row_index", "call_id", "sequence", "status", "result", "errors", "handler_failure")
     ROW_INDEX_FIELD_NUMBER: _ClassVar[int]
     CALL_ID_FIELD_NUMBER: _ClassVar[int]
     SEQUENCE_FIELD_NUMBER: _ClassVar[int]
     STATUS_FIELD_NUMBER: _ClassVar[int]
     RESULT_FIELD_NUMBER: _ClassVar[int]
     ERRORS_FIELD_NUMBER: _ClassVar[int]
+    HANDLER_FAILURE_FIELD_NUMBER: _ClassVar[int]
     row_index: int
     call_id: str
     sequence: int
     status: RemoteCallStatus
     result: CallFunctionResponse
     errors: _containers.RepeatedCompositeFieldContainer[_chalk_error_pb2.ChalkError]
+    handler_failure: _remote_function_failure_pb2.RemoteFunctionFailure
     def __init__(
         self,
         row_index: _Optional[int] = ...,
@@ -207,6 +210,7 @@ class RemoteCallBatchResult(_message.Message):
         status: _Optional[_Union[RemoteCallStatus, str]] = ...,
         result: _Optional[_Union[CallFunctionResponse, _Mapping]] = ...,
         errors: _Optional[_Iterable[_Union[_chalk_error_pb2.ChalkError, _Mapping]]] = ...,
+        handler_failure: _Optional[_Union[_remote_function_failure_pb2.RemoteFunctionFailure, _Mapping]] = ...,
     ) -> None: ...
 
 class RemoteCallBatchResultChunk(_message.Message):

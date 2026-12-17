@@ -10,6 +10,7 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.site_subdomain import SiteSubdomain
+    from ..models.site_subdomain_list_create_refusal import SiteSubdomainListCreateRefusal
     from ..models.vendor_allowance import VendorAllowance
 
 
@@ -41,6 +42,10 @@ class SiteSubdomainList:
                 PBN (a subdomain uses one of the plan's site slots); `subdomains` on mainstream, where the ceiling is the
                 package's subdomain allowance plus any bought `subdomains_10` packs (owner ruling 2026-11-05, 1105#32 B).
                 Example: subdomains.
+            create_refusal (SiteSubdomainListCreateRefusal | Unset): Present only when NO create can succeed whatever name
+                is typed: own-fleet subdomains on a site still on its temporary preview address (every name the panel composes
+                lands under the preview domain, which cannot carry subdomains). A `refusal.*` `key` plus its `params`, so the
+                panel shows the reason in the reader's language instead of offering the form (SIGNUP422, 2026-12-15).
     """
 
     data: list[SiteSubdomain]
@@ -49,6 +54,7 @@ class SiteSubdomainList:
     can_create: bool
     used: int | Unset = UNSET
     counts: SiteSubdomainListCounts | Unset = UNSET
+    create_refusal: SiteSubdomainListCreateRefusal | Unset = UNSET
 
     def to_dict(self) -> dict[str, Any]:
         data = []
@@ -68,6 +74,10 @@ class SiteSubdomainList:
         if not isinstance(self.counts, Unset):
             counts = self.counts.value
 
+        create_refusal: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.create_refusal, Unset):
+            create_refusal = self.create_refusal.to_dict()
+
         field_dict: dict[str, Any] = {}
 
         field_dict.update(
@@ -82,12 +92,15 @@ class SiteSubdomainList:
             field_dict["used"] = used
         if counts is not UNSET:
             field_dict["counts"] = counts
+        if create_refusal is not UNSET:
+            field_dict["create_refusal"] = create_refusal
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.site_subdomain import SiteSubdomain  # noqa: PLC0415
+        from ..models.site_subdomain_list_create_refusal import SiteSubdomainListCreateRefusal  # noqa: PLC0415
         from ..models.vendor_allowance import VendorAllowance  # noqa: PLC0415
 
         d = dict(src_dict)
@@ -113,6 +126,13 @@ class SiteSubdomainList:
         else:
             counts = SiteSubdomainListCounts(_counts)
 
+        _create_refusal = d.pop("create_refusal", UNSET)
+        create_refusal: SiteSubdomainListCreateRefusal | Unset
+        if isinstance(_create_refusal, Unset):
+            create_refusal = UNSET
+        else:
+            create_refusal = SiteSubdomainListCreateRefusal.from_dict(_create_refusal)
+
         site_subdomain_list = cls(
             data=data,
             limit=limit,
@@ -120,6 +140,7 @@ class SiteSubdomainList:
             can_create=can_create,
             used=used,
             counts=counts,
+            create_refusal=create_refusal,
         )
 
         return site_subdomain_list

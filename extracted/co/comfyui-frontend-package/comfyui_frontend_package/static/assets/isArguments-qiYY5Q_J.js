@@ -1,0 +1,1 @@
+import"./rolldown-runtime-CWfV2p-C.js";import{D as e}from"./tags-p6ulxmev.js";function isArguments(t){return typeof t==`object`&&!!t&&e(t)===`[object Arguments]`}export{isArguments as t};

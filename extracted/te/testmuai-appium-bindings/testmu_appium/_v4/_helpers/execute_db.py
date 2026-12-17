@@ -21,14 +21,38 @@ sees one contract across bindings:
 """
 import base64
 import binascii
+import json
 import logging
 import os
+from urllib.parse import unquote
 
 from testmu_appium import _config
+from testmu_appium._step_variables import record_db_name, set_last_db_name
 from testmu_appium._v4._helpers._http import request_with_retry
 from testmu_appium._v4._vars import set_var, var
 
 _log = logging.getLogger("testmu_appium")
+
+
+def _apply_db_connection_swap(db_id, db_name):
+    """Point the step at the run's replacement connection, if its DB group swaps this one.
+
+    DB_CONNECTION_SWAPS is a JSON object of source -> replacement connection id. A swapped
+    step sends db_name "" so automind uses the replacement connection's saved database.
+    """
+    raw = os.environ.get("DB_CONNECTION_SWAPS", "")
+    if not raw:
+        return db_id, db_name
+    try:
+        swaps = json.loads(raw)
+    except ValueError:
+        _log.warning("[execute_db] DB_CONNECTION_SWAPS is not valid JSON; running the query as written")
+        return db_id, db_name
+    to_id = swaps.get(str(db_id)) if isinstance(swaps, dict) else None
+    if not to_id:
+        return db_id, db_name
+    _log.info("[execute_db] DB connection swapped: %s -> %s", db_id, to_id)
+    return to_id, ""
 
 #: The HTTP timeout never drops below the old fixed value.
 _HTTP_TIMEOUT_FLOOR_S = 120
@@ -125,12 +149,16 @@ def execute_db(
     host = automind_url or _resolve_automind_url()
     url = f"{host}/db-query"
     timeout_ms = 10000 if timeout is None else int(timeout)
+    db_id, db_name = _apply_db_connection_swap(
+        _resolve_text(db_id) if db_id else "",
+        _resolve_text(db_name) if db_name else "",
+    )
 
     payload = {
         "payload": {
-            "id": _resolve_text(db_id) if db_id else "",
+            "id": db_id,
             "timeout": timeout_ms,
-            "db_name": _resolve_text(db_name) if db_name else "",
+            "db_name": db_name,
             "tunnel_id": tunnel_id or os.getenv("LT_PROXY_TUNNEL_ID", ""),
         },
         "query": _resolve_encoded_query(query),
@@ -140,6 +168,7 @@ def execute_db(
         payload["payload"]["id"], payload["payload"]["db_name"],
     )
 
+    set_last_db_name("")  # a failed query must not report the previous one's database
     response = request_with_retry(
         "POST", url,
         headers={
@@ -157,6 +186,13 @@ def execute_db(
     result = response.json()
     if isinstance(result, dict) and "error" in result:
         raise RuntimeError(f"execute_db: query error: {result['error']}")
+    # the database automind ran on (X-DB-Name, URL-encoded); an older automind sends none.
+    # Only inside a step, so a query outside one cannot land on the next step's hook.
+    ran_on = unquote(response.headers.get("X-DB-Name", "")) or db_name
+    set_last_db_name(ran_on)
+    from testmu_appium._step import current_step
+    if current_step() is not None:
+        record_db_name(ran_on)
 
     _log.info("[execute_db] result=%s", type(result).__name__)
     if output_variable:

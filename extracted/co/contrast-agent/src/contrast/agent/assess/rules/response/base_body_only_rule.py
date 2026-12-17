@@ -4,29 +4,27 @@ from contrast.agent.assess.rules.response.base_response_rule import BaseResponse
 
 
 class BaseBodyOnlyRule(BaseResponseRule):
+    inspects_body = True
+
     @property
     def name(self):
         raise NotImplementedError
 
-    def is_body_violated(self, body, form_tags):
+    def is_body_violated(self, form_tags):
         raise NotImplementedError
 
-    def is_violated(self, _, body, form_tags, meta_tags):
-        body_violated, body_properties = self.is_body_violated(body, form_tags)
+    def is_violated(self, _, form_tags, meta_tags):
+        body_violated, body_properties = self.is_body_violated(form_tags)
         return body_violated, body_properties
 
-    def build_properties(self, full_tag, body):
-        original_start = body.index(full_tag)
-        original_end = original_start + len(full_tag)
-
-        # 50chars before + full tag + 50 chars after
-        html = body[max(0, original_start - 50) : min(len(body), original_end + 50)]
-
-        redacted_start = html.index(full_tag)
-        redacted_end = redacted_start + len(full_tag)
-
+    def build_properties(self, tag):
+        """
+        Report the tag with up to 50 chars of html before and after it, as captured
+        while the response body was parsed.
+        """
+        snippet = tag.snippet
         return dict(
-            html=html,
-            start=str(redacted_start),
-            end=str(redacted_end),
+            html=snippet.html,
+            start=str(snippet.start),
+            end=str(snippet.end),
         )

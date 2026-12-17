@@ -194,6 +194,7 @@ class OpenAIResponsesCompletionProvider(DescribedCompletionProvider):
                 reasoning_level=effort if isinstance(effort, str) else None,
             ),
             output_type=utils.output_type(request.response_format),
+            request_stream=True,
         )
 
     @property

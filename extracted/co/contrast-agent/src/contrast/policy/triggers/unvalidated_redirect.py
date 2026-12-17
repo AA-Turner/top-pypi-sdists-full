@@ -35,18 +35,6 @@ unvalidated_redirect_triggers = [
         "source": "ARG_0,KWARG:url",
     },
     {
-        "module": "falcon",
-        "class_name": [
-            "HTTPMovedPermanently",
-            "HTTPFound",
-            "HTTPSeeOther",
-            "HTTPTemporaryRedirect",
-            "HTTPPermanentRedirect",
-        ],
-        "method_name": "__init__",
-        "source": "ARG_0,KWARG:location",
-    },
-    {
         # Used by fastapi for redirect responses
         "module": "starlette.responses",
         "class_name": "RedirectResponse",

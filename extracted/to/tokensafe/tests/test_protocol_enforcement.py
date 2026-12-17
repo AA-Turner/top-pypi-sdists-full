@@ -193,6 +193,39 @@ class TestStrictVerdicts(_EnvTest):
             self.assertEqual(pe.shell_read_verdict(f"cat {big} | head -20", cwd=ws,
                                                    workspace=ws, session_id="s5")["decision"], "allow")
 
+    def test_shell_sed_wide_range_denied_bounded_allowed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _fresh_env(tmp)
+            ws = os.path.join(tmp, "ws")
+            os.makedirs(ws)
+            big = _big_py(ws)
+            small = _small_py(ws)
+            os.environ["TOKENSAFE_MCP_ENFORCEMENT"] = "deny"
+            denied = pe.shell_read_verdict(f"sed -n '1,520p' {big}", cwd=ws, workspace=ws,
+                                           session_id="s5b")
+            self.assertEqual(denied["decision"], "deny")
+            self.assertIn("smart_read_file", denied["reason"])
+            self.assertIn("start_line", denied["reason"])
+            for bounded in (f"sed -n '1,100p' {big}", f"sed -n '1,520p' {small}",
+                            f"sed -n '1,100p' {big} | head -20"):
+                self.assertEqual(pe.shell_read_verdict(bounded, cwd=ws, workspace=ws,
+                                                       session_id="s5b")["decision"], "allow", bounded)
+
+    def test_shell_head_tail_awk_wide_reads_denied(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _fresh_env(tmp)
+            ws = os.path.join(tmp, "ws")
+            os.makedirs(ws)
+            big = _big_py(ws)
+            os.environ["TOKENSAFE_MCP_ENFORCEMENT"] = "deny"
+            for idx, cmd in enumerate((f"head -500 {big}", f"head -n 500 {big}",
+                                        f"tail -n 500 {big}", f"awk '{{print}}' {big}")):
+                verdict = pe.shell_read_verdict(cmd, cwd=ws, workspace=ws, session_id=f"s5c-{idx}")
+                self.assertEqual(verdict["decision"], "deny", cmd)
+            for allowed in (f"head -50 {big}", f"tail -20 {big}"):
+                self.assertEqual(pe.shell_read_verdict(allowed, cwd=ws, workspace=ws,
+                                                       session_id="s5d")["decision"], "allow", allowed)
+
     def test_multi_file_edit_denied(self):
         with tempfile.TemporaryDirectory() as tmp:
             _fresh_env(tmp)
@@ -347,6 +380,32 @@ class TestAntigravityHook(_EnvTest):
             strict = _handle(payload)
             self.assertEqual(strict["decision"], "deny")
             self.assertIn("smart_read_file", strict["reason"])
+
+    def test_read_advise_carries_smart_read_hint(self):
+        from hooks.pre_tool_use import _handle
+        with tempfile.TemporaryDirectory() as tmp:
+            _fresh_env(tmp)
+            ws = os.path.join(tmp, "ws")
+            os.makedirs(ws)
+            big = _big_py(ws)
+            res = _handle(self._payload(ws, "read_file", {"Path": big}))
+            self.assertEqual(res["decision"], "allow")
+            self.assertIn("smart_read_file", res.get("reason", ""))
+
+    def test_write_file_overwrite_denied_in_strict(self):
+        from hooks.pre_tool_use import _handle
+        with tempfile.TemporaryDirectory() as tmp:
+            _fresh_env(tmp)
+            ws = os.path.join(tmp, "ws")
+            os.makedirs(ws)
+            target = os.path.join(ws, "mod.py")
+            with open(target, "w", encoding="utf-8") as f:
+                f.write("x = 1\n")
+            os.environ["TOKENSAFE_MCP_ENFORCEMENT"] = "deny"
+            res = _handle(self._payload(ws, "write_file",
+                                        {"Path": target, "Content": "x = 2\n", "Overwrite": True}))
+            self.assertEqual(res["decision"], "deny")
+            self.assertIn("apply_edits", res["reason"])
 
     def test_native_grep_denied_in_strict(self):
         from hooks.pre_tool_use import _handle
@@ -552,6 +611,66 @@ class TestSessionStartContainer(_EnvTest):
             self.assertIn("folder of", text)
             self.assertIn("frontend/", text)
             self.assertIn("react", text.lower())
+
+
+
+class TestNativeWriteRedirect(_EnvTest):
+    """Antigravity write_file(Overwrite=true) over an existing code file redirects to apply_edits."""
+
+    def _ws(self, tmp):
+        ws = os.path.join(tmp, "ws")
+        os.makedirs(ws, exist_ok=True)
+        return ws
+
+    def test_overwrite_of_existing_code_file_denied_in_strict(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _fresh_env(tmp)
+            ws = self._ws(tmp)
+            target = os.path.join(ws, "mod.py")
+            with open(target, "w", encoding="utf-8") as f:
+                f.write("x = 1\n")
+            os.environ["TOKENSAFE_MCP_ENFORCEMENT"] = "deny"
+            verdict = pe.native_write_verdict("write_file", {"Path": target, "Content": "x = 2\n",
+                                                             "Overwrite": True},
+                                              workspace=ws, session_id="sw1")
+            self.assertEqual(verdict["decision"], "deny")
+            self.assertIn("apply_edits", verdict["reason"])
+
+    def test_new_file_docs_and_outside_workspace_allowed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _fresh_env(tmp)
+            ws = self._ws(tmp)
+            other = os.path.join(tmp, "other")
+            os.makedirs(other)
+            outside = os.path.join(other, "mod.py")
+            with open(outside, "w", encoding="utf-8") as f:
+                f.write("x = 1\n")
+            doc = os.path.join(ws, "NOTES.md")
+            with open(doc, "w", encoding="utf-8") as f:
+                f.write("# notes\n")
+            os.environ["TOKENSAFE_MCP_ENFORCEMENT"] = "deny"
+            for args in ({"Path": os.path.join(ws, "brand_new.py"), "Content": "y = 1\n"},
+                         {"Path": doc, "Content": "# new\n"},
+                         {"Path": outside, "Content": "x = 2\n"},
+                         {"Path": os.path.join(ws, "mod.py"), "Content": "x = 2\n",
+                          "Append": True}):
+                self.assertEqual(pe.native_write_verdict("write_file", args, workspace=ws,
+                                                         session_id="sw2")["decision"], "allow", args)
+
+    def test_mcp_write_and_advise_mode_allowed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _fresh_env(tmp)
+            ws = self._ws(tmp)
+            target = os.path.join(ws, "mod.py")
+            with open(target, "w", encoding="utf-8") as f:
+                f.write("x = 1\n")
+            for name in ("mcp__tokensafe__apply_edits", "mcp__tokensafe__edit_file", "tokensafe:apply_edits"):
+                self.assertEqual(pe.native_write_verdict(name, {"path": target}, workspace=ws,
+                                                         session_id="sw3")["decision"], "allow", name)
+            self.assertEqual(pe.native_write_verdict("write_file", {"Path": target}, workspace=ws,
+                                                     session_id="sw3")["decision"], "allow")
+            self.assertEqual(pe.native_write_verdict("Write", {"file_path": target}, workspace=ws,
+                                                     session_id="sw3")["decision"], "allow")
 
 
 if __name__ == "__main__":

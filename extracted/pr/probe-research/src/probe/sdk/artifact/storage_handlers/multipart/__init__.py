@@ -11,6 +11,7 @@ for _piece in (
     "probe.sdk.artifact.storage_handlers.multipart.parts",
     "probe.sdk.artifact.storage_handlers.multipart.queue",
     "probe.sdk.artifact.storage_handlers.multipart.staging",
+    "probe.sdk.artifact.storage_handlers.multipart.repoint",
     "probe.sdk.delivery.ops.op_handlers.multipart_upload",
     "probe.sdk.artifact.storage_handlers.multipart.multipart",
 ):
@@ -67,6 +68,13 @@ _HOMES = {
     "_check_staged": "probe.sdk.artifact.storage_handlers.multipart.staging",
     "StagedChanged": "probe.sdk.artifact.storage_handlers.multipart.staging",
     "get_staged_identity": "probe.sdk.artifact.storage_handlers.multipart.staging",
+    # probe.sdk.artifact.storage_handlers.multipart.repoint
+    "HOME_COPY_KEY": "probe.sdk.artifact.storage_handlers.multipart.repoint",
+    "MUST_MATCH_KEY": "probe.sdk.artifact.storage_handlers.multipart.repoint",
+    "set_staged_bytes": "probe.sdk.artifact.storage_handlers.multipart.repoint",
+    "reset_hash": "probe.sdk.artifact.storage_handlers.multipart.repoint",
+    "resume_from_source": "probe.sdk.artifact.storage_handlers.multipart.repoint",
+    "describe_unsendable": "probe.sdk.artifact.storage_handlers.multipart.repoint",
     # probe.sdk.delivery.ops.op_handlers.multipart_upload
     "SLICE_SECONDS": "probe.sdk.delivery.ops.op_handlers.multipart_upload",
     "execute_op": "probe.sdk.delivery.ops.op_handlers.multipart_upload",

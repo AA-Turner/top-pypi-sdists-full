@@ -7,7 +7,7 @@ from typing import Any
 import numpy as np
 
 from .errors import Error, DtypeError, MissingError, MissingDataType, ShapeError, IllegalLinkError, IncorrectDataType
-from .errors import ExpectedArrayError, IncorrectQuantityError
+from .errors import ExpectedArrayError, IncorrectQuantityError, ValidationWarning
 from ..build import GroupBuilder, DatasetBuilder, LinkBuilder, ReferenceBuilder
 from ..build.builders import BaseBuilder
 from ..spec import Spec, AttributeSpec, GroupSpec, DatasetSpec, RefSpec, LinkSpec
@@ -164,8 +164,9 @@ def _get_type_from_dtype_attr(data: Any, builder_dtype: list | None) -> tuple[st
             return "utf", None
         # Undetermined variable length data type
         raise EmptyArrayError()  # pragma: no cover
-    # Handle object dtype (zarr style variable-length strings)
-    if data.dtype.kind == 'O':
+    # Handle object dtype (zarr style variable-length strings) and numpy variable-length strings
+    # (np.dtypes.StringDType, kind 'T'), which carry no vlen metadata because they are self-describing
+    if data.dtype.kind in ('O', 'T'):
         if _get_length(data) > 0:
             return get_type(data[0], builder_dtype)
         return "utf", None
@@ -249,6 +250,50 @@ def check_shape(expected, received):
     return ret
 
 
+class ValidationResult:
+    """The errors and warnings found by a validation run.
+
+    The result behaves like its list of errors for the purposes of iteration, indexing, ``len``,
+    truth testing, and equality against a list, so that a caller which handles only errors can
+    treat the result as the list of errors. Warnings are reached through the ``warnings`` attribute.
+
+    Attributes:
+        errors (list): The :py:class:`~hdmf.validate.errors.Error` objects found, which make the
+            data invalid.
+        warnings (list): The :py:class:`~hdmf.validate.errors.ValidationWarning` objects found,
+            which leave the data valid.
+    """
+
+    @docval({'name': 'errors', 'type': (list, tuple), 'doc': 'the validation errors found', 'default': None},
+            {'name': 'warnings', 'type': (list, tuple), 'doc': 'the validation warnings found', 'default': None})
+    def __init__(self, **kwargs):
+        errors, warnings = getargs('errors', 'warnings', kwargs)
+        self.errors = list(errors) if errors is not None else []
+        self.warnings = list(warnings) if warnings is not None else []
+
+    def __iter__(self):
+        return iter(self.errors)
+
+    def __len__(self):
+        return len(self.errors)
+
+    def __bool__(self):
+        return bool(self.errors)
+
+    def __getitem__(self, i):
+        return self.errors[i]
+
+    def __eq__(self, other):
+        if isinstance(other, ValidationResult):
+            return self.errors == other.errors and self.warnings == other.warnings
+        if isinstance(other, list):
+            return self.errors == other
+        return NotImplemented
+
+    def __repr__(self):
+        return "ValidationResult(errors=%r, warnings=%r)" % (self.errors, self.warnings)
+
+
 class ValidatorMap:
     """A class for keeping track of Validator objects for all data types in a namespace"""
 
@@ -256,6 +301,7 @@ class ValidatorMap:
     def __init__(self, **kwargs):
         ns = getargs('namespace', kwargs)
         self.__ns = ns
+        self.__catalog = getattr(ns, '_namespace_catalog', None)
         tree = defaultdict(list)
         types = ns.get_registered_types()
         self.__type_key = ns.get_spec(types[0]).type_key()
@@ -295,6 +341,23 @@ class ValidatorMap:
     def namespace(self):
         return self.__ns
 
+    def _get_data_type_known_to_namespace(self, builder):
+        """Return the data type of a typed builder, or its nearest parent type that this namespace defines.
+
+        A builder whose type comes from another loaded namespace, e.g., a second extension, is looked up
+        in the namespace stored on the builder.
+        """
+        data_type = builder.attributes.get(self.__type_key)
+        if data_type is None or data_type in self.__validators or self.__catalog is None:
+            return data_type
+        builder_namespace = builder.attributes.get('namespace')
+        if builder_namespace not in self.__catalog.namespaces:
+            return data_type
+        for parent_type in self.__catalog.get_namespace(builder_namespace).get_hierarchy(data_type):
+            if parent_type in self.__validators:
+                return parent_type
+        return data_type
+
     @docval({'name': 'spec', 'type': (Spec, str), 'doc': 'the specification to use to validate'},
             returns='all valid sub data types for the given spec', rtype=tuple)
     def valid_types(self, **kwargs):
@@ -325,7 +388,7 @@ class ValidatorMap:
             raise ValueError(msg)
 
     @docval({'name': 'builder', 'type': BaseBuilder, 'doc': 'the builder to validate'},
-            returns="a list of errors found", rtype=list)
+            returns="a ValidationResult containing the errors and warnings found", rtype=ValidationResult)
     def validate(self, **kwargs):
         """Validate a builder against a Spec
 
@@ -338,7 +401,10 @@ class ValidatorMap:
             msg = "builder must have data type defined with attribute '%s'" % self.__type_key
             raise ValueError(msg)
         validator = self.get_validator(dt)
-        return validator.validate(builder)
+        issues = validator.validate(builder)
+        warnings = [issue for issue in issues if isinstance(issue, ValidationWarning)]
+        errors = [issue for issue in issues if not isinstance(issue, ValidationWarning)]
+        return ValidationResult(errors=errors, warnings=warnings)
 
 
 class Validator(metaclass=ABCMeta):
@@ -659,7 +725,7 @@ class GroupValidator(BaseStorageValidator):
                 yield self.__construct_illegal_link_error(child_spec, parent_builder)
                 return  # do not validate illegally linked objects
             child_builder = child_builder.builder
-        child_builder_data_type = child_builder.attributes.get(self.spec.type_key())
+        child_builder_data_type = self.vmap._get_data_type_known_to_namespace(child_builder)
         for child_validator in self.__get_child_validators(child_spec, child_builder_data_type):
             yield from child_validator.validate(child_builder)
 
@@ -831,10 +897,8 @@ class SpecMatcher:
                 return True
             valid_validators = self.vmap.valid_types(spec.data_type)
             valid_types = [v.spec.data_type for v in valid_validators]
-            if isinstance(builder, LinkBuilder):
-                dt = builder.builder.attributes.get(spec.type_key())
-            else:
-                dt = builder.attributes.get(spec.type_key())
+            target = builder.builder if isinstance(builder, LinkBuilder) else builder
+            dt = self.vmap._get_data_type_known_to_namespace(target)
             return dt in valid_types
 
         return list(filter(compatible_type, candidates))

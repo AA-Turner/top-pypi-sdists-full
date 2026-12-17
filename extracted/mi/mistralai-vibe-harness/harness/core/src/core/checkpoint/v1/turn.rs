@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
 
@@ -79,6 +81,10 @@ enum CheckpointTurnStateRepr {
         input_reduced: bool,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         program_calls: Vec<ProgramCalls>,
+        /// Omitted when empty. A checkpoint written before the field existed restores it empty,
+        /// so the Turn's next search prints the guidance again.
+        #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+        connector_guidance_shown: BTreeSet<String>,
     },
     Terminal {
         turn_id: String,
@@ -120,6 +126,7 @@ impl CheckpointTurnState {
                     delivered_steering: active.delivered_steering,
                     input_reduced: active.input_reduced,
                     program_calls: active.program_calls.clone(),
+                    connector_guidance_shown: active.connector_guidance_shown.clone(),
                 }))
             }
             TurnState::Terminal { turn_id, outcome } => {
@@ -176,6 +183,7 @@ impl CheckpointTurnState {
                 delivered_steering,
                 input_reduced,
                 program_calls,
+                connector_guidance_shown,
             } => {
                 if !matches!(queued, CheckpointQueuedTurn::Empty) {
                     return Err("checkpoint contains pending queued requests; resume with the previous build before upgrading".to_string());
@@ -199,6 +207,7 @@ impl CheckpointTurnState {
                     delivered_steering,
                     input_reduced,
                     program_calls,
+                    connector_guidance_shown,
                 }))
             }
             CheckpointTurnStateRepr::Terminal { turn_id, outcome } => {

@@ -6,7 +6,8 @@ import dataclasses
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from datetime import timedelta
-from typing import Protocol, assert_never, cast
+from pathlib import Path
+from typing import TYPE_CHECKING, Protocol, assert_never, cast
 from uuid import UUID, uuid4
 
 from pydantic import TypeAdapter
@@ -19,6 +20,7 @@ from ...runtime.agents.execution import AgentRuntimeBinding
 from ...runtime.agents.policy import SubagentPolicy
 from ...runtime.capabilities import (
     DEFAULT_CALLBACK_TIMEOUT,
+    ApprovalCallbackInvocation,
     CapabilityRegistrationRegistry,
     McpCapabilityHost,
     MistralConnectorHost,
@@ -48,12 +50,13 @@ from ...runtime.http_pool import HttpTransportPool
 from ...runtime.logging import get_logger, session_log_ids
 from ...runtime.model import keep_unknown_fields
 from ...runtime.observability import ObservabilitySink, ObservationContext
-from ...runtime.sandbox import SandboxResource
 from ...runtime.session.background_processes import (
     ProcessControlError,
     ProcessOutputInterruptedError,
 )
 from ...runtime.session.callbacks import (
+    ApprovalFileTarget,
+    approval_requests_outside_default_scope,
     build_capability_callback_result,
     public_callback_id,
 )
@@ -117,7 +120,13 @@ from ...runtime.session.runtime import RefreshTurnActiveError, SessionRuntime
 from ...runtime.session.state import RuntimeSessionState
 from ...runtime.session.turn_policy import DEFAULT_TURN_EXECUTION_POLICY, TurnExecutionPolicy
 from ...runtime.tools.handler import BuiltinToolHandler, FilesystemHandler
+from ...runtime.tools.models import ToolExecutionResult
 from ...runtime.tools.processes import BackgroundProcessToolHandler
+from ...runtime.tools.sandbox import (
+    OUTSIDE_DEFAULT_SCOPE_FILE_TOOL_PATH_ARGUMENTS,
+    allow_outside_default_scope_for_call,
+)
+from ...sandbox_helpers.results import SandboxToolError
 from ...session_values import CancelledCause, ProtocolError
 from .local_admission import LocalMessageAdmission, LocalMessageFiles, message_content
 from .local_lifetime import finish_local_cleanup
@@ -142,7 +151,7 @@ from .local_record import (
 )
 from .local_store import LocalMessageReceipt
 from .models.base import SessionModel
-from .models.callbacks import EncryptedCallbackResult
+from .models.callbacks import ApprovalCallback, EncryptedCallbackResult
 from .models.common import EncryptedValue, OutputType
 from .models.configuration import AgentConfig
 from .models.content import (
@@ -151,6 +160,7 @@ from .models.content import (
     TextContentBlock,
 )
 from .models.events import (
+    CallbackResolvedEvent,
     ClientTransportStreamItem,
     HistoryRewoundEvent,
 )
@@ -215,6 +225,9 @@ from .transport import (
     UnsupportedSessionProcedureError,
 )
 
+if TYPE_CHECKING:
+    from ...runtime.sandbox import SandboxResource
+
 logger = get_logger(__name__)
 
 LOCAL_SESSION_PROCEDURES: tuple[Procedure, ...] = (
@@ -253,6 +266,42 @@ _UNSUPPORTED_LOCAL_PROCEDURE_REASONS = {
     "app_server/session/plugin/info": "plugin inventory is not implemented by the local Host",
     "app_server/session/plugin/reload": "plugin reload is not implemented by the local Host",
 }
+
+
+class _OutsideDefaultScopeToolHandler(BuiltinToolHandler):
+    """Apply a consumed one-call outside-default-scope opt-in only to its matching file call."""
+
+    def __init__(
+        self,
+        delegate: BuiltinToolHandler,
+        consume_grant: Callable[[core_protocol.RuntimeBuiltinToolCallAction], Path | None],
+    ) -> None:
+        self._delegate = delegate
+        self._consume_grant = consume_grant
+
+    def resolve_outside_default_scope_path(self, requested: str) -> Path | None:
+        resolver = getattr(self._delegate, "resolve_outside_default_scope_path", None)
+        if not callable(resolver):
+            return None
+        resolved = resolver(requested)
+        return resolved if isinstance(resolved, Path) else None
+
+    def is_outside_default_scope_path(self, requested: str, resolved: Path) -> bool | None:
+        checker = getattr(self._delegate, "is_outside_default_scope_path", None)
+        if not callable(checker):
+            return None
+        result = checker(requested, resolved)
+        return result if isinstance(result, bool) else None
+
+    async def execute(
+        self,
+        action: core_protocol.RuntimeBuiltinToolCallAction,
+    ) -> ToolExecutionResult:
+        authorized_path = self._consume_grant(action)
+        if authorized_path is not None:
+            with allow_outside_default_scope_for_call(authorized_path):
+                return await self._delegate.execute(action)
+        return await self._delegate.execute(action)
 
 
 class LocalSessionResource(Protocol):
@@ -343,7 +392,7 @@ class LocalSessionExecution(SessionEventPublisher, SessionTransport):
         drive_when_addressable: bool = False,
         catalogue_fetcher_factory: CatalogueFetcherFactory | None = None,
         completion_budget: CompletionBudget | None = None,
-        sandbox: SandboxResource | None = None,
+        sandbox: "SandboxResource | None" = None,
         http_transport_pool: HttpTransportPool | None = None,
     ) -> None:
         self._admission = LocalMessageAdmission(message_files)
@@ -379,11 +428,21 @@ class LocalSessionExecution(SessionEventPublisher, SessionTransport):
         self._session_id_factory = session_id_factory or _build_session_id
         self._resources = tuple(resources)
         self._session_resources = tuple(session_resources)
+        self._sandbox = sandbox
         self._holds_own_resources = bool(self._resources) or sandbox is not None
         self._disposing = False
         self._closing = False
         self._closed = False
         self._close_task: asyncio.Task[None] | None = None
+        # Ephemeral one-call outside-default-scope authorizations keyed by (turn_id, call_id).
+        # Never persisted: a restart or follow-up call always fails closed.
+        self._outside_default_scope_grants: dict[tuple[str, str], tuple[str, str, Path]] = {}
+        # Public callback IDs whose winning answer opted in to outside-default-scope, retained
+        # only until their CallbackResolvedEvent is published or the Session closes.
+        self._outside_default_scope_callback_ids: set[str] = set()
+        wrapped_tools, self._outside_default_scope_tools = self._wrap_outside_default_scope_tools(
+            runtime_builtin_tools
+        )
         self._host: LocalSessionHost | None = LocalSessionHost(
             completion_provider_factory=completion_provider_factory,
             provider_credentials=provider_credentials,
@@ -391,9 +450,11 @@ class LocalSessionExecution(SessionEventPublisher, SessionTransport):
             journal=self._journal,
             event_publisher=self,
             determinism=determinism or LocalDeterminismSource(),
-            runtime_builtin_tools=runtime_builtin_tools,
+            runtime_builtin_tools=wrapped_tools,
             callback_port=self._callback_port,
             callback_timeout=callback_timeout,
+            resolve_approval_target=self._resolve_approval_target,
+            is_outside_default_scope_approval=self._is_outside_default_scope_approval,
             mcp_host=mcp_host,
             connector_host=connector_host,
             skill_host=skill_host,
@@ -572,6 +633,9 @@ class LocalSessionExecution(SessionEventPublisher, SessionTransport):
             if isinstance(event, HistoryRewoundEvent):
                 self.record.receipts.commit_rewinds_from(event.from_entry_id, among=self._rewinding)
         await self.record.publish(batch)
+        for event in batch.events:
+            if isinstance(event, CallbackResolvedEvent):
+                self._outside_default_scope_callback_ids.discard(event.callback_id)
 
     async def read_events(
         self,
@@ -735,6 +799,8 @@ class LocalSessionExecution(SessionEventPublisher, SessionTransport):
         await self.close()
 
     async def _close_owned_resources(self) -> None:
+        self._outside_default_scope_grants.clear()
+        self._outside_default_scope_callback_ids.clear()
         close_error: BaseException | None = None
         try:
             async with self._lifecycle_lock:
@@ -876,8 +942,10 @@ class LocalSessionExecution(SessionEventPublisher, SessionTransport):
                 continuation=(
                     fork_continuation(seed, session_id=session_id) if seed is not None else None
                 ),
+                on_created_at=self.record.set_initial_created_at,
             )
             runtime_created_at = runtime.state.event_producer.session_created_at
+            self.record.set_initial_created_at(runtime_created_at)
             # Store the message without calling the model. Only the driver task calls the
             # model, and it starts after the start succeeds, so a refused or failed
             # start disposes a Runtime that never called the model.
@@ -919,16 +987,6 @@ class LocalSessionExecution(SessionEventPublisher, SessionTransport):
                 self.record.session_id if self.record.parent_session_id else ""
             )
             raise
-        self.record.state = self.record.state.model_copy(
-            update={
-                "session": self.record.state.session.model_copy(
-                    update={
-                        "created_at": runtime_created_at,
-                        "updated_at": max(self.record.state.session.updated_at, runtime_created_at),
-                    }
-                )
-            }
-        )
         self.record.agent_config = params.agent_config.model_copy(deep=True)
         self.record.start_params = params.model_copy(deep=True)
         if initial_command is not None:
@@ -1659,6 +1717,15 @@ class LocalSessionExecution(SessionEventPublisher, SessionTransport):
         if next_policy is None and self._resolve_agents is not None:
             next_policy, next_agents, definition = self._resolve_agents(config, definition)
         revision = runtime.state.active_capability_revision
+        wrapped_moved_tools: MovedTools | None = None
+        moved_outside_default_scope_tools: frozenset[str] | None = None
+        if moved_tools is not None:
+            moved_builtins, moved_filesystem = moved_tools
+            wrapped_builtins, moved_outside_default_scope_tools = (
+                self._wrap_outside_default_scope_tools(moved_builtins)
+            )
+            assert wrapped_builtins is not None
+            wrapped_moved_tools = (wrapped_builtins, moved_filesystem)
         try:
             await self._require_host().refresh(
                 runtime,
@@ -1666,7 +1733,7 @@ class LocalSessionExecution(SessionEventPublisher, SessionTransport):
                 registrations=self._registrations,
                 agent_definition=definition,
                 relocation=relocation,
-                moved_tools=moved_tools,
+                moved_tools=wrapped_moved_tools,
                 context_messages=context_messages,
                 agents=next_agents,
             )
@@ -1678,6 +1745,8 @@ class LocalSessionExecution(SessionEventPublisher, SessionTransport):
             ) from error
         except ContextDoesNotFitError as error:
             if runtime.state.active_capability_revision != revision:
+                if moved_outside_default_scope_tools is not None:
+                    self._outside_default_scope_tools = moved_outside_default_scope_tools
                 await self._record_applied_config(
                     definition, config, next_policy, error, before_save
                 )
@@ -1689,10 +1758,14 @@ class LocalSessionExecution(SessionEventPublisher, SessionTransport):
             ) from error
         except BaseException as error:
             if runtime.state.active_capability_revision != revision:
+                if moved_outside_default_scope_tools is not None:
+                    self._outside_default_scope_tools = moved_outside_default_scope_tools
                 await self._record_applied_config(
                     definition, config, next_policy, error, before_save
                 )
             raise
+        if moved_outside_default_scope_tools is not None:
+            self._outside_default_scope_tools = moved_outside_default_scope_tools
         self._agent_definition = definition
         self.record.subagent_policy = next_policy
         applied = self.record.agent_config = config.model_copy(deep=True)
@@ -1760,18 +1833,216 @@ class LocalSessionExecution(SessionEventPublisher, SessionTransport):
             # A local Session runs in its client's process, so it never has encrypted content.
             raise LocalSessionCallbackRejectedError("A local Session takes no encrypted answer")
         try:
-            result = build_capability_callback_result(opened, params.result)
+            result = build_capability_callback_result(
+                opened,
+                params.result,
+                allow_outside_default_scope_supported=self._supports_outside_default_scope(
+                    opened.invocation
+                ),
+            )
         except ValueError as error:
             raise LocalSessionCallbackRejectedError(str(error)) from error
 
-        await self._callback_port.resolve(result)
+        public_id = public_callback_id(callback_id)
+        grant_key: tuple[str, str] | None = None
+        if isinstance(
+            opened.invocation, ApprovalCallbackInvocation
+        ) and approval_requests_outside_default_scope(params.result):
+            grant_key = self._record_outside_default_scope_grant(callback_id, opened.invocation)
+            self._outside_default_scope_callback_ids.add(public_id)
+
+        try:
+            await self._callback_port.resolve(result)
+        except BaseException:
+            if grant_key is not None:
+                self._outside_default_scope_grants.pop(grant_key, None)
+                self._outside_default_scope_callback_ids.discard(public_id)
+            raise
         if not self._callback_port.is_resolved(callback_id):
+            if grant_key is not None:
+                self._outside_default_scope_grants.pop(grant_key, None)
+                self._outside_default_scope_callback_ids.discard(public_id)
             # The deadline passed before this answer arrived; the callback timed out instead.
             raise LocalSessionCallbackSettledError(
                 f"Local Session callback {params.result.callback_id!r} is no longer pending"
             )
-        await self._resolution_published(public_callback_id(callback_id))
+        await self._resolution_published(public_id)
         return CallbackResultResponse(last_event_id=self.record._last_event_id)
+
+    def _is_outside_default_scope_approval(self, public_id: str) -> bool:
+        return public_id in self._outside_default_scope_callback_ids
+
+    def _supports_outside_default_scope(self, invocation: object) -> bool:
+        if self._sandbox is not None or (
+            self.record.agent_config is not None and self.record.agent_config.sandbox is not None
+        ):
+            return False
+        if (
+            isinstance(invocation, ApprovalCallbackInvocation)
+            and invocation.tool_id in OUTSIDE_DEFAULT_SCOPE_FILE_TOOL_PATH_ARGUMENTS
+        ):
+            return invocation.tool_id in self._outside_default_scope_tools
+        return True
+
+    def _wrap_outside_default_scope_tools(
+        self,
+        runtime_builtin_tools: Mapping[
+            core_protocol.RuntimeBuiltinToolName,
+            BuiltinToolHandler,
+        ]
+        | None,
+    ) -> tuple[
+        dict[core_protocol.RuntimeBuiltinToolName, BuiltinToolHandler] | None,
+        frozenset[str],
+    ]:
+        if runtime_builtin_tools is None:
+            return None, frozenset()
+        supported: set[str] = set()
+        wrapped: dict[core_protocol.RuntimeBuiltinToolName, BuiltinToolHandler] = {}
+        for name, handler in runtime_builtin_tools.items():
+            if name in OUTSIDE_DEFAULT_SCOPE_FILE_TOOL_PATH_ARGUMENTS and getattr(
+                handler, "supports_outside_default_scope", False
+            ):
+                supported.add(name)
+                wrapped[name] = _OutsideDefaultScopeToolHandler(
+                    handler, self._consume_outside_default_scope_grant
+                )
+            else:
+                wrapped[name] = handler
+        return wrapped, frozenset(supported)
+
+    def _opened_approval_callback(self, public_id: str) -> ApprovalCallback | None:
+        state = self.record.state
+        if state is None:
+            return None
+        for callback in state.active_callbacks:
+            if callback.id == public_id and isinstance(callback, ApprovalCallback):
+                return callback
+        return None
+
+    def _resolve_approval_target(
+        self,
+        public_id: str,
+        invocation: ApprovalCallbackInvocation,
+    ) -> ApprovalFileTarget | None:
+        existing = self._opened_approval_callback(public_id)
+        if existing is not None:
+            if existing.resolved_path is not None and existing.outside_default_scope is not None:
+                return ApprovalFileTarget(
+                    resolved_path=existing.resolved_path,
+                    outside_default_scope=existing.outside_default_scope,
+                )
+            return None
+        if not self._supports_outside_default_scope(invocation):
+            return None
+        path_argument = OUTSIDE_DEFAULT_SCOPE_FILE_TOOL_PATH_ARGUMENTS.get(invocation.tool_id)
+        if path_argument is None:
+            return None
+        requested_path = invocation.input.get(path_argument)
+        if not isinstance(requested_path, str) or not requested_path.strip():
+            return None
+        if invocation.tool_id == "file_system.edit" and requested_path != requested_path.strip():
+            return None
+        host = self._host
+        if host is None:
+            return None
+        handler = host.active_builtin_tool(
+            cast(core_protocol.RuntimeBuiltinToolName, invocation.tool_id)
+        )
+        resolver = getattr(handler, "resolve_outside_default_scope_path", None)
+        checker = getattr(handler, "is_outside_default_scope_path", None)
+        if not callable(resolver) or not callable(checker):
+            return None
+        try:
+            resolved = resolver(requested_path)
+        except (SandboxToolError, OSError, ValueError):
+            return None
+        if not isinstance(resolved, Path) or not resolved.is_absolute() or "\x00" in str(resolved):
+            return None
+        try:
+            outside = checker(requested_path, resolved)
+        except (SandboxToolError, OSError, ValueError):
+            return None
+        if not isinstance(outside, bool):
+            return None
+        return ApprovalFileTarget(
+            resolved_path=str(resolved),
+            outside_default_scope=outside,
+        )
+
+    def _record_outside_default_scope_grant(
+        self,
+        callback_id: str,
+        invocation: ApprovalCallbackInvocation,
+    ) -> tuple[str, str] | None:
+        path_argument = OUTSIDE_DEFAULT_SCOPE_FILE_TOOL_PATH_ARGUMENTS.get(invocation.tool_id)
+        if path_argument is None:
+            return None
+        requested_path = invocation.input.get(path_argument)
+        if not isinstance(requested_path, str) or not requested_path.strip():
+            raise LocalSessionCallbackRejectedError(
+                f"Cannot bind outside-default-scope path for {invocation.tool_id}"
+            )
+        handler = self._require_host().active_builtin_tool(
+            cast(core_protocol.RuntimeBuiltinToolName, invocation.tool_id)
+        )
+        resolver = getattr(handler, "resolve_outside_default_scope_path", None)
+        if not callable(resolver):
+            raise LocalSessionCallbackRejectedError(
+                f"Cannot bind outside-default-scope path for {invocation.tool_id}"
+            )
+        try:
+            resolved = resolver(requested_path)
+        except SandboxToolError as error:
+            raise LocalSessionCallbackRejectedError(error.message) from error
+        if not isinstance(resolved, Path) or not resolved.is_absolute():
+            raise LocalSessionCallbackRejectedError(
+                f"Cannot bind outside-default-scope path for {invocation.tool_id}"
+            )
+        opened_callback = self._opened_approval_callback(public_callback_id(callback_id))
+        if (
+            opened_callback is None
+            or opened_callback.resolved_path is None
+            or not opened_callback.resolved_path.strip()
+            or "\x00" in opened_callback.resolved_path
+        ):
+            raise LocalSessionCallbackRejectedError(
+                f"Approval request has no bound resolved path for {invocation.tool_id}"
+            )
+        if not Path(opened_callback.resolved_path).is_absolute():
+            raise LocalSessionCallbackRejectedError(
+                f"Approval request has no bound resolved path for {invocation.tool_id}"
+            )
+        if str(resolved) != opened_callback.resolved_path:
+            raise LocalSessionCallbackRejectedError(
+                "Resolved path changed since approval was requested"
+            )
+        key = (invocation.turn_id, invocation.tool_call_id)
+        self._outside_default_scope_grants[key] = (
+            invocation.tool_id,
+            requested_path,
+            resolved,
+        )
+        return key
+
+    def _consume_outside_default_scope_grant(
+        self,
+        action: core_protocol.RuntimeBuiltinToolCallAction,
+    ) -> Path | None:
+        grant = self._outside_default_scope_grants.pop((action.turn_id, action.call_id), None)
+        if grant is None:
+            return None
+        path_argument = OUTSIDE_DEFAULT_SCOPE_FILE_TOOL_PATH_ARGUMENTS.get(action.call.name)
+        if path_argument is None:
+            return None
+        requested_path = action.call.arguments.get(path_argument)
+        grant_tool, grant_path, authorized_path = grant
+        if isinstance(requested_path, str) and (grant_tool, grant_path) == (
+            action.call.name,
+            requested_path,
+        ):
+            return authorized_path
+        return None
 
     async def _resolution_published(self, public_id: str) -> None:
         """Wait until the Session's state no longer lists the answered callback.

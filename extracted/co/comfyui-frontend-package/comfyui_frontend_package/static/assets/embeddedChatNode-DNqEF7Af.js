@@ -1,0 +1,1 @@
+import"./rolldown-runtime-CWfV2p-C.js";import{i as e}from"./nodeDefStore-B6gnPvSr.js";function isEmbeddedChatNode(t){return(t===`Chat`||t===`ChatInput`)&&e().getNodeDefByName(t)?.python_module===`comfy_extras.nodes_chat`}export{isEmbeddedChatNode as t};

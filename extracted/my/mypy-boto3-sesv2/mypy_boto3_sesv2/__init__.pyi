@@ -13,6 +13,7 @@ Usage::
         Client,
         ListEmailIdentityCertificatesPaginator,
         ListMultiRegionEndpointsPaginator,
+        ListRecommendationEventsPaginator,
         ListReputationEntitiesPaginator,
         ListResourceTenantsPaginator,
         ListTenantResourcesPaginator,
@@ -25,6 +26,7 @@ Usage::
 
     list_email_identity_certificates_paginator: ListEmailIdentityCertificatesPaginator = client.get_paginator("list_email_identity_certificates")
     list_multi_region_endpoints_paginator: ListMultiRegionEndpointsPaginator = client.get_paginator("list_multi_region_endpoints")
+    list_recommendation_events_paginator: ListRecommendationEventsPaginator = client.get_paginator("list_recommendation_events")
     list_reputation_entities_paginator: ListReputationEntitiesPaginator = client.get_paginator("list_reputation_entities")
     list_resource_tenants_paginator: ListResourceTenantsPaginator = client.get_paginator("list_resource_tenants")
     list_tenant_resources_paginator: ListTenantResourcesPaginator = client.get_paginator("list_tenant_resources")
@@ -36,6 +38,7 @@ from .client import SESV2Client
 from .paginator import (
     ListEmailIdentityCertificatesPaginator,
     ListMultiRegionEndpointsPaginator,
+    ListRecommendationEventsPaginator,
     ListReputationEntitiesPaginator,
     ListResourceTenantsPaginator,
     ListTenantResourcesPaginator,
@@ -48,6 +51,7 @@ __all__ = (
     "Client",
     "ListEmailIdentityCertificatesPaginator",
     "ListMultiRegionEndpointsPaginator",
+    "ListRecommendationEventsPaginator",
     "ListReputationEntitiesPaginator",
     "ListResourceTenantsPaginator",
     "ListTenantResourcesPaginator",

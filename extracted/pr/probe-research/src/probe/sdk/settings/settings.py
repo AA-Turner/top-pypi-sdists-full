@@ -269,6 +269,11 @@ def config_path() -> Path:
     override = os.environ.get(CONFIG_PATH_ENV)
     if override:
         return Path(override)
+    return get_default_config_path()
+
+
+def get_default_config_path() -> Path:
+    """Where the config lives with no `PROBE_CONFIG_PATH`: `XDG_CONFIG_HOME`, then `~/.config`."""
     base = os.environ.get(XDG_CONFIG_HOME_ENV)
     root = Path(base) if base else homedir.home() / ".config"
     return root / "probe" / "config.json"

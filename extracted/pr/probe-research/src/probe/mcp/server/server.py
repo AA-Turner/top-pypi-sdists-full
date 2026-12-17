@@ -927,7 +927,7 @@ def _register_episodes(mcp, svc):
         branch: Annotated[_SampleText, Field(description=_SM_BRANCH_DOC)] = "",
         rollout: Annotated[_SampleText, Field(description=_SM_ROLLOUT_DOC)] = "",
         task: Annotated[_TaskKey, Field(description=_SM_TASK_DOC)] = "",
-        step: Annotated[int | None, Field(ge=0, description=_SM_STEP_DOC)] = None,
+        step: Annotated[Annotated[int, Field(ge=0)] | Literal["all"] | None, Field(description=_SM_STEP_DOC)] = None,
         result: Annotated[_SampleText, Field(description=_SM_FILTER_DOC)] = "",
         reward: Annotated[float | None, Field(description=_SM_FILTER_DOC)] = None,
         split: Annotated[_SampleText, Field(description=_SM_SPLIT_DOC)] = "",

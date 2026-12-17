@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: keras-nightly
-Version: 3.17.0.dev2026121603
+Version: 3.17.0.dev2026121703
 Summary: Multi-backend Keras
 Author-email: Keras team <keras-users@googlegroups.com>
 License: Apache License 2.0
@@ -28,6 +28,8 @@ Requires-Dist: ml-dtypes
 Requires-Dist: packaging
 Provides-Extra: gcs
 Requires-Dist: etils[epath-gcs]; extra == "gcs"
+Provides-Extra: onnxruntime
+Requires-Dist: keras-onnxruntime-nightly~=3.17.0.dev0; extra == "onnxruntime"
 Provides-Extra: openvino
 Requires-Dist: keras-openvino-nightly~=3.17.0.dev0; extra == "openvino"
 Provides-Extra: mlx

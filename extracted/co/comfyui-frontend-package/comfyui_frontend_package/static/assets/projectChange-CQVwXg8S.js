@@ -1,0 +1,1 @@
+import"./rolldown-runtime-CWfV2p-C.js";function hasProjectChange(e){return!!e&&(e.freezes_projects.length>0||e.over_project_limit)}export{hasProjectChange as t};

@@ -8,7 +8,7 @@ import os
 import json
 import base64
 import html as html_lib
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Dict, Any, List
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -31,6 +31,17 @@ RED = "\033[31m"
 MAGENTA = "\033[35m"
 BLUE = "\033[34m"
 DIM = "\033[2m"
+
+def _local_clock(stamp: Any) -> str:
+    """Stored timestamps are UTC: show the user's local wall-clock time."""
+    from tokensafe.timeutil import parse_stored_ts
+
+    parsed = parse_stored_ts(stamp)
+    if parsed is None:
+        text = str(stamp or "")
+        return text.split("T")[1][:8] if "T" in text else text
+    return parsed.replace(tzinfo=timezone.utc).astimezone().strftime("%H:%M:%S")
+
 
 def render_bar(percentage: float, width: int = 24) -> str:
     """Renders a visual ASCII progress bar."""
@@ -101,6 +112,30 @@ def basis_label(source: str, data: Dict[str, Any]) -> str:
         share = round(est / saved * 100.0) if saved else 0
         return f"mixed ({share}% est.)"
     return basis
+
+
+# Bookkeeping events that exist for observability, never for savings.
+ZERO_SAVINGS_SOURCES = {"CACHE_OBS", "TOOL_CALL", "TURN_START", "TURN_END"}
+
+
+def saving_breakdown(summary: Dict[str, Any]) -> list:
+    """Breakdown rows that actually saved tokens, biggest first.
+
+    Events with saved == 0 (RAW_SLICE misses, PROMPT hint-mode records and
+    other bookkeeping markers) inflate the event counts and render as
+    "+0 tokens saved" noise, so they stay out of every savings table. The raw
+    summary["breakdown"] still carries them for anyone who wants them.
+    """
+    rows = []
+    for source, data in (summary.get("breakdown") or {}).items():
+        if source in ZERO_SAVINGS_SOURCES:
+            continue
+        saved = int(data.get("saved", 0) or 0)
+        if saved <= 0:
+            continue
+        rows.append((source, data))
+    rows.sort(key=lambda item: int(item[1].get("saved", 0) or 0), reverse=True)
+    return rows
 
 
 class Dashboard:
@@ -254,9 +289,10 @@ class Dashboard:
         if not breakdown:
             out.append(f"  {DIM}No events recorded yet. Run a prompt to see live optimization.{RESET}\n")
         else:
-            for source, data in breakdown.items():
-                if source == "CACHE_OBS":
-                    continue  # zero-savings observability event — has its own panel above
+            rows = saving_breakdown(summary)
+            if not rows:
+                out.append(f"  {DIM}No savings recorded yet.{RESET}")
+            for source, data in rows:
                 s_name = EVENT_NAMES.get(source, source)
                 out.append(
                     f"  • {BOLD}{s_name:<32}{RESET} : {GREEN}{data['saved']:,} tokens saved{RESET} "
@@ -270,7 +306,7 @@ class Dashboard:
             out.append(f"  {DIM}No activity recorded yet.{RESET}")
         else:
             for ev in recent:
-                t_str = ev["timestamp"].split("T")[1][:8] if "T" in ev["timestamp"] else ev["timestamp"]
+                t_str = _local_clock(ev["timestamp"])
                 ev_type = ev["event_type"]
                 saved = ev["saved_tokens"]
                 pct_ev = ev["reduction_pct"]
@@ -395,9 +431,7 @@ class Dashboard:
         md.append("\n### Source Breakdown\n")
         md.append("| Pipeline Stage | Basis | Events | Tokens Saved |")
         md.append("| :--- | :--- | :--- | :--- |")
-        for source, data in summary.get("breakdown", {}).items():
-            if source in ("CACHE_OBS", "TOOL_CALL", "TURN_START", "TURN_END"):
-                continue  # zero-savings bookkeeping events (observability/turn markers)
+        for source, data in saving_breakdown(summary):
             s_name = EVENT_NAMES.get(source, source)
             md.append(f"| **{s_name}** | {basis_label(source, data)} | {data['count']} | `{data['saved']:,}` |")
 
@@ -420,7 +454,7 @@ class Dashboard:
         md.append("| Timestamp | Event Type | Basis | Scope | Tokens Before ➔ After | Saved |")
         md.append("| :--- | :--- | :--- | :--- | :--- | :--- |")
         for ev in recent:
-            t_str = ev["timestamp"].split("T")[1][:8] if "T" in ev["timestamp"] else ev["timestamp"]
+            t_str = _local_clock(ev["timestamp"])
             raw_details = ev.get("details")
             details = raw_details if isinstance(raw_details, dict) else {}
             scope = details.get("target_file") or details.get("action") or "General"
@@ -457,9 +491,7 @@ class Dashboard:
 
         breakdown_rows = ""
         breakdown_items = []
-        for source, data in summary.get("breakdown", {}).items():
-            if source == "CACHE_OBS":
-                continue  # zero-savings observability event — kept out of the savings rows
+        for source, data in saving_breakdown(summary):
             breakdown_items.append({
                 "name": html_lib.escape(str(EVENT_NAMES.get(source, source))),
                 "saved": int(data.get("saved", 0) or 0),
@@ -481,7 +513,7 @@ class Dashboard:
 
         recent_rows = ""
         for ev in recent:
-            t_str = html_lib.escape(str(ev["timestamp"].split("T")[1][:8] if "T" in ev["timestamp"] else ev["timestamp"]))
+            t_str = html_lib.escape(_local_clock(ev["timestamp"]))
             raw_details = ev.get("details")
             details = raw_details if isinstance(raw_details, dict) else {}
             scope = html_lib.escape(str(details.get("target_file") or details.get("action") or ev["event_type"]))

@@ -359,7 +359,7 @@ ListInventoryFindingsPaginatorName = Literal["list_inventory_findings"]
 ListInventoryRelatedResourcesPaginatorName = Literal["list_inventory_related_resources"]
 ListInventoryUsagesPaginatorName = Literal["list_inventory_usages"]
 MaterialTypeType = Literal["X509_CERTIFICATE"]
-PrevalidationTypeType = Literal["DNS_PREVALIDATION"]
+PrevalidationTypeType = Literal["DNS", "DNS_PREVALIDATION"]
 PrivateCaCertificateAuthorityRelationshipType = Literal["CA_CERTIFICATE", "ISSUED_BY"]
 PrivateCaCertificateAuthorityStatusType = Literal[
     "ACTIVE", "CREATING", "DELETED", "DISABLED", "EXPIRED", "FAILED", "PENDING_CERTIFICATE"
@@ -535,6 +535,8 @@ ServiceName = Literal[
     "cloudtrail-data",
     "cloudwatch",
     "cloudwatchomni",
+    "coda",
+    "coda-access",
     "codeartifact",
     "codebuild",
     "codecatalyst",

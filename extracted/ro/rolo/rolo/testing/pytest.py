@@ -1,4 +1,5 @@
 """rolo pytest plugin used both for internal testing and as testing library."""
+
 import asyncio
 import dataclasses
 import socket
@@ -34,8 +35,7 @@ class ServerInfo(Protocol):
 class Server(ServerInfo):
     """the BaseWSGIServer satisfies this protocol."""
 
-    def shutdown(self):
-        ...
+    def shutdown(self): ...
 
 
 @dataclasses.dataclass
@@ -209,9 +209,9 @@ def twisted_reactor():
 
     threading.Thread(target=_run, daemon=True).start()
 
-    assert poll_condition(
-        lambda: reactor.running, timeout=5
-    ), f"gave up waiting for {reactor} to start"
+    assert poll_condition(lambda: reactor.running, timeout=5), (
+        f"gave up waiting for {reactor} to start"
+    )
 
     yield reactor
 
@@ -222,13 +222,21 @@ def twisted_reactor():
 def serve_twisted_tcp_server(twisted_reactor):
     """Factory ficture for serving a twisted protocol factory (like ``Site``) through the twisted reactor."""
     from twisted.internet.tcp import Port
+    from twisted.internet.threads import blockingCallFromThread
 
     ports: list[Port] = []
 
     def _create(protocol_factory):
         port = get_random_tcp_port()
         host = "localhost"
-        ports.append(twisted_reactor.listenTCP(port, protocol_factory))
+        # listen in the reactor thread. the reactor polls a socket added from another thread only once it next wakes
+        # up, which can take half a second with a ``SelectReactor`` (the default on macOS): until then, the kernel
+        # accepts connections, but nothing reads from them
+        ports.append(
+            blockingCallFromThread(
+                twisted_reactor, twisted_reactor.listenTCP, port, protocol_factory
+            )
+        )
         srv = _ServerInfo(host, port, f"http://{host}:{port}")
         assert wait_server_is_up(srv), f"gave up waiting for {srv}"
         return srv
@@ -236,7 +244,7 @@ def serve_twisted_tcp_server(twisted_reactor):
     yield _create
 
     for _port in ports:
-        _port.stopListening()
+        blockingCallFromThread(twisted_reactor, _port.stopListening)
 
 
 @pytest.fixture

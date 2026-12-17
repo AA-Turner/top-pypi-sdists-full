@@ -173,8 +173,8 @@ class PartPreparer:
 
     def _take_task(self, part: dict, prepared: PreparedPart) -> dict | None:
         """The task's own fields (prompt, label, dataset, full reward, name) come off the part; until this process
-        sent a (task_key, scenario) they become one `tasks` item (one on its way at a time). A name or description
-        alone never does: it waits for the part with the prompt, which a start part lacks (SkyRL)."""
+        sent a (task_key, scenario) they become one `tasks` item (one on its way at a time). A name, description or
+        family alone never does: it waits for the part with the prompt, which a start part lacks (SkyRL)."""
         fields = {name: part.pop(name) for name in TASK_FIELDS if name in part}
         for name, clean in TASK_LABEL_CLEANERS.items():  # any caller's label, not only an integration's
             if name in fields and (value := clean(fields.pop(name))) is not None:

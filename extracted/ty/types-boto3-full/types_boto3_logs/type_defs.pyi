@@ -78,9 +78,11 @@ __all__ = (
     "AggregateLogGroupSummaryTypeDef",
     "AnomalyDetectorTypeDef",
     "AnomalyTypeDef",
+    "ApiKeyAuthenticationTypeDef",
     "AssociateKmsKeyRequestTypeDef",
     "AssociateSourceToS3TableIntegrationRequestTypeDef",
     "AssociateSourceToS3TableIntegrationResponseTypeDef",
+    "BearerTokenAuthenticationTypeDef",
     "CSVOutputTypeDef",
     "CSVTypeDef",
     "CSVUnionTypeDef",
@@ -251,6 +253,8 @@ __all__ = (
     "GetTransformerResponseTypeDef",
     "GrokTypeDef",
     "GroupingIdentifierTypeDef",
+    "HttpAuthenticationTypeDef",
+    "HttpBasicAuthenticationTypeDef",
     "ImportBatchTypeDef",
     "ImportFilterTypeDef",
     "ImportStatisticsTypeDef",
@@ -327,6 +331,9 @@ __all__ = (
     "OpenSearchResourceConfigTypeDef",
     "OpenSearchResourceStatusTypeDef",
     "OpenSearchWorkspaceTypeDef",
+    "OtlpDestinationConfigurationOutputTypeDef",
+    "OtlpDestinationConfigurationTypeDef",
+    "OtlpDestinationConfigurationUnionTypeDef",
     "OutputLogEventTypeDef",
     "PaginatorConfigTypeDef",
     "ParseCloudfrontTypeDef",
@@ -487,6 +494,10 @@ class PatternTokenTypeDef(TypedDict):
     enumerations: NotRequired[dict[str, int]]
     inferredTokenName: NotRequired[str]
 
+class ApiKeyAuthenticationTypeDef(TypedDict):
+    headerName: str
+    secretArn: str
+
 class AssociateKmsKeyRequestTypeDef(TypedDict):
     kmsKeyId: str
     logGroupName: NotRequired[str]
@@ -506,6 +517,9 @@ class ResponseMetadataTypeDef(TypedDict):
     HTTPHeaders: dict[str, str]
     RetryAttempts: int
     HostId: NotRequired[str]
+
+class BearerTokenAuthenticationTypeDef(TypedDict):
+    secretArn: str
 
 class CSVOutputTypeDef(TypedDict):
     quoteCharacter: NotRequired[str]
@@ -930,18 +944,6 @@ class DescribeSubscriptionFiltersRequestTypeDef(TypedDict):
     nextToken: NotRequired[str]
     limit: NotRequired[int]
 
-class SubscriptionFilterTypeDef(TypedDict):
-    filterName: NotRequired[str]
-    logGroupName: NotRequired[str]
-    filterPattern: NotRequired[str]
-    destinationArn: NotRequired[str]
-    roleArn: NotRequired[str]
-    distribution: NotRequired[DistributionType]
-    applyOnTransformedLogs: NotRequired[bool]
-    creationTime: NotRequired[int]
-    fieldSelectionCriteria: NotRequired[str]
-    emitSystemFields: NotRequired[list[str]]
-
 class LookupTableConfigurationOutputTypeDef(TypedDict):
     tableName: str
     roleArn: str
@@ -1121,6 +1123,10 @@ class GetTransformerRequestTypeDef(TypedDict):
 class GrokTypeDef(TypedDict):
     match: str
     source: NotRequired[str]
+
+class HttpBasicAuthenticationTypeDef(TypedDict):
+    username: str
+    secretArn: str
 
 class InputLogEventTypeDef(TypedDict):
     timestamp: int
@@ -1379,17 +1385,6 @@ class PutRetentionPolicyRequestTypeDef(TypedDict):
 
 class PutStorageTierPolicyRequestTypeDef(TypedDict):
     storageTier: StorageTierType
-
-class PutSubscriptionFilterRequestTypeDef(TypedDict):
-    logGroupName: str
-    filterName: str
-    filterPattern: str
-    destinationArn: str
-    roleArn: NotRequired[str]
-    distribution: NotRequired[DistributionType]
-    applyOnTransformedLogs: NotRequired[bool]
-    fieldSelectionCriteria: NotRequired[str]
-    emitSystemFields: NotRequired[Sequence[str]]
 
 class PutSyslogConfigurationRequestTypeDef(TypedDict):
     logGroupIdentifier: str
@@ -1968,11 +1963,6 @@ class PutResourcePolicyResponseTypeDef(TypedDict):
     revisionId: str
     ResponseMetadata: ResponseMetadataTypeDef
 
-class DescribeSubscriptionFiltersResponseTypeDef(TypedDict):
-    subscriptionFilters: list[SubscriptionFilterTypeDef]
-    ResponseMetadata: ResponseMetadataTypeDef
-    nextToken: NotRequired[str]
-
 class DestinationConfigurationOutputTypeDef(TypedDict):
     s3Configuration: NotRequired[S3ConfigurationTypeDef]
     lookupTableConfiguration: NotRequired[LookupTableConfigurationOutputTypeDef]
@@ -2040,6 +2030,11 @@ class GetQueryResultsResponseTypeDef(TypedDict):
     encryptionKey: str
     ResponseMetadata: ResponseMetadataTypeDef
     nextToken: NotRequired[str]
+
+class HttpAuthenticationTypeDef(TypedDict):
+    apiKey: NotRequired[ApiKeyAuthenticationTypeDef]
+    bearerToken: NotRequired[BearerTokenAuthenticationTypeDef]
+    httpBasic: NotRequired[HttpBasicAuthenticationTypeDef]
 
 class PutLogEventsRequestTypeDef(TypedDict):
     logGroupName: str
@@ -2360,6 +2355,22 @@ class GetLogObjectResponseTypeDef(TypedDict):
     fieldStream: EventStream[GetLogObjectResponseStreamTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
 
+class OtlpDestinationConfigurationOutputTypeDef(TypedDict):
+    authentication: HttpAuthenticationTypeDef
+    endpoint: NotRequired[str]
+    logsEndpoint: NotRequired[str]
+    tracesEndpoint: NotRequired[str]
+    maxPayloadSizeInBytes: NotRequired[int]
+    headers: NotRequired[dict[str, str]]
+
+class OtlpDestinationConfigurationTypeDef(TypedDict):
+    authentication: HttpAuthenticationTypeDef
+    endpoint: NotRequired[str]
+    logsEndpoint: NotRequired[str]
+    tracesEndpoint: NotRequired[str]
+    maxPayloadSizeInBytes: NotRequired[int]
+    headers: NotRequired[Mapping[str, str]]
+
 class StartLiveTailResponseStreamTypeDef(TypedDict):
     sessionStart: NotRequired[LiveTailSessionStartTypeDef]
     sessionUpdate: NotRequired[LiveTailSessionUpdateTypeDef]
@@ -2488,6 +2499,23 @@ class UpdateScheduledQueryRequestTypeDef(TypedDict):
     scheduleEndTime: NotRequired[int]
     state: NotRequired[ScheduledQueryStateType]
 
+class SubscriptionFilterTypeDef(TypedDict):
+    filterName: NotRequired[str]
+    logGroupName: NotRequired[str]
+    filterPattern: NotRequired[str]
+    destinationArn: NotRequired[str]
+    roleArn: NotRequired[str]
+    distribution: NotRequired[DistributionType]
+    applyOnTransformedLogs: NotRequired[bool]
+    creationTime: NotRequired[int]
+    fieldSelectionCriteria: NotRequired[str]
+    emitSystemFields: NotRequired[list[str]]
+    otlpDestination: NotRequired[OtlpDestinationConfigurationOutputTypeDef]
+
+OtlpDestinationConfigurationUnionTypeDef = Union[
+    OtlpDestinationConfigurationTypeDef, OtlpDestinationConfigurationOutputTypeDef
+]
+
 class StartLiveTailResponseTypeDef(TypedDict):
     responseStream: EventStream[StartLiveTailResponseStreamTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
@@ -2526,6 +2554,23 @@ class ProcessorTypeDef(TypedDict):
     trimString: NotRequired[TrimStringUnionTypeDef]
     typeConverter: NotRequired[TypeConverterUnionTypeDef]
     upperCaseString: NotRequired[UpperCaseStringUnionTypeDef]
+
+class DescribeSubscriptionFiltersResponseTypeDef(TypedDict):
+    subscriptionFilters: list[SubscriptionFilterTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    nextToken: NotRequired[str]
+
+class PutSubscriptionFilterRequestTypeDef(TypedDict):
+    logGroupName: str
+    filterName: str
+    filterPattern: str
+    destinationArn: NotRequired[str]
+    roleArn: NotRequired[str]
+    distribution: NotRequired[DistributionType]
+    applyOnTransformedLogs: NotRequired[bool]
+    fieldSelectionCriteria: NotRequired[str]
+    emitSystemFields: NotRequired[Sequence[str]]
+    otlpDestination: NotRequired[OtlpDestinationConfigurationUnionTypeDef]
 
 class GetIntegrationResponseTypeDef(TypedDict):
     integrationName: str

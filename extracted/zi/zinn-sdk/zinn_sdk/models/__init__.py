@@ -1717,6 +1717,12 @@ from .cache_fleet_row import CacheFleetRow
 from .cache_fleet_row_state import CacheFleetRowState
 from .cache_purge_request import CachePurgeRequest
 from .cache_purge_result import CachePurgeResult
+from .call_social_inbound_hook_body import CallSocialInboundHookBody
+from .call_social_inbound_hook_body_source import CallSocialInboundHookBodySource
+from .call_social_inbound_hook_response_200 import CallSocialInboundHookResponse200
+from .call_social_inbound_hook_response_200_mode import CallSocialInboundHookResponse200Mode
+from .call_social_inbound_hook_response_201 import CallSocialInboundHookResponse201
+from .call_social_inbound_hook_response_201_mode import CallSocialInboundHookResponse201Mode
 from .campaign import Campaign
 from .campaign_control_result import CampaignControlResult
 from .campaign_db_connection import CampaignDbConnection
@@ -1792,6 +1798,7 @@ from .cancel_email_change_body import CancelEmailChangeBody
 from .cancel_email_change_response_200 import CancelEmailChangeResponse200
 from .cancel_email_change_response_200_status import CancelEmailChangeResponse200Status
 from .cancel_pbn_boost_body import CancelPbnBoostBody
+from .cancel_social_addon_response_200 import CancelSocialAddonResponse200
 from .cancellation_reason import CancellationReason
 from .cancellation_survey_answers import CancellationSurveyAnswers
 from .cancellation_survey_preview import CancellationSurveyPreview
@@ -2388,6 +2395,9 @@ from .confirm_notification_phone_body import ConfirmNotificationPhoneBody
 from .confirm_notification_recipient_body import ConfirmNotificationRecipientBody
 from .confirm_notification_recipient_response_200 import ConfirmNotificationRecipientResponse200
 from .confirm_order_card_payment_body import ConfirmOrderCardPaymentBody
+from .confirm_public_email_fix_body import ConfirmPublicEmailFixBody
+from .confirm_public_email_fix_response_200 import ConfirmPublicEmailFixResponse200
+from .confirm_public_email_fix_response_200_status import ConfirmPublicEmailFixResponse200Status
 from .confirm_zinn_news_body import ConfirmZinnNewsBody
 from .confirm_zinn_news_response_200 import ConfirmZinnNewsResponse200
 from .confirm_zinn_news_response_200_status import ConfirmZinnNewsResponse200Status
@@ -2628,6 +2638,9 @@ from .create_site_word_press_network_site_response_201_data_item import (
 )
 from .create_site_word_press_user_body import CreateSiteWordPressUserBody
 from .create_social_approval_link_body import CreateSocialApprovalLinkBody
+from .create_social_inbound_hook_body import CreateSocialInboundHookBody
+from .create_social_inbound_hook_body_mode import CreateSocialInboundHookBodyMode
+from .create_social_video_body import CreateSocialVideoBody
 from .credential_field import CredentialField
 from .credits_offer import CreditsOffer
 from .crypto_auto_renew_request import CryptoAutoRenewRequest
@@ -2891,6 +2904,7 @@ from .dunning_step import DunningStep
 from .duplicate_email_marketing_campaign_body import DuplicateEmailMarketingCampaignBody
 from .email_ai_readiness_report_body import EmailAiReadinessReportBody
 from .email_ai_readiness_report_response_200 import EmailAiReadinessReportResponse200
+from .email_bounce import EmailBounce
 from .email_marketing_ab_result import EmailMarketingAbResult
 from .email_marketing_ab_result_metric import EmailMarketingAbResultMetric
 from .email_marketing_ab_result_winner import EmailMarketingAbResultWinner
@@ -4155,7 +4169,10 @@ from .list_sms_marketing_campaigns_channel import ListSmsMarketingCampaignsChann
 from .list_social_approval_links_response_200 import ListSocialApprovalLinksResponse200
 from .list_social_approvals_response_200 import ListSocialApprovalsResponse200
 from .list_social_competitors_response_200 import ListSocialCompetitorsResponse200
+from .list_social_inbox_rules_response_200 import ListSocialInboxRulesResponse200
+from .list_social_inbox_status import ListSocialInboxStatus
 from .list_social_reports_response_200 import ListSocialReportsResponse200
+from .list_social_saved_replies_response_200 import ListSocialSavedRepliesResponse200
 from .list_storage_buckets_response_200 import ListStorageBucketsResponse200
 from .list_store_campaign_opt_outs_response_200 import ListStoreCampaignOptOutsResponse200
 from .list_store_campaign_opt_outs_response_200_sources_item import ListStoreCampaignOptOutsResponse200SourcesItem
@@ -5010,6 +5027,11 @@ from .partner_seo_autopilot_order_create_settlement import PartnerSeoAutopilotOr
 from .partner_seo_autopilot_order_create_target import PartnerSeoAutopilotOrderCreateTarget
 from .partner_seo_autopilot_order_deliverables_item import PartnerSeoAutopilotOrderDeliverablesItem
 from .partner_seo_autopilot_order_kind import PartnerSeoAutopilotOrderKind
+from .partner_seo_autopilot_order_preview import PartnerSeoAutopilotOrderPreview
+from .partner_seo_autopilot_order_preview_billed import PartnerSeoAutopilotOrderPreviewBilled
+from .partner_seo_autopilot_order_preview_consent_type_1 import PartnerSeoAutopilotOrderPreviewConsentType1
+from .partner_seo_autopilot_order_preview_kind import PartnerSeoAutopilotOrderPreviewKind
+from .partner_seo_autopilot_order_preview_site_type_1 import PartnerSeoAutopilotOrderPreviewSiteType1
 from .partner_seo_autopilot_order_status import PartnerSeoAutopilotOrderStatus
 from .partner_seo_order_dispute import PartnerSeoOrderDispute
 from .partner_seo_order_dispute_credit_type_1 import PartnerSeoOrderDisputeCreditType1
@@ -5029,6 +5051,14 @@ from .partner_seo_plan_period_billed import PartnerSeoPlanPeriodBilled
 from .partner_seo_plan_price import PartnerSeoPlanPrice
 from .partner_seo_plan_renew import PartnerSeoPlanRenew
 from .partner_seo_plan_status import PartnerSeoPlanStatus
+from .partner_site_fix_applied_request import PartnerSiteFixAppliedRequest
+from .partner_site_fix_run import PartnerSiteFixRun
+from .partner_site_fix_run_files_item import PartnerSiteFixRunFilesItem
+from .partner_site_fix_run_request import PartnerSiteFixRunRequest
+from .partner_site_fix_run_request_code import PartnerSiteFixRunRequestCode
+from .partner_site_fix_run_request_current import PartnerSiteFixRunRequestCurrent
+from .partner_site_fix_run_request_current_additional_property import PartnerSiteFixRunRequestCurrentAdditionalProperty
+from .partner_site_fix_run_status import PartnerSiteFixRunStatus
 from .partner_site_move import PartnerSiteMove
 from .partner_site_move_checks import PartnerSiteMoveChecks
 from .partner_site_move_create import PartnerSiteMoveCreate
@@ -5401,6 +5431,7 @@ from .promotion_benefit_free_plugin_type_0 import PromotionBenefitFreePluginType
 from .promotion_benefit_tier_type_0 import PromotionBenefitTierType0
 from .promotion_feed import PromotionFeed
 from .promotion_item import PromotionItem
+from .promotion_item_kind import PromotionItemKind
 from .promotion_item_trial_state import PromotionItemTrialState
 from .promotion_preview import PromotionPreview
 from .promotion_preview_item import PromotionPreviewItem
@@ -5747,6 +5778,7 @@ from .reorder_social_bio_blocks_body import ReorderSocialBioBlocksBody
 from .replace_marketplace_guaranteed_link_body import ReplaceMarketplaceGuaranteedLinkBody
 from .reply_seo_business_review_body import ReplySeoBusinessReviewBody
 from .reply_seo_business_review_response_200 import ReplySeoBusinessReviewResponse200
+from .reply_social_inbox_item_body import ReplySocialInboxItemBody
 from .reply_store_support_ticket_body import ReplyStoreSupportTicketBody
 from .repo_branch import RepoBranch
 from .report_connected_server_body import ReportConnectedServerBody
@@ -6138,6 +6170,7 @@ from .seo_autopilot_sale_offer_guest_post_schedule_type_0 import SeoAutopilotSal
 from .seo_autopilot_sale_offer_includes_type_0 import SeoAutopilotSaleOfferIncludesType0
 from .seo_autopilot_sale_offer_interval import SeoAutopilotSaleOfferInterval
 from .seo_autopilot_sale_offer_kind import SeoAutopilotSaleOfferKind
+from .seo_autopilot_sale_offer_links_a_month_type_0 import SeoAutopilotSaleOfferLinksAMonthType0
 from .seo_autopilot_sale_offer_list import SeoAutopilotSaleOfferList
 from .seo_autopilot_sale_offer_niche import SeoAutopilotSaleOfferNiche
 from .seo_autopilot_site_offer import SeoAutopilotSiteOffer
@@ -6434,6 +6467,7 @@ from .seo_sitemap_status import SeoSitemapStatus
 from .seo_target_tool_catalogue import SeoTargetToolCatalogue
 from .seo_target_tool_catalogue_currency import SeoTargetToolCatalogueCurrency
 from .seo_target_tool_catalogue_products_item import SeoTargetToolCatalogueProductsItem
+from .seo_tools_trial_offer import SeoToolsTrialOffer
 from .seo_unit_price_list import SeoUnitPriceList
 from .seo_unit_price_list_data import SeoUnitPriceListData
 from .seo_unit_price_list_data_currency import SeoUnitPriceListDataCurrency
@@ -6547,6 +6581,7 @@ from .set_site_word_press_user_password_body import SetSiteWordPressUserPassword
 from .set_site_word_press_user_role_body import SetSiteWordPressUserRoleBody
 from .set_social_ai_model_choice_job import SetSocialAiModelChoiceJob
 from .set_social_approval_policy_body import SetSocialApprovalPolicyBody
+from .set_social_webhook_events_body import SetSocialWebhookEventsBody
 from .set_status_page_image_body import SetStatusPageImageBody
 from .set_status_page_image_kind import SetStatusPageImageKind
 from .set_tour_progress_body import SetTourProgressBody
@@ -7421,6 +7456,8 @@ from .site_storage_usage import SiteStorageUsage
 from .site_subdomain import SiteSubdomain
 from .site_subdomain_list import SiteSubdomainList
 from .site_subdomain_list_counts import SiteSubdomainListCounts
+from .site_subdomain_list_create_refusal import SiteSubdomainListCreateRefusal
+from .site_subdomain_list_create_refusal_params import SiteSubdomainListCreateRefusalParams
 from .site_subdomain_status import SiteSubdomainStatus
 from .site_subdomain_status_detail_refusal_type_0 import SiteSubdomainStatusDetailRefusalType0
 from .site_subdomain_status_detail_refusal_type_0_params import SiteSubdomainStatusDetailRefusalType0Params
@@ -7563,6 +7600,12 @@ from .sms_marketing_campaign_report_status import SmsMarketingCampaignReportStat
 from .sms_marketing_campaign_status import SmsMarketingCampaignStatus
 from .sms_marketing_campaign_write import SmsMarketingCampaignWrite
 from .sms_marketing_campaign_write_channel import SmsMarketingCampaignWriteChannel
+from .social_addons import SocialAddons
+from .social_addons_limits_item import SocialAddonsLimitsItem
+from .social_addons_limits_item_key import SocialAddonsLimitsItemKey
+from .social_addons_offers_item import SocialAddonsOffersItem
+from .social_addons_offers_item_interval import SocialAddonsOffersItemInterval
+from .social_addons_owned_item import SocialAddonsOwnedItem
 from .social_ai_model_choice_write import SocialAiModelChoiceWrite
 from .social_ai_model_job import SocialAiModelJob
 from .social_ai_model_job_job import SocialAiModelJobJob
@@ -7620,6 +7663,7 @@ from .social_category_update import SocialCategoryUpdate
 from .social_competitor import SocialCompetitor
 from .social_competitor_in import SocialCompetitorIn
 from .social_competitor_series_item import SocialCompetitorSeriesItem
+from .social_data_feed import SocialDataFeed
 from .social_feed import SocialFeed
 from .social_feed_create import SocialFeedCreate
 from .social_feed_detect_request import SocialFeedDetectRequest
@@ -7635,6 +7679,30 @@ from .social_hashtag_group import SocialHashtagGroup
 from .social_hashtag_group_create import SocialHashtagGroupCreate
 from .social_hashtag_group_page import SocialHashtagGroupPage
 from .social_hashtag_group_update import SocialHashtagGroupUpdate
+from .social_inbound_hook import SocialInboundHook
+from .social_inbound_hook_created import SocialInboundHookCreated
+from .social_inbound_hook_created_mode import SocialInboundHookCreatedMode
+from .social_inbound_hook_mode import SocialInboundHookMode
+from .social_inbox_item import SocialInboxItem
+from .social_inbox_item_kind import SocialInboxItemKind
+from .social_inbox_item_patch import SocialInboxItemPatch
+from .social_inbox_item_patch_assignee import SocialInboxItemPatchAssignee
+from .social_inbox_item_patch_status import SocialInboxItemPatchStatus
+from .social_inbox_item_sentiment import SocialInboxItemSentiment
+from .social_inbox_item_status import SocialInboxItemStatus
+from .social_inbox_page import SocialInboxPage
+from .social_inbox_rule import SocialInboxRule
+from .social_inbox_rule_in import SocialInboxRuleIn
+from .social_inbox_rule_in_kinds_item import SocialInboxRuleInKindsItem
+from .social_inbox_rule_in_match import SocialInboxRuleInMatch
+from .social_inbox_rule_kinds_item import SocialInboxRuleKindsItem
+from .social_inbox_rule_match import SocialInboxRuleMatch
+from .social_inbox_rule_patch import SocialInboxRulePatch
+from .social_inbox_rule_patch_kinds_item import SocialInboxRulePatchKindsItem
+from .social_inbox_rule_patch_match import SocialInboxRulePatchMatch
+from .social_inbox_source import SocialInboxSource
+from .social_inbox_suggestions import SocialInboxSuggestions
+from .social_inbox_suggestions_sentiment import SocialInboxSuggestionsSentiment
 from .social_link_list import SocialLinkList
 from .social_link_list_by_channel_item import SocialLinkListByChannelItem
 from .social_media_asset import SocialMediaAsset
@@ -7663,6 +7731,9 @@ from .social_report_schedule_in import SocialReportScheduleIn
 from .social_report_schedule_in_cadence import SocialReportScheduleInCadence
 from .social_report_schedule_patch import SocialReportSchedulePatch
 from .social_report_schedule_patch_cadence import SocialReportSchedulePatchCadence
+from .social_saved_reply import SocialSavedReply
+from .social_saved_reply_in import SocialSavedReplyIn
+from .social_saved_reply_patch import SocialSavedReplyPatch
 from .social_short_link import SocialShortLink
 from .social_stock_attribution import SocialStockAttribution
 from .social_stock_attribution_licence import SocialStockAttributionLicence
@@ -7674,6 +7745,20 @@ from .social_stock_page import SocialStockPage
 from .social_stock_page_sources_item import SocialStockPageSourcesItem
 from .social_variant_create import SocialVariantCreate
 from .social_variant_update import SocialVariantUpdate
+from .social_video import SocialVideo
+from .social_video_status import SocialVideoStatus
+from .social_videos import SocialVideos
+from .social_webhook_endpoint import SocialWebhookEndpoint
+from .social_webhook_event_connection import SocialWebhookEventConnection
+from .social_webhook_event_connection_connection import SocialWebhookEventConnectionConnection
+from .social_webhook_event_connection_connection_status import SocialWebhookEventConnectionConnectionStatus
+from .social_webhook_event_connection_version import SocialWebhookEventConnectionVersion
+from .social_webhook_event_name import SocialWebhookEventName
+from .social_webhook_event_post import SocialWebhookEventPost
+from .social_webhook_event_post_post import SocialWebhookEventPostPost
+from .social_webhook_event_post_post_status import SocialWebhookEventPostPostStatus
+from .social_webhook_event_post_version import SocialWebhookEventPostVersion
+from .social_webhooks import SocialWebhooks
 from .speed_up_recommendation import SpeedUpRecommendation
 from .sso_discover_request import SsoDiscoverRequest
 from .sso_discover_result import SsoDiscoverResult
@@ -7714,6 +7799,8 @@ from .start_notification_phone_body_channels_item import StartNotificationPhoneB
 from .start_notification_phone_response_201 import StartNotificationPhoneResponse201
 from .start_order_card_payment_body import StartOrderCardPaymentBody
 from .start_partner_payment_body import StartPartnerPaymentBody
+from .start_public_email_fix_body import StartPublicEmailFixBody
+from .start_public_email_fix_response_202 import StartPublicEmailFixResponse202
 from .start_seo_autopilot_access_platform import StartSeoAutopilotAccessPlatform
 from .start_seo_autopilot_access_response_201 import StartSeoAutopilotAccessResponse201
 from .start_seo_autopilot_trial_response_201 import StartSeoAutopilotTrialResponse201
@@ -7721,6 +7808,7 @@ from .start_seo_google_body import StartSeoGoogleBody
 from .start_seo_google_body_features_item import StartSeoGoogleBodyFeaturesItem
 from .start_seo_google_response_201 import StartSeoGoogleResponse201
 from .start_seo_google_response_201_status import StartSeoGoogleResponse201Status
+from .start_seo_tools_trial_response_201 import StartSeoToolsTrialResponse201
 from .start_site_database_import_body import StartSiteDatabaseImportBody
 from .start_site_line_move_body import StartSiteLineMoveBody
 from .start_site_moodle_upgrade_body import StartSiteMoodleUpgradeBody
@@ -7964,6 +8052,8 @@ from .test_email_marketing_campaign_body import TestEmailMarketingCampaignBody
 from .test_outbound_mail_body import TestOutboundMailBody
 from .test_push_device_response_200 import TestPushDeviceResponse200
 from .test_send_campaign_body import TestSendCampaignBody
+from .test_social_webhook_body import TestSocialWebhookBody
+from .test_social_webhook_response_202 import TestSocialWebhookResponse202
 from .threads_data_deletion_callback_body import ThreadsDataDeletionCallbackBody
 from .threads_data_deletion_callback_response_200 import ThreadsDataDeletionCallbackResponse200
 from .threads_deletion_status_response_200 import ThreadsDeletionStatusResponse200
@@ -8382,6 +8472,8 @@ from .wallet_upcoming_charges_charges_item_kind import WalletUpcomingChargesChar
 from .wallet_upcoming_charges_totals import WalletUpcomingChargesTotals
 from .wallet_upcoming_total import WalletUpcomingTotal
 from .watched_link import WatchedLink
+from .watermark_social_media_body import WatermarkSocialMediaBody
+from .watermark_social_media_body_position import WatermarkSocialMediaBodyPosition
 from .webhook_ack import WebhookAck
 from .webhook_ack_mode import WebhookAckMode
 from .webhook_ack_status import WebhookAckStatus
@@ -8491,6 +8583,9 @@ from .zinn_hub_direct_publish_order_refusal import ZinnHubDirectPublishOrderRefu
 from .zinn_hub_direct_publish_order_refusal_error import ZinnHubDirectPublishOrderRefusalError
 from .zinn_hub_direct_publish_order_refusal_error_code import ZinnHubDirectPublishOrderRefusalErrorCode
 from .zinn_hub_direct_publish_order_refusal_error_price import ZinnHubDirectPublishOrderRefusalErrorPrice
+from .zinn_hub_direct_publish_order_refusal_error_refused_niches_item import (
+    ZinnHubDirectPublishOrderRefusalErrorRefusedNichesItem,
+)
 from .zinn_hub_direct_publish_order_request import ZinnHubDirectPublishOrderRequest
 from .zinn_hub_direct_publish_order_request_links_item import ZinnHubDirectPublishOrderRequestLinksItem
 from .zinn_hub_direct_publish_order_request_price import ZinnHubDirectPublishOrderRequestPrice
@@ -8498,9 +8593,14 @@ from .zinn_hub_direct_publish_order_state import ZinnHubDirectPublishOrderState
 from .zinn_hub_direct_publish_page import ZinnHubDirectPublishPage
 from .zinn_hub_direct_publish_page_contract import ZinnHubDirectPublishPageContract
 from .zinn_hub_direct_publish_page_items_item import ZinnHubDirectPublishPageItemsItem
+from .zinn_hub_direct_publish_page_items_item_grey_niches_item import ZinnHubDirectPublishPageItemsItemGreyNichesItem
+from .zinn_hub_direct_publish_page_items_item_grey_price_type_0 import ZinnHubDirectPublishPageItemsItemGreyPriceType0
 from .zinn_hub_direct_publish_page_items_item_metrics import ZinnHubDirectPublishPageItemsItemMetrics
 from .zinn_hub_direct_publish_page_items_item_metrics_source import ZinnHubDirectPublishPageItemsItemMetricsSource
 from .zinn_hub_direct_publish_page_items_item_price import ZinnHubDirectPublishPageItemsItemPrice
+from .zinn_hub_direct_publish_page_items_item_refused_niches_item import (
+    ZinnHubDirectPublishPageItemsItemRefusedNichesItem,
+)
 from .zinn_hub_seo_autopilot_order import ZinnHubSeoAutopilotOrder
 from .zinn_hub_seo_autopilot_order_page import ZinnHubSeoAutopilotOrderPage
 from .zinn_hub_seo_autopilot_order_status import ZinnHubSeoAutopilotOrderStatus
@@ -10201,6 +10301,12 @@ __all__ = (
     "CacheFleetRowState",
     "CachePurgeRequest",
     "CachePurgeResult",
+    "CallSocialInboundHookBody",
+    "CallSocialInboundHookBodySource",
+    "CallSocialInboundHookResponse200",
+    "CallSocialInboundHookResponse200Mode",
+    "CallSocialInboundHookResponse201",
+    "CallSocialInboundHookResponse201Mode",
     "Campaign",
     "CampaignControlResult",
     "CampaignDbConnection",
@@ -10281,6 +10387,7 @@ __all__ = (
     "CancellationSurveyPreviewFreeMonth",
     "CancellationSurveyPreviewReasonsItem",
     "CancelPbnBoostBody",
+    "CancelSocialAddonResponse200",
     "CaptureClientWalletTopUpPayPalBody",
     "CapturePayPalOrderBody",
     "CardReuse",
@@ -10866,6 +10973,9 @@ __all__ = (
     "ConfirmNotificationRecipientBody",
     "ConfirmNotificationRecipientResponse200",
     "ConfirmOrderCardPaymentBody",
+    "ConfirmPublicEmailFixBody",
+    "ConfirmPublicEmailFixResponse200",
+    "ConfirmPublicEmailFixResponse200Status",
     "ConfirmZinnNewsBody",
     "ConfirmZinnNewsResponse200",
     "ConfirmZinnNewsResponse200Status",
@@ -11104,6 +11214,9 @@ __all__ = (
     "CreateSiteWordPressNetworkSiteResponse201DataItem",
     "CreateSiteWordPressUserBody",
     "CreateSocialApprovalLinkBody",
+    "CreateSocialInboundHookBody",
+    "CreateSocialInboundHookBodyMode",
+    "CreateSocialVideoBody",
     "CredentialField",
     "CreditsOffer",
     "CryptoAutoRenewRequest",
@@ -11363,6 +11476,7 @@ __all__ = (
     "DuplicateEmailMarketingCampaignBody",
     "EmailAiReadinessReportBody",
     "EmailAiReadinessReportResponse200",
+    "EmailBounce",
     "EmailMarketingAbResult",
     "EmailMarketingAbResultMetric",
     "EmailMarketingAbResultWinner",
@@ -12533,7 +12647,10 @@ __all__ = (
     "ListSocialApprovalLinksResponse200",
     "ListSocialApprovalsResponse200",
     "ListSocialCompetitorsResponse200",
+    "ListSocialInboxRulesResponse200",
+    "ListSocialInboxStatus",
     "ListSocialReportsResponse200",
+    "ListSocialSavedRepliesResponse200",
     "ListStorageBucketsResponse200",
     "ListStoreCampaignOptOutsResponse200",
     "ListStoreCampaignOptOutsResponse200SourcesItem",
@@ -13346,6 +13463,11 @@ __all__ = (
     "PartnerSeoAutopilotOrderCreateTarget",
     "PartnerSeoAutopilotOrderDeliverablesItem",
     "PartnerSeoAutopilotOrderKind",
+    "PartnerSeoAutopilotOrderPreview",
+    "PartnerSeoAutopilotOrderPreviewBilled",
+    "PartnerSeoAutopilotOrderPreviewConsentType1",
+    "PartnerSeoAutopilotOrderPreviewKind",
+    "PartnerSeoAutopilotOrderPreviewSiteType1",
     "PartnerSeoAutopilotOrderStatus",
     "PartnerSeoOrderDispute",
     "PartnerSeoOrderDisputeCreditType1",
@@ -13365,6 +13487,14 @@ __all__ = (
     "PartnerSeoPlanPrice",
     "PartnerSeoPlanRenew",
     "PartnerSeoPlanStatus",
+    "PartnerSiteFixAppliedRequest",
+    "PartnerSiteFixRun",
+    "PartnerSiteFixRunFilesItem",
+    "PartnerSiteFixRunRequest",
+    "PartnerSiteFixRunRequestCode",
+    "PartnerSiteFixRunRequestCurrent",
+    "PartnerSiteFixRunRequestCurrentAdditionalProperty",
+    "PartnerSiteFixRunStatus",
     "PartnerSiteMove",
     "PartnerSiteMoveChecks",
     "PartnerSiteMoveCreate",
@@ -13709,6 +13839,7 @@ __all__ = (
     "PromotionBenefitTierType0",
     "PromotionFeed",
     "PromotionItem",
+    "PromotionItemKind",
     "PromotionItemTrialState",
     "PromotionPreview",
     "PromotionPreviewItem",
@@ -14047,6 +14178,7 @@ __all__ = (
     "ReplaceMarketplaceGuaranteedLinkBody",
     "ReplySeoBusinessReviewBody",
     "ReplySeoBusinessReviewResponse200",
+    "ReplySocialInboxItemBody",
     "ReplyStoreSupportTicketBody",
     "RepoBranch",
     "ReportConnectedServerBody",
@@ -14430,6 +14562,7 @@ __all__ = (
     "SeoAutopilotSaleOfferIncludesType0",
     "SeoAutopilotSaleOfferInterval",
     "SeoAutopilotSaleOfferKind",
+    "SeoAutopilotSaleOfferLinksAMonthType0",
     "SeoAutopilotSaleOfferList",
     "SeoAutopilotSaleOfferNiche",
     "SeoAutopilotSiteOffer",
@@ -14716,6 +14849,7 @@ __all__ = (
     "SeoTargetToolCatalogue",
     "SeoTargetToolCatalogueCurrency",
     "SeoTargetToolCatalogueProductsItem",
+    "SeoToolsTrialOffer",
     "SeoUnitPriceList",
     "SeoUnitPriceListData",
     "SeoUnitPriceListDataCurrency",
@@ -14827,6 +14961,7 @@ __all__ = (
     "SetSiteWordPressUserRoleBody",
     "SetSocialAiModelChoiceJob",
     "SetSocialApprovalPolicyBody",
+    "SetSocialWebhookEventsBody",
     "SetStatusPageImageBody",
     "SetStatusPageImageKind",
     "SettleAdsBudgetDecisionBody",
@@ -15679,6 +15814,8 @@ __all__ = (
     "SiteSubdomain",
     "SiteSubdomainList",
     "SiteSubdomainListCounts",
+    "SiteSubdomainListCreateRefusal",
+    "SiteSubdomainListCreateRefusalParams",
     "SiteSubdomainStatus",
     "SiteSubdomainStatusDetailRefusalType0",
     "SiteSubdomainStatusDetailRefusalType0Params",
@@ -15821,6 +15958,12 @@ __all__ = (
     "SmsMarketingCampaignStatus",
     "SmsMarketingCampaignWrite",
     "SmsMarketingCampaignWriteChannel",
+    "SocialAddons",
+    "SocialAddonsLimitsItem",
+    "SocialAddonsLimitsItemKey",
+    "SocialAddonsOffersItem",
+    "SocialAddonsOffersItemInterval",
+    "SocialAddonsOwnedItem",
     "SocialAiModelChoiceWrite",
     "SocialAiModelJob",
     "SocialAiModelJobJob",
@@ -15878,6 +16021,7 @@ __all__ = (
     "SocialCompetitor",
     "SocialCompetitorIn",
     "SocialCompetitorSeriesItem",
+    "SocialDataFeed",
     "SocialFeed",
     "SocialFeedCreate",
     "SocialFeedDetected",
@@ -15893,6 +16037,30 @@ __all__ = (
     "SocialHashtagGroupCreate",
     "SocialHashtagGroupPage",
     "SocialHashtagGroupUpdate",
+    "SocialInboundHook",
+    "SocialInboundHookCreated",
+    "SocialInboundHookCreatedMode",
+    "SocialInboundHookMode",
+    "SocialInboxItem",
+    "SocialInboxItemKind",
+    "SocialInboxItemPatch",
+    "SocialInboxItemPatchAssignee",
+    "SocialInboxItemPatchStatus",
+    "SocialInboxItemSentiment",
+    "SocialInboxItemStatus",
+    "SocialInboxPage",
+    "SocialInboxRule",
+    "SocialInboxRuleIn",
+    "SocialInboxRuleInKindsItem",
+    "SocialInboxRuleInMatch",
+    "SocialInboxRuleKindsItem",
+    "SocialInboxRuleMatch",
+    "SocialInboxRulePatch",
+    "SocialInboxRulePatchKindsItem",
+    "SocialInboxRulePatchMatch",
+    "SocialInboxSource",
+    "SocialInboxSuggestions",
+    "SocialInboxSuggestionsSentiment",
     "SocialLinkList",
     "SocialLinkListByChannelItem",
     "SocialMediaAsset",
@@ -15921,6 +16089,9 @@ __all__ = (
     "SocialReportScheduleInCadence",
     "SocialReportSchedulePatch",
     "SocialReportSchedulePatchCadence",
+    "SocialSavedReply",
+    "SocialSavedReplyIn",
+    "SocialSavedReplyPatch",
     "SocialShortLink",
     "SocialStockAttribution",
     "SocialStockAttributionLicence",
@@ -15932,6 +16103,20 @@ __all__ = (
     "SocialStockPageSourcesItem",
     "SocialVariantCreate",
     "SocialVariantUpdate",
+    "SocialVideo",
+    "SocialVideos",
+    "SocialVideoStatus",
+    "SocialWebhookEndpoint",
+    "SocialWebhookEventConnection",
+    "SocialWebhookEventConnectionConnection",
+    "SocialWebhookEventConnectionConnectionStatus",
+    "SocialWebhookEventConnectionVersion",
+    "SocialWebhookEventName",
+    "SocialWebhookEventPost",
+    "SocialWebhookEventPostPost",
+    "SocialWebhookEventPostPostStatus",
+    "SocialWebhookEventPostVersion",
+    "SocialWebhooks",
     "SpeedUpRecommendation",
     "SsoDiscoverRequest",
     "SsoDiscoverResult",
@@ -15970,6 +16155,8 @@ __all__ = (
     "StartNotificationPhoneResponse201",
     "StartOrderCardPaymentBody",
     "StartPartnerPaymentBody",
+    "StartPublicEmailFixBody",
+    "StartPublicEmailFixResponse202",
     "StartSeoAutopilotAccessPlatform",
     "StartSeoAutopilotAccessResponse201",
     "StartSeoAutopilotTrialResponse201",
@@ -15977,6 +16164,7 @@ __all__ = (
     "StartSeoGoogleBodyFeaturesItem",
     "StartSeoGoogleResponse201",
     "StartSeoGoogleResponse201Status",
+    "StartSeoToolsTrialResponse201",
     "StartSiteDatabaseImportBody",
     "StartSiteLineMoveBody",
     "StartSiteMoodleUpgradeBody",
@@ -16216,6 +16404,8 @@ __all__ = (
     "TestOutboundMailBody",
     "TestPushDeviceResponse200",
     "TestSendCampaignBody",
+    "TestSocialWebhookBody",
+    "TestSocialWebhookResponse202",
     "ThreadsDataDeletionCallbackBody",
     "ThreadsDataDeletionCallbackResponse200",
     "ThreadsDeletionStatusResponse200",
@@ -16628,6 +16818,8 @@ __all__ = (
     "WalletUpcomingChargesTotals",
     "WalletUpcomingTotal",
     "WatchedLink",
+    "WatermarkSocialMediaBody",
+    "WatermarkSocialMediaBodyPosition",
     "WebhookAck",
     "WebhookAckMode",
     "WebhookAckStatus",
@@ -16735,6 +16927,7 @@ __all__ = (
     "ZinnHubDirectPublishOrderRefusalError",
     "ZinnHubDirectPublishOrderRefusalErrorCode",
     "ZinnHubDirectPublishOrderRefusalErrorPrice",
+    "ZinnHubDirectPublishOrderRefusalErrorRefusedNichesItem",
     "ZinnHubDirectPublishOrderRequest",
     "ZinnHubDirectPublishOrderRequestLinksItem",
     "ZinnHubDirectPublishOrderRequestPrice",
@@ -16742,9 +16935,12 @@ __all__ = (
     "ZinnHubDirectPublishPage",
     "ZinnHubDirectPublishPageContract",
     "ZinnHubDirectPublishPageItemsItem",
+    "ZinnHubDirectPublishPageItemsItemGreyNichesItem",
+    "ZinnHubDirectPublishPageItemsItemGreyPriceType0",
     "ZinnHubDirectPublishPageItemsItemMetrics",
     "ZinnHubDirectPublishPageItemsItemMetricsSource",
     "ZinnHubDirectPublishPageItemsItemPrice",
+    "ZinnHubDirectPublishPageItemsItemRefusedNichesItem",
     "ZinnHubSeoAutopilotOrder",
     "ZinnHubSeoAutopilotOrderPage",
     "ZinnHubSeoAutopilotOrderStatus",

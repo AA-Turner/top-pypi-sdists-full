@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import xml.etree.ElementTree
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Any
 from xml.etree.ElementTree import ParseError
 
@@ -12,7 +12,6 @@ from contrast_fireball import DocumentType
 
 import contrast
 from contrast.agent.agent_lib import input_tracing
-from contrast.utils.decorators import fail_quietly
 from contrast_vendor import structlog as logging
 
 if TYPE_CHECKING:
@@ -55,22 +54,47 @@ def analyze_inputs(rules: list[BaseRule]) -> None:
 
     results: list[input_tracing.InputAnalysisResult] = []
 
-    results.extend(_evaluate_headers(web_context, agentlib_rules))
-    results.extend(_evaluate_cookies(web_context, agentlib_rules))
-    results.extend(_evaluate_body(web_context, agentlib_rules))
-    results.extend(_call_check_method_tampering(web_context))
-    results.extend(_evaluate_query_string_params(web_context, agentlib_rules))
-    results.extend(
-        _call_agent_lib_evaluate_input(
-            constants.InputType["UriPath"],
-            web_context.request.path,
-            agentlib_rules,
-        )
-    )
-    results.extend(_evaluate_path_params(web_context, agentlib_rules))
-    results.extend(_evaluate_multipart_request(web_context, agentlib_rules))
+    # Each input source is analyzed independently. A request input that we fail to
+    # read or parse (e.g. an undecodable cookie or an unknown form charset) must not
+    # prevent analysis of the remaining inputs.
+    evaluators: list[
+        tuple[str, Callable[[], list[input_tracing.InputAnalysisResult]]]
+    ] = [
+        ("headers", lambda: _evaluate_headers(web_context, agentlib_rules)),
+        ("cookies", lambda: _evaluate_cookies(web_context, agentlib_rules)),
+        ("body", lambda: _evaluate_body(web_context, agentlib_rules)),
+        ("method", lambda: _call_check_method_tampering(web_context)),
+        (
+            "query string",
+            lambda: _evaluate_query_string_params(web_context, agentlib_rules),
+        ),
+        (
+            "uri path",
+            lambda: _call_agent_lib_evaluate_input(
+                constants.InputType["UriPath"],
+                web_context.request.path,
+                agentlib_rules,
+            ),
+        ),
+        ("path parameters", lambda: _evaluate_path_params(web_context, agentlib_rules)),
+        (
+            "multipart names",
+            lambda: _evaluate_multipart_request(web_context, agentlib_rules),
+        ),
+    ]
 
-    web_context.user_input_analysis = results
+    try:
+        for input_source, evaluator in evaluators:
+            try:
+                results.extend(evaluator())
+            except Exception as ex:
+                logger.debug(
+                    "WARNING: Failed to analyze request input source; continuing with remaining inputs",
+                    input_source=input_source,
+                    exc_info=ex,
+                )
+    finally:
+        web_context.user_input_analysis = results
 
 
 def _evaluate_headers(
@@ -123,7 +147,6 @@ def _evaluate_cookies(
     return results
 
 
-@fail_quietly("Failed to evaluate body", return_value=[])
 def _evaluate_body(
     web_context: WebContext, rules: int
 ) -> list[input_tracing.InputAnalysisResult]:

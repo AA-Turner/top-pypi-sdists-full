@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: ccxt
-Version: 4.5.97
+Version: 4.5.98
 Summary: A cryptocurrency trading API with more than 100 exchanges in JavaScript / TypeScript / Python / C# / PHP / Go
 Author-email: Igor Kroitor <igor.kroitor@gmail.com>
 License-Expression: MIT
@@ -31,15 +31,14 @@ Description-Content-Type: text/markdown
 License-File: LICENSE.txt
 Requires-Dist: certifi>=2026.10.19
 Requires-Dist: requests<3,>=2.32
-Requires-Dist: cryptography<51,>=50
+Requires-Dist: cryptography<52,>=50
 Requires-Dist: typing_extensions==4.16.0
 Requires-Dist: aiohttp<3.15,>=3.14.3
 Requires-Dist: yarl<2,>=1.20
 Requires-Dist: aiohttp-fast-zlib==0.3.0
-Requires-Dist: zlib-ng==1.0.0
-Requires-Dist: uvloop==0.22.1; platform_system != "Windows" and implementation_name == "cpython"
-Requires-Dist: winloop==0.6.3; platform_system == "Windows" and implementation_name == "cpython" and python_version < "3.15" and platform_machine in "AMD64 ARM64"
-Requires-Dist: orjson<4,>=3.11.9; implementation_name == "cpython" and python_version < "3.15" and platform_machine in "x86_64 AMD64 aarch64 arm64 armv7l i686 ppc64le s390x"
+Requires-Dist: zlib-ng==1.1.0
+Requires-Dist: uvloop==0.23.0; platform_system != "Windows" and implementation_name == "cpython"
+Requires-Dist: winloop==0.8.2; platform_system == "Windows" and implementation_name == "cpython" and python_version < "3.16" and platform_machine in "AMD64 ARM64"
 Requires-Dist: coincurve==21.0.0; implementation_name == "cpython" and python_version < "3.14" and platform_machine in "x86_64 AMD64 aarch64 arm64 ARM64 i686" and platform_machine != "x86"
 Requires-Dist: aiohappyeyeballs==2.7.1
 Requires-Dist: aiosignal==1.4.0
@@ -52,6 +51,8 @@ Requires-Dist: pycparser==3.0
 Requires-Dist: charset_normalizer==3.4.7
 Requires-Dist: idna==3.18
 Requires-Dist: urllib3==2.8.0
+Provides-Extra: orjson
+Requires-Dist: orjson<4,>=3.11.9; (implementation_name == "cpython" and python_version < "3.15" and platform_machine in "x86_64 AMD64 aarch64 arm64 armv7l i686 ppc64le s390x") and extra == "orjson"
 Provides-Extra: qa
 Requires-Dist: ruff==0.0.292; extra == "qa"
 Requires-Dist: tox==4.56.1; extra == "qa"
@@ -60,16 +61,15 @@ Requires-Dist: mypy==1.6.1; extra == "type"
 Provides-Extra: dev
 Requires-Dist: certifi==2026.10.23; extra == "dev"
 Requires-Dist: requests<3,>=2.32; extra == "dev"
-Requires-Dist: cryptography<51,>=50; extra == "dev"
+Requires-Dist: cryptography<52,>=50; extra == "dev"
 Requires-Dist: typing_extensions==4.16.0; extra == "dev"
 Requires-Dist: aiohttp<3.15,>=3.14.3; extra == "dev"
 Requires-Dist: aiodns==4.0.4; extra == "dev"
 Requires-Dist: yarl<2,>=1.20; extra == "dev"
 Requires-Dist: aiohttp-fast-zlib==0.3.0; extra == "dev"
-Requires-Dist: zlib-ng==1.0.0; extra == "dev"
-Requires-Dist: uvloop==0.22.1; (platform_system != "Windows" and implementation_name == "cpython") and extra == "dev"
-Requires-Dist: winloop==0.6.3; (platform_system == "Windows" and implementation_name == "cpython" and python_version < "3.15" and platform_machine in "AMD64 ARM64") and extra == "dev"
-Requires-Dist: orjson==3.11.9; (implementation_name == "cpython" and python_version < "3.15" and platform_machine in "x86_64 AMD64 aarch64 arm64 armv7l i686 ppc64le s390x") and extra == "dev"
+Requires-Dist: zlib-ng==1.1.0; extra == "dev"
+Requires-Dist: uvloop==0.23.0; (platform_system != "Windows" and implementation_name == "cpython") and extra == "dev"
+Requires-Dist: winloop==0.8.2; (platform_system == "Windows" and implementation_name == "cpython" and python_version < "3.16" and platform_machine in "AMD64 ARM64") and extra == "dev"
 Requires-Dist: coincurve==21.0.0; (implementation_name == "cpython" and python_version < "3.14" and platform_machine in "x86_64 AMD64 aarch64 arm64 ARM64 i686" and platform_machine != "x86") and extra == "dev"
 Requires-Dist: ruff==0.0.292; extra == "dev"
 Requires-Dist: tox==4.56.1; extra == "dev"
@@ -348,13 +348,13 @@ console.log(version, Object.keys(exchanges));
 
 All-in-one browser bundle (dependencies included), served from a CDN of your choice:
 
-* jsDelivr: https://cdn.jsdelivr.net/npm/ccxt@4.5.96/dist/ccxt.browser.min.js
-* unpkg: https://unpkg.com/ccxt@4.5.96/dist/ccxt.browser.min.js
+* jsDelivr: https://cdn.jsdelivr.net/npm/ccxt@4.5.97/dist/ccxt.browser.min.js
+* unpkg: https://unpkg.com/ccxt@4.5.97/dist/ccxt.browser.min.js
 
 CDNs are not updated in real-time and may have delays. Defaulting to the most recent version without specifying the version number is not recommended. Please, keep in mind that we are not responsible for the correct operation of those CDN servers.
 
 ```HTML
-<script type="text/javascript" src="https://cdn.jsdelivr.net/npm/ccxt@4.5.96/dist/ccxt.browser.min.js"></script>
+<script type="text/javascript" src="https://cdn.jsdelivr.net/npm/ccxt@4.5.97/dist/ccxt.browser.min.js"></script>
 ```
 
 Creates a global `ccxt` object:

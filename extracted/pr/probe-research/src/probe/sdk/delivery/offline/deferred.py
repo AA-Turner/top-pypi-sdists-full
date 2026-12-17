@@ -571,7 +571,7 @@ def _get_launcher_roots() -> list:
     """Where a launcher on this machine may have opened a deferred run: this process's root, then each job's own
     outbox beside its service (a launcher that moved to a service of its own queues there, and its child does not
     inherit that pick)."""
-    from probe.foundation.service_api.handoff import get_job_outbox_roots
+    from probe.foundation.outbox_root import get_job_outbox_roots
 
     from ..journal.paths import _fallback_roots
 

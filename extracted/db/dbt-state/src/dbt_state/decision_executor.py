@@ -9,7 +9,6 @@ from dbt.adapters.base.relation import RelationType
 from dbt.artifacts.resources.v1.config import TestConfig
 from dbt.artifacts.resources.v1.model import ModelConfig
 from dbt.artifacts.resources.v1.snapshot import SnapshotConfig
-from dbt.contracts.graph.nodes import ModelNode
 from dbt.contracts.results import RunResult, RunStatus
 from query_cache_common.constants import NO_OP_STATUS
 from query_cache_common.models.services import (
@@ -528,7 +527,12 @@ class DecisionExecutor:
             execution_runtime_ms=int(result.execution_time * 1000),
         )
 
-        self.publish_write_only_execution(bypass_response=bypass_response, outcome=outcome)
+        # Track the recorded execution so on-run-end hooks that modify the target refresh
+        # its stored last_modified, as for confirmed executions
+        if execution_id := self.publish_write_only_execution(
+            bypass_response=bypass_response, outcome=outcome
+        ):
+            self._hooks.track_execution(node, execution_id)
 
     def invalidate(self, node: ModelOrSnapshotOrTestOrSeedNode) -> None:
         """Invalidates cached metadata for a node's target table after an execution whose
@@ -558,7 +562,13 @@ class DecisionExecutor:
         self,
         bypass_response: CacheBypassedResponse,
         outcome: execution_service_models.ExecutionOutcome,
-    ) -> None:
+    ) -> t.Optional[RequestId]:
+        """Record an execution that bypassed the cache.
+
+        Returns:
+            The recorded execution's ID, or None if recording failed or the server did not
+            return one.
+        """
         record = execution_service_models.ExecutionRecord(outcome=outcome)
 
         original_request = bypass_response.request
@@ -578,13 +588,15 @@ class DecisionExecutor:
 
         try:
             req = execution_service_models.RecordExecutionsRequest(records=[record])
-            self._query_cache_client.record_executions(req)
+            response = self._query_cache_client.record_executions(req)
+            return response.execution_ids[0] if response.execution_ids else None
         except Exception as e:
             events.fire_debug_event(
                 "Unable to publish write-only execution record for {}: {}",
                 original_request.target_table or bypass_response.node.name,
                 str(e),
             )
+        return None
 
     def finalize_speculative_request(
         self,
@@ -604,11 +616,7 @@ class DecisionExecutor:
         table_names = [info.name for info in request.tables]
         if not table_names:
             return request
-        overrides = (
-            self._freshness.resolve_dbt_source_freshness_overrides(node)
-            if isinstance(node, ModelNode)
-            else {}
-        )
+        overrides = self._freshness.source_freshness_overrides_for(table_names)
         epochs = self._adapter_ext.get_last_modified_epoch(table_names, table_overrides=overrides)
         refreshed_tables = [
             replace(info, last_modified_epoch=epochs.get(info.name, info.last_modified_epoch))

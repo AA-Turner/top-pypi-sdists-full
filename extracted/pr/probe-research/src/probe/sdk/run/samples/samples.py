@@ -141,12 +141,12 @@ class RunSamples:
     def log(
         self, samples: Iterable[Any], *, role: str = PartRole.GENERATOR, step: int | None = None
     ) -> int:
-        """Journal parts (dicts or `SamplePartIn`-shaped models), ``role`` unless a part names its
-        own. ``step`` is the step they count toward in its seal (default: each part's consumed,
-        else scheduled step). Returns how many were taken. Never raises. A graded part may carry `passed` (the
-        grader's own check, which decides pass/fail over the reward) and `failure_reason` (why it failed, a short
-        category: its first line, ≤200 chars, is kept), a generator part `sampling` (a dict of engine sampling params
-        or a `SamplingSettings`: temperature, top_p, top_k and the token cap are kept)."""
+        """Journal parts (dicts or `SamplePartIn`-shaped models), ``role`` unless a part names its own. ``step``: the
+        step they count toward in its seal (default: each part's consumed, else scheduled step). Returns how many were
+        taken; never raises. A graded part may carry `passed` (the grader's check, deciding pass/fail over the reward)
+        and `failure_reason` (a short category: its first line, ≤200 chars), a generator part `sampling` (engine params
+        or a `SamplingSettings`: temperature, top_p, top_k, token cap), a keyed dict part `files` (``{"audio":
+        probe.Audio(...)}``). An eval row (``split="eval"``) with `metrics`, `files` or `extras` is finished as sent."""
         return self._guard("log", self._log_parts, samples, role, step) or 0
 
     def log_acknowledged(self, samples: Iterable[Any], *, role: str, step: int | None = None) -> bool:
@@ -742,6 +742,7 @@ class RunSamples:
                       else "an ask it cannot do is refused with the generic reason" if what == "refuse"
                       else "its samples call the model server directly" if what == "live_url"
                       else "`probe episodes live` misses those samples" if what.startswith("attempt_")
+                      else "that sample was sent without its files" if what == "log files"
                       else "that item was left out (a final sample still counts in its step's seal)")
             _diagnostics.warn(
                 f"probe: run.samples.{what} could not record ({type(exc).__name__}: {exc}); "
@@ -752,7 +753,7 @@ class RunSamples:
         tasks: list[PreparedPart] = []
         ready: list[dict] = []
         blobs: list[PendingBlob] = []
-        taken = 0
+        taken, samples = 0, self._files.attach_files(samples, step, role)  # `files=`, outside the lock (C9)
         with self._lock:
             for sample in samples:  # C-4: a relaunch's re-sent step is dropped (counted) before it is prepared
                 if self._run.is_resumed_sample(sample, step) or (prepared := self._prepare_one(sample, role, step)) is None:
@@ -766,8 +767,7 @@ class RunSamples:
                 else:
                     ready.append(prepared.part)
             crowded = [step for step, parts in self._waiting.items() if len(parts) >= WAITING_MAX]
-        # Spilled texts are stored outside the lock (rl-scale C9): a slow upload never holds another producer thread
-        # or a Harbor hook's live write. A text that could not be stored leaves its part's row without it.
+        # Outside the lock (C9: a slow upload holds no producer or Harbor hook); a failed text leaves its row bare.
         for exc in self._preparer.store_blobs(blobs):
             self._record_failure("log", exc)
         is_sent = self._send_parts(tasks, ready, should_ack=acks is not None)

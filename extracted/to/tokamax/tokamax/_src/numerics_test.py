@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 # ==============================================================================
+import dataclasses
 from unittest import mock
 
 from absl.testing import absltest
@@ -63,6 +64,30 @@ class _ShardedCustomArrayInitializer(numerics.ArrayInitializer):
     )
 
 
+class _ShardedShapeDtypeInitializer(
+    jax.ShapeDtypeStruct, numerics.ArrayInitializer
+):
+
+  def __init__(
+      self,
+      shape: tuple[int, ...],
+      dtype: jax.typing.DTypeLike,
+      sharding: jax.sharding.Sharding | None = None,
+  ):
+    super().__init__(shape, dtype, sharding=sharding)
+
+  def __call__(self, rng: np.random.Generator) -> np.ndarray:
+    del rng
+    return np.ones(self.shape, dtype=self.dtype)
+
+  def with_sharding(
+      self, sharding: jax.sharding.Sharding
+  ) -> '_ShardedShapeDtypeInitializer':
+    return _ShardedShapeDtypeInitializer(
+        self.shape, self.dtype, sharding=sharding
+    )
+
+
 class NumericsTest(parameterized.TestCase):
 
   def test_initializer_consistency(self):
@@ -107,6 +132,31 @@ class NumericsTest(parameterized.TestCase):
     self.assertEqual(summary_diff.max_absolute_diff_values, (2.0, -2.0))
     self.assertEqual(summary_diff.max_absolute_diff, 4.0)
     self.assertEqual(summary_diff.l2_diff, 5.0)
+
+  @parameterized.product(
+      equal_nan=(True, False), chunk_size=(1, 2, 4), use_jax=(True, False)
+  )
+  def test_array_diff_summary_chunked_matches_unchunked(
+      self, equal_nan, chunk_size, use_jax
+  ):
+    # Small chunks put NaNs and infs on both sides of chunk boundaries, and with
+    # chunks of 1 or 2 the first chunk is all NaN.
+    x = np.array(
+        [[np.nan, np.nan, 1.0], [10.0, np.inf, 2.0], [3.0, np.nan, 4.0]],
+        dtype=np.float32,
+    )
+    y = np.array(
+        [[np.nan, np.nan, 1.0], [7.0, 0.0, 6.0], [3.0, 1.0, 4.0]],
+        dtype=np.float32,
+    )
+    if use_jax:
+      x, y = jnp.asarray(x), jnp.asarray(y)
+    unchunked = numerics.array_diff_summary(x, y, equal_nan=equal_nan)
+    with mock.patch.object(numerics, '_DIFF_CHUNK_SIZE', chunk_size):
+      chunked = numerics.array_diff_summary(x, y, equal_nan=equal_nan)
+    chex.assert_trees_all_close(
+        dataclasses.asdict(chunked), dataclasses.asdict(unchunked)
+    )
 
   def test_random_initialize_consistency(self):
     # To allow numerics comparisons over time, the random initializer should
@@ -192,11 +242,31 @@ class NumericsTest(parameterized.TestCase):
     self.assertGreater(q_rms, 0.8)
     self.assertLess(q_rms, 1.2)
 
-  def test_ranged_array_initializer(self):
-    x = numerics.RangedArrayInitializer((128, 128), jnp.int32, 3, 7)
-    x = numerics.random_initialize(x)
-    self.assertEqual(jnp.min(x), 3)
-    self.assertEqual(jnp.max(x), 6)
+  @parameterized.parameters(((128, 128), 1), ((1024, 1024), 0))
+  def test_ranged_array_initializer(self, shape, expected_device_puts):
+    x = numerics.RangedArrayInitializer(shape, jnp.int32, 3, 7)
+    with mock.patch.object(
+        jax, 'device_put', wraps=jax.device_put
+    ) as mock_device_put:
+      x = numerics.random_initialize(x)
+    self.assertEqual(mock_device_put.call_count, expected_device_puts)
+    self.assertEqual(x.shape, shape)
+    self.assertEqual(x.dtype, jnp.int32)
+    self.assertGreaterEqual(int(jnp.min(x)), 3)
+    self.assertLess(int(jnp.max(x)), 7)
+
+  @parameterized.parameters(((128, 128), 1), ((1024, 1024), 0))
+  def test_float_ranged_array_initializer(self, shape, expected_device_puts):
+    x = numerics.FloatRangedArrayInitializer(shape, jnp.float32, 0.5, 2.0)
+    with mock.patch.object(
+        jax, 'device_put', wraps=jax.device_put
+    ) as mock_device_put:
+      x = numerics.random_initialize(x)
+    self.assertEqual(mock_device_put.call_count, expected_device_puts)
+    self.assertEqual(x.shape, shape)
+    self.assertEqual(x.dtype, jnp.float32)
+    self.assertGreaterEqual(float(jnp.min(x)), 0.5)
+    self.assertLess(float(jnp.max(x)), 2.0)
 
   @parameterized.parameters(((16, 16), 2), ((1024, 1024), 0))
   def test_host_vs_device_initialization(self, shape, expected_device_puts):
@@ -263,6 +333,17 @@ class NumericsTest(parameterized.TestCase):
     self.assertIsNone(unsharded_init.sharding)
     self.assertEqual(out_unsharded.shape, (8, 16))
     self.assertTrue((np.array(out_unsharded) == 1.0).all())
+
+  def test_random_initialize_sharded_shape_dtype_initializer(self):
+    mesh = jax.sharding.Mesh(np.asarray(jax.devices()[:1]), ('x',))
+    sharding = jax.sharding.NamedSharding(mesh, jax.sharding.PartitionSpec('x'))
+    init = _ShardedShapeDtypeInitializer(
+        (8, 16), jnp.float32, sharding=sharding
+    )
+    out = numerics.random_initialize(init)
+    self.assertEqual(out.sharding, sharding)
+    self.assertEqual(out.shape, (8, 16))
+    self.assertTrue((np.array(out) == 1.0).all())
 
 
 if __name__ == '__main__':

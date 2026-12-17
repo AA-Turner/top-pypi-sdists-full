@@ -7,9 +7,18 @@ import logging
 import re
 import sys
 from typing import Any
+import urllib.parse
+
 from absl import flags
+from pathwaysutils import tpu_utils
 
 _logger = logging.getLogger(__name__)
+
+_TPU_INSTANCE_RE = re.compile(
+    r"(?P<prefix>tpu(?:v5e|v5|v6e|7x)):"
+    r"(?P<topology>\d+(?:x\d+){1,2}(?:_(?:twisted|untwisted))?)",
+    flags=re.ASCII,
+)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -79,23 +88,22 @@ def _validate_tpu_supported(tpu_instance_with_topology: str) -> None:
   # Examples:
   # tpuv6e:2x4 -> type='tpuv6e', topology='2x4'
   # tpuv5:2x2x1 -> type='tpuv5', topology='2x2x1'
-  match = re.match(
-      r"^(?:tpu(?:v5e|v5|v6e|7x)):(?P<topology>\d+(?:x\d+){1,2})$",
-      tpu_instance_with_topology,
-  )
+  match = _TPU_INSTANCE_RE.fullmatch(tpu_instance_with_topology)
 
   if match:
+    prefix = match.group("prefix")
     topology_str = match.group("topology")
-
     try:
-      _ = [int(d) for d in topology_str.split("x")]
+      _, suffix = tpu_utils.parse_topology_dimensions(topology_str)
     except ValueError as exc:
       raise ValueError(
-          f"Error: Invalid topology format '{topology_str}' in"
-          f" '{tpu_instance_with_topology}'. Expected all numbers, e.g., 2x4"
-          " for 2d topologies or 2x2x2 for 3-d topologies."
+          f"Unrecognized instance format: {tpu_instance_with_topology}."
       ) from exc
-
+    if suffix is not None and prefix != "tpu7x":
+      raise ValueError(
+          f"Topology suffix '_{suffix}' is only supported for tpu7x, got:"
+          f" {tpu_instance_with_topology}."
+      )
     return
 
   raise ValueError(
@@ -129,6 +137,69 @@ def validate_xla_flags(xla_flags: Iterable[str] | None) -> None:
       raise flags.ValidationError(
           f"XLA flag '{flag}' must start with '--xla_'."
       )
+
+
+def validate_metrics_options(
+    metrics_regex: str | None, metrics_endpoint: str | None
+) -> None:
+  """Validates the options for exporting Pathways metrics from the proxy.
+
+  Args:
+    metrics_regex: RE2 regular expression that selects the metrics to export,
+      or None to not export metrics.
+    metrics_endpoint: Optional OTLP endpoint of the collector to export the
+      metrics to.
+
+  Raises:
+    ValueError: If `metrics_regex` is empty or has characters that aren't
+      printable ASCII, `metrics_endpoint` is given without `metrics_regex`,
+      or `metrics_endpoint` is not an `http://` or `https://` URL with a
+      host, without userinfo, without an empty port, and with only printable,
+      non-whitespace ASCII characters.
+  """
+  # Pathways metric names are ASCII, and hosts can be written in ASCII
+  # (Punycode), so the options must be ASCII. This also keeps code points above
+  # U+FFFF out of the proxy YAML, where JSON escapes them as surrogate pairs.
+  if metrics_regex is None:
+    if metrics_endpoint is not None:
+      raise ValueError("metrics_endpoint requires metrics_regex to be set.")
+    return
+  if not metrics_regex:
+    raise ValueError("metrics_regex must not be empty.")
+  # Container args can't carry NUL, and RE2 matches control characters with
+  # backslash escapes (e.g., `\n`), so the regex needs no raw ones.
+  if not metrics_regex.isascii() or not metrics_regex.isprintable():
+    raise ValueError(
+        "metrics_regex must only contain printable ASCII characters (got"
+        f" {metrics_regex!r})."
+    )
+  if metrics_endpoint is None:
+    return
+  invalid_endpoint_error = ValueError(
+      "metrics_endpoint must be an http:// or https:// URL with a host,"
+      " without userinfo, without an empty port, and with only printable,"
+      f" non-whitespace ASCII characters (got {metrics_endpoint!r})."
+  )
+  if not metrics_endpoint.isascii() or any(
+      c.isspace() or not c.isprintable() for c in metrics_endpoint
+  ):
+    raise invalid_endpoint_error
+  try:
+    url = urllib.parse.urlsplit(metrics_endpoint)
+    _ = url.port
+  except ValueError as e:
+    raise invalid_endpoint_error from e
+  if (
+      url.scheme.lower() not in ("http", "https")
+      or not url.hostname
+      or url.username is not None
+      or url.password is not None
+      # The proxy takes any colon after the host as a port, so
+      # `http://collector:` would make it dial `collector:` instead of
+      # defaulting to port 80 or 443. urlsplit returns no port for it.
+      or url.netloc.endswith(":")
+  ):
+    raise invalid_endpoint_error
 
 
 def format_sidecar_versions(

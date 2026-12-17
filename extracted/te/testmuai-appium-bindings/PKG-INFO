@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: testmuai-appium-bindings
-Version: 0.4.19
+Version: 0.4.20
 Summary: Testmu binding for Appium Python — thin mobile test runtime for LambdaTest exports
 Author-email: LambdaTest <engineering@lambdatest.com>
 License-Expression: LicenseRef-Proprietary
@@ -26,6 +26,8 @@ Requires-Dist: Pillow>=11.0.0
 Requires-Dist: python-dotenv>=1.0.0
 Requires-Dist: lambdatest-selenium-driver>=1.0.9
 Requires-Dist: websocket-client>=1.6.0
+Provides-Extra: inbox
+Requires-Dist: testmuai-playwright-bindings>=0.1.67b2; extra == "inbox"
 Provides-Extra: dev
 Requires-Dist: pytest>=8.0; extra == "dev"
 Requires-Dist: pytest-mock>=3.12; extra == "dev"
@@ -44,6 +46,15 @@ Appium runtime bindings for KaneAI v4 mobile exports.
 
 ```bash
 pip install testmuai-appium-bindings
+```
+
+Email reads (Test Inbox) need an extra, which brings in the shared inbox code from the
+Playwright Python binding. Chromium is installed once on the machine that runs the test (skip this
+where Playwright's Chromium is already installed, as on HyperExecute runners):
+
+```bash
+pip install "testmuai-appium-bindings[inbox]"
+playwright install chromium
 ```
 
 ## Quick start
@@ -113,6 +124,52 @@ an optional `app_package`. The session is the one `run()` starts for that entry;
 
 `configure()` raises on unknown keys — a generator emitting a key this binding
 version does not understand fails at import instead of silently dropping it.
+
+### Test Inbox (email reads)
+
+A step that types `{{inbox.<name>}}` gets this test's own address in that inbox, made on first
+use (`testmu_appium.var("{{inbox.signup}}")`). A value read from the email that arrives runs
+inside a block:
+
+```python
+with testmu_appium.email_page(inbox="signup", rule={"from_contains": "acme.test",
+                              "subject_contains": "Your code", "body_contains": None},
+                              wait_seconds=60, read_id="...",
+                              viewport={"width": 1280, "height": 800}) as email:
+    code = email.evaluate("document.querySelector('p b').textContent")
+```
+
+- The block waits for the newest email the rule selects that this test has not already read: up
+  to 60 s (as V2 Test Inbox), checking every 2.5 s. With no match
+  it fails with the rule it looked for.
+- The email opens in a local headless Chromium (an Appium test has no browser to reuse). If Playwright's own build is not installed, the newest Chromium already in Playwright's browser folder is used (HyperExecute runners have build 1194, which Playwright 1.57 cannot replace there). Requests
+  from the email to loopback, private, link-local, shared (100.64.0.0/10), multicast and other special-range addresses are blocked, and so is every WebSocket; redirects of a request that is let through are followed one hop at a time, each `Location` checked the same way.
+- With no matching email (or no address yet), `email_page` does not raise on entry: `email.page` is a stand-in that raises the failure (`InboxRuleMiss` or `InboxError`) when a read uses it, inside that read's `testmu_appium.step`, so the step's `on_failure` applies and the failure is reported on that step.
+- `email` is a sync handle: `email.page` is the async Playwright page, `email.run(coro)` runs a
+  coroutine on that page's loop and waits for it, `email.evaluate(js, arg)` is `page.evaluate`.
+  The block works with or without a running event loop in the caller. Every Playwright call runs
+  on one loop: by default a helper thread started on first use and stopped when the test ends; a
+  host that owns a loop installs it with `testmu_appium._inbox.set_loop_provider(fn)`.
+- Reads on the email: `testmu_appium.textual_analyzer(email, wrapped_js=..., locators=..., query=...,
+  expected_value=..., operator=..., transforms=..., condition=..., variables=...)`,
+  `vision_query(email, query=..., return_type=...)` and `textual_query(email, query=...)` run the
+  Playwright Python binding's own read (and its heal) on the email page, on the block's loop. The
+  two bindings keep separate variable state, so for the call the Playwright binding holds copies of
+  the Appium variable store, test parameters (`${param}`) and globals (`{{var}}`, `${param}` and `{{global.x}}` in the query, condition and expected value resolve from them) and its
+  `smart` flag follows the Appium one; variables the read wrote are copied back to the Appium
+  store, and the Playwright state is put back as it was. `output_variable` of `vision_query` / `textual_query` is stored as on a device read. Outside a block these reads are unchanged
+  (the JS read stays refused).
+  A host with its own read heal replaces the email page's `textual_analyzer` with
+  `testmu_appium._inbox.set_email_textual_analyzer(fn)` (`await fn(page, **kwargs)`; `None` goes back
+  to the binding's). Auteur's phone replay uses it.
+- The email counts as read only if the body passed and no step in it swallowed a failure (`fail-continue` / `warn-continue`). The test's addresses are ended when the test
+  ends (also at process exit and on SIGTERM; a killed process leaves them for the service to keep).
+- Needs `LT_USERNAME` and `LT_ACCESS_KEY`, and `TEST_INBOX_URL` when not using the default service
+  (`https://api.lambdatest.com/test-inbox`; exports set it for the run's region).
+- A long wait idles the Appium session. Exported tests set `newCommandTimeout: 86400`; on your own
+  local Appium server, raise `newCommandTimeout` above the wait (the server default is 60 s).
+- Without the extra, an email read fails with a message naming `testmuai-appium-bindings[inbox]`.
+  A user variable named `inbox` keeps its meaning for `{{inbox.x}}`.
 
 ### Screenshots
 
@@ -327,6 +384,7 @@ implementation can plug in without touching v4 code:
 | `testmu_appium/_router.py` | picks the mode's package on each call (both modes → `_v4` today) |
 | `testmu_appium/_configure.py`, `_config.py`, `_errors.py`, `_step.py`, `_test_state.py` | shared: one of each whatever the mode |
 | `testmu_appium/_aliases.py` | keeps old module paths working (below) |
+| `testmu_appium/_inbox.py` | Test Inbox: the sync `email_page` block over the Playwright binding's async inbox code (the `inbox` extra) |
 | `testmu_appium/_v4/` | the v4 implementation |
 
 **Old module paths still work.** Modules that used to live at

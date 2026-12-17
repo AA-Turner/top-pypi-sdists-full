@@ -10,9 +10,10 @@ import sys
 from collections import OrderedDict
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from types import ModuleType
+from types import MethodType, ModuleType
 from typing import Literal, get_args
 
+from contrast.agent import scope
 from contrast.agent.policy import patch_manager
 from contrast.utils.decorators import fail_quietly
 from contrast.utils.distributions import (
@@ -150,30 +151,28 @@ def is_contrast_module(module_name: str) -> bool:
 
 # NOTE: ranges are inclusive on both ends
 THIRD_PARTY_SUPPORTED_VERSIONS = {
-    "aiohttp": ((3, 7), (3, 10)),
+    "aiohttp": ((3, 8), (3, 10)),
     "aiohttp_session": ((2, 0), (2, 12)),
     # anthropic 0.4.0 is the first minor release with Stainless.
-    "anthropic": ((0, 4), (2, 3)),
+    "anthropic": ((0, 4), (2, 14)),
     "ariadne": ((0, 26), (1, 1)),
     "beaker": ((1, 0), (1, 13)),
-    "botocore": ((1, 0), (1, 43)),  # boto3
+    "botocore": ((1, 0), (1, 44)),  # boto3
     "bottle": ((0, 13), (0, 13)),
     "bottle_session": ((1, 0), (1, 0)),
     "cgi": ((2, 6), (2, 6)),
     "Crypto": ((3,), (4,)),  # pycryptodome
     "Cryptodome": ((3,), (3,)),  # pycryptodomex
     "django": (
-        (2, 2),
+        (4, 2),
         (6, 1),
     ),  # official Django minimum support is 3.2, but the official DRF minimum version uses Django 2.2
     "dynaconf": ((3, 0), (3, 3)),
     "enumfields": ((2, 0), (2, 1)),  # django-enumfields
-    "falcon": ((3, 0), (4, 0)),
-    "falcon_multipart": ((0, 1), (0, 2)),
-    "fastapi": ((0, 71), (0, 162)),
-    "flask": ((1, 1), (3, 1)),
+    "fastapi": ((0, 100), (0, 165)),
+    "flask": ((2, 2), (3, 1)),
     "genshi": ((0, 7), (0, 7)),
-    "google-genai": ((1, 0), (2, 34)),
+    "google-genai": ((1, 0), (3, 6)),
     "graphene": ((3, 4), (3, 4)),
     # gunicorn patches are used for fork safety. It's probably better to always try to
     # apply patches (even to potentially unsupported versions)
@@ -181,31 +180,31 @@ THIRD_PARTY_SUPPORTED_VERSIONS = {
     "httpx": ((0,), (0,)),
     "httpx2": ((2,), (2,)),
     "jinja2": ((2, 10), (3, 1)),  # min version required by our min version of flask
-    "loguru": ((0, 7), (0, 7)),
-    "lxml": ((4, 1), (6, 1)),
+    "loguru": ((0, 7), (0, 8)),
+    "lxml": ((4, 1), (6, 2)),
     "markupsafe": ((1, 0), (3, 0)),
     "mod_wsgi": ((4, 1), (5, 0)),
     "mysql": ((8, 0), (9, 7)),  # mysql-connector-python
-    "openai": ((2, 0), (3, 42)),
+    "openai": ((2, 0), (3, 60)),
     "pymysql": ((1, 0), (1, 2)),
     "psycopg2": ((2, 0), (2, 9)),
     "pymongo": ((4, 0), (4, 8)),
-    "pyramid": ((1, 10), (2, 1)),
+    "pyramid": ((2, 0), (2, 1)),
     "_pytest": (
         (0,),
         (100,),
     ),  # this is only used for our own unit tests, so we can make it broad.
-    "quart": ((0, 15), (0, 20)),
+    "quart": ((0, 19), (0, 20)),
     "requests": ((2, 4), (2, 34)),
     "rest_framework": ((3, 12), (3,)),  # drf
-    "simplejson": ((3, 17), (4, 2)),
+    "simplejson": ((3, 17), (4, 3)),
     "sqlalchemy": ((1,), (2,)),
     "starlette": (
-        (0, 17),
+        (0, 27),
         (1, 10),
-    ),  # fastapi==0.71.0 requires starlette==0.17.1
+    ),  # fastapi==0.100.0 requires starlette==0.27
     "urllib3": ((1, 25), (2, 8)),
-    "strands": ((1, 21), (1, 61)),
+    "strands": ((1, 21), (1, 64)),
     "webob": ((1, 8), (1, 9)),
     "werkzeug": ((1, 0), (3, 1)),  # flask==1.1.* resolved to Werkzeug==1.0.1
     "yaml": ((5, 1), (6, 0)),  # PyYAML
@@ -216,7 +215,6 @@ _IMPORTANT_FRAMEWORKS = frozenset(
         "bottle",
         "django",
         "djangorestframework",
-        "falcon",
         "fastapi",
         "flask",
         "pyramid",
@@ -257,8 +255,10 @@ def register_module_patcher(
                 f"Patch for non-stdlib module {module_name} must have a version_constraint"
             )
 
+    # Post-import hooks can be triggered from within the import hook's
+    # pop_contrast_scope, so they must explicitly enter contrast scope themselves.
     wrapt.register_post_import_hook(
-        patcher,
+        scope.contrast_scope()(patcher),
         module_name,
     )
 
@@ -442,7 +442,9 @@ def versioned_patch(min: tuple, max: tuple) -> Callable[[ModulePatcher], ModuleP
                     patcher(module)
                 case UnsupportedPatch():
                     if os.environ.get("CONTRAST_TESTING"):
-                        raise UnsupportedVersion(patch_decision.supported_range)
+                        raise UnsupportedVersion(
+                            f"{dist_meta.name} - {patch_decision.supported_range}"
+                        )
                     patch_decision.log_warning()
 
         _versioned_patch.__version_constraint__ = (min, max)
@@ -492,13 +494,56 @@ def is_patchable(obj):
     return inspect.isroutine(obj) and not is_unpatchable_builtin_method
 
 
+# Exact types of module attributes that can refer to a patched function indirectly,
+# i.e. where the attribute's own id is not the one recorded in the patch map.
+_INDIRECT_REPATCH_TYPES = frozenset({MethodType, functools.partial})
+
+
+def _repatch_candidates(module) -> list[tuple[str, object]]:
+    """
+    Returns the attributes of `module` that might need to be repatched.
+
+    Repatching only ever applies to attributes that are (or directly wrap) an object
+    recorded in the patch map, which is a tiny fraction of everything loaded in the
+    process. This finds them by identity, without inspecting any other attribute.
+
+    PERF: this runs for every attribute of every loaded module, so the common case of
+    "nothing to repatch in this module" is handled entirely by builtins. It's also
+    important that we never call `isinstance`, `getattr` or `hasattr` on arbitrary
+    attributes here. Lazy proxies (such as the module-level clients in `openai`)
+    resolve themselves when they're inspected like this, which can import thousands of
+    modules as a side effect.
+    """
+    module_dict = vars(module)
+    values = list(module_dict.values())
+
+    if patch_manager.module.patch_map.keys().isdisjoint(
+        map(id, values)
+    ) and _INDIRECT_REPATCH_TYPES.isdisjoint(map(type, values)):
+        return []
+
+    patch_map = patch_manager.module.patch_map
+    candidates = []
+    for attr_name, attr in list(module_dict.items()):
+        attr_type = type(attr)
+        if attr_type is MethodType:
+            target = attr.__func__
+        elif attr_type is functools.partial:
+            target = attr.func
+        else:
+            target = attr
+        if id(target) in patch_map:
+            candidates.append((attr_name, attr))
+    return candidates
+
+
 @fail_quietly("Unable to repatch single module")
 def repatch_module(module):
     """Repatch a single module. See docstring for repatch_imported_modules"""
+    if not patch_manager.module.patch_map:
+        return
 
-    module_attrs = list(vars(module).items())
-
-    for attr_name, attr in module_attrs:
+    for attr_name, attr in _repatch_candidates(module):
         try:
             if not is_patchable(attr):
                 continue

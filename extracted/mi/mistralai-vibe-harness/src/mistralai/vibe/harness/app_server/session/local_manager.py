@@ -6,8 +6,16 @@ import functools
 import os
 import secrets
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping, Sequence
-from contextlib import AsyncExitStack, asynccontextmanager
+from collections.abc import (
+    AsyncGenerator,
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Iterator,
+    Mapping,
+    Sequence,
+)
+from contextlib import AbstractAsyncContextManager, AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass, replace
 from datetime import timedelta
 from pathlib import Path
@@ -25,6 +33,7 @@ from ...runtime.agents.commands import (
     session_id_target_is_allowed,
 )
 from ...runtime.agents.control_plane import (
+    SESSION_IN_USE,
     SESSION_NOT_FOUND,
     SESSION_RELOAD_FAILED,
     CountActiveRequest,
@@ -64,7 +73,10 @@ from ...runtime.completion.config import CompletionConfig, build_completion_prov
 from ...runtime.completion.metadata import CompletionMetadata
 from ...runtime.completion.policy import DEFAULT_COMPLETION_REQUEST_POLICY, CompletionRequestPolicy
 from ...runtime.completion.provider import CompletionProvider
-from ...runtime.hosts.local.journal import JsonFileSessionJournal, in_memory_journal
+from ...runtime.hosts.local.journal import (
+    JsonFileSessionJournal,
+    in_memory_journal,
+)
 from ...runtime.hosts.local.residency import (
     DEFAULT_LOCAL_SESSION_RESIDENCY_POLICY,
     LocalSessionResidencyPolicy,
@@ -102,6 +114,7 @@ from ...runtime.session.processes import (
 from ...runtime.session.programs import DEFAULT_PROGRAM_EXECUTION_POLICY, ProgramExecutionPolicy
 from ...runtime.session.state import RuntimeSessionState
 from ...runtime.session.turn_policy import DEFAULT_TURN_EXECUTION_POLICY, TurnExecutionPolicy
+from ...runtime.task_ownership import wait_for_owned_task
 from ...runtime.tools.processes import BUILTIN_PROCESS_TOOLS
 from .cold_history import ColdHistory
 from .local_binding import (
@@ -115,6 +128,10 @@ from .local_binding import (
     default_binding,
 )
 from .local_child_ends import ChildSessionEnds
+from .local_event_log_reader import (
+    is_safe_session_id,
+    tail_lock_free_events,
+)
 from .local_execution import (
     CompletionObservationContexts,
     GenAITurnTraceParents,
@@ -138,12 +155,16 @@ from .local_record import (
     LocalSessionBindingContext,
     LocalSessionBusyError,
     LocalSessionConfigRejectedError,
+    LocalSessionEventCursorExpiredError,
     LocalSessionTurnConflictError,
+    LockFreeTailSource,
     SessionEventLog,
+    _event_id,
     build_callbacks_tree,
     watch_callbacks_tree,
 )
 from .local_saved import (
+    DEFAULT_SAVED_EVENTS_READ_POLICY,
     InspectedUnloadedChild,
     SavedSessions,
     SavedSessionsPolicy,
@@ -160,16 +181,25 @@ from .local_saved import (
     saved_tree,
     with_committed_config,
 )
+from .local_saved_tail import SavedEventsTailSource
 from .local_store import (
     LocalSessionFiles,
+    SavedSessionFence,
     load_saved_snapshot,
     remove_saved_files,
     write_delete_plan,
 )
 from .models.base import SessionModel
+from .models.common import EventId
 from .models.configuration import AgentConfig
 from .models.configuration import SubagentPolicy as SubagentPolicyConfig
 from .models.content import TextContentBlock
+from .models.events import (
+    ClientEventBatch,
+    ClientTransportStreamItem,
+    TransportStreamEnded,
+    TransportStreamStarted,
+)
 from .models.history import CheckpointHistoryEntry
 from .models.state import SessionState
 from .procedures.session import (
@@ -182,11 +212,13 @@ from .procedures.session import (
     CatalogListResponse,
     ConfigWriteParams,
     ConfigWriteResponse,
+    EventsReadParams,
     RootsScope,
     SessionCancelParams,
     SessionCancelResponse,
     SessionForkParams,
     SessionForkResponse,
+    SessionHistoryListParams,
     SessionReadParams,
     SessionReadResponse,
     SessionStartParams,
@@ -205,8 +237,12 @@ from .transport import (
 
 logger = get_logger(__name__)
 
+# The least an entry saves: its ID, index and kind. A page of more entries than the history budget
+# holds at that size cannot come from the resident window alone.
+_SMALLEST_ENTRY_BYTES = 256
 _CATALOG_DELETE = "app_server/catalog/delete"
 _DELETE_ITS_ROOT = "delete its root Session, which deletes every subagent Session of its tree"
+
 
 # How a Session is closed:
 # - ``end``: it ends, and its parent is told, since its running Turn gets no result.
@@ -292,6 +328,7 @@ class LocalSessionManager(SessionControlPlane):
         binding_factory: LocalSessionBindingFactory = default_binding,
         journal_factory: Callable[[str], SessionJournal] = in_memory_journal,
         event_log_factory: Callable[[str], SessionEventLog] | None = None,
+        replay_from_event_log: bool = False,
         subagent_policy: SubagentPolicy | None = None,
         intake_limits: SessionIntakeLimits = DEFAULT_SESSION_INTAKE_LIMITS,
         program_policy: ProgramExecutionPolicy = DEFAULT_PROGRAM_EXECUTION_POLICY,
@@ -315,6 +352,11 @@ class LocalSessionManager(SessionControlPlane):
         """``saved_sessions`` makes the manager serve Sessions saved by earlier processes; see
         ``SavedSessionsPolicy``. Without it, only ``reopen`` brings a saved Session back.
 
+        ``replay_from_event_log`` opts ``events/read`` into replaying cursors older than
+        ``residency_policy.max_retained_events`` from ``event_log_factory`` (``events.jsonl``).
+        By default (``False``), both held and lock-free reads use only the bounded saved event
+        files (``<stem>.events.<n>.jsonl``), keeping retention uniform across stores.
+
         ``binds_workdir`` says that the binding factory gives a root Session the folder its
         definition's ``agent_config.workdir`` names. Only then does a ``config/write`` that
         changes ``workdir`` move a Session to another folder; otherwise ``workdir`` is
@@ -337,6 +379,7 @@ class LocalSessionManager(SessionControlPlane):
         self._contextual_binding_factory = contextual_binding_factory
         self._journal_factory = journal_factory
         self._event_log_factory = event_log_factory
+        self._replay_from_event_log = replay_from_event_log
         self._subagent_policy = subagent_policy
         self._intake_limits = intake_limits
         self._program_policy = program_policy
@@ -352,8 +395,13 @@ class LocalSessionManager(SessionControlPlane):
         self._sink = sink
         self._genai_trace_parents = genai_trace_parents
         self._completion_observation_contexts = completion_observation_contexts
+        self._saved_events_read_policy = (
+            saved_sessions.events_read_policy
+            if saved_sessions is not None
+            else DEFAULT_SAVED_EVENTS_READ_POLICY
+        )
         self._storage = (
-            SavedSessions(journal_factory, saved_sessions, residency_policy.resident_history_bytes)
+            SavedSessions(journal_factory, saved_sessions)
             if saved_sessions is not None
             else SessionStorage()
         )
@@ -369,6 +417,12 @@ class LocalSessionManager(SessionControlPlane):
         # one tree's sandbox does not wait for another tree's.
         self._lifecycle_lock = asyncio.Lock()
         self._close_task: asyncio.Task[None] | None = None
+        # Set when `close()` begins so lock-free event-log tail loops stop without waiting on
+        # their poll interval.
+        self._closed_signal = asyncio.Event()
+        # Notified when any record enters `_sessions.records`, so a lock-free `events.jsonl`
+        # tail wakes immediately to hand off to in-memory streaming (including deltas).
+        self._record_loaded = LocalChangeSignal()
         self._child_ends = ChildSessionEnds(
             self._sessions.records, self._deliver, closing=lambda: self._close_task is not None
         )
@@ -444,6 +498,7 @@ class LocalSessionManager(SessionControlPlane):
                     definition.agent_config, self._subagent_policy
                 ),
                 max_retained_events=self._residency_policy.max_retained_events,
+                replay_from_event_log=self._replay_from_event_log,
             )
             try:
                 return await self._open(
@@ -451,6 +506,7 @@ class LocalSessionManager(SessionControlPlane):
                 )
             except BaseException:
                 self._sessions.release_tree(identity)
+                self._tree_changes.notify()
                 self._completion_budgets.pop(identity, None)
                 raise
         finally:
@@ -540,10 +596,12 @@ class LocalSessionManager(SessionControlPlane):
                 and self._sessions.find_tree_lock(session_id) is not None
             ):
                 self._sessions.release_tree(session_id)
+                self._tree_changes.notify()
             raise
         finally:
             del self._reopening[session_id]
             reopened.set()
+            self._record_loaded.notify()
 
     async def _reopen_whole_tree(
         self,
@@ -616,6 +674,7 @@ class LocalSessionManager(SessionControlPlane):
         parent: LocalSessionRecord | None = None,
         moves: Sequence[_Move] = (),
         creation_order: int | None = None,
+        lineage: ChildLineage | None = None,
         for_disposal: bool = False,
         interrupt_left_turns: str | None = None,
     ) -> tuple[Mapping[str, ChildRecord] | None, tuple[str | None, str | None] | None]:
@@ -636,12 +695,7 @@ class LocalSessionManager(SessionControlPlane):
         unrestored: LocalSessionBinding | None = None
         if parent is None:
             # Before the lock: only the process holding its tree takes a subagent's lock.
-            await asyncio.to_thread(
-                check_saved_root,
-                journal.path,
-                session_id,
-                self._residency_policy.resident_history_bytes,
-            )
+            await asyncio.to_thread(check_saved_root, journal.path, session_id)
         files = self._session_files(journal, session_id)
         # Locked first, so no other process changes the Session while it is read.
         snapshot = await files.lock(session_id)
@@ -699,13 +753,14 @@ class LocalSessionManager(SessionControlPlane):
                 snapshot,
                 saved_events=await files.take_saved_events(),
                 refuses_cursors_before_saved_events=self._storage.serves_saved_sessions,
+                replay_from_event_log=self._replay_from_event_log,
                 subagent_policy=subagent_policy,
                 max_retained_events=self._residency_policy.max_retained_events,
             )
             if parent is not None:
-                # Its lineage is not saved, so its ancestry is unknown.
+                # Cross-process reopens have no saved lineage; in-process demotion carries it.
                 record.binding_context = LocalSessionBindingContext(
-                    parent_session_id=parent.session_id, lineage=None
+                    parent_session_id=parent.session_id, lineage=lineage
                 )
             record.tree_changes = self._tree_changes
             record.has_children = bool(state.children)
@@ -714,6 +769,35 @@ class LocalSessionManager(SessionControlPlane):
             # The reopened Session appends to the log file of the earlier process.
             if self._event_log_factory is not None:
                 record.event_log = self._event_log_factory(session_id)
+                try:
+                    _, cancellation = await wait_for_owned_task(
+                        asyncio.create_task(
+                            record.event_log.truncate_after_event_number(snapshot.event_count)
+                        ),
+                        failure_note=(
+                            f"Truncating uncommitted event log tail for local Session "
+                            f"{session_id!r} failed"
+                        ),
+                    )
+                except Exception as error:
+                    # A failed reopen truncate can leave rejected rows on event numbers that
+                    # this reopened writer will reuse: require repair before appending and
+                    # block replay of reused numbers until repair succeeds.
+                    record.pending_event_log_repair_through = snapshot.event_count
+                    record.pending_event_log_gap_through = max(
+                        record.pending_event_log_gap_through,
+                        snapshot.event_count + 1,
+                    )
+                    logger.warning(
+                        "local_session_event_log_reopen_truncate_failed",
+                        session_id=session_id,
+                        event_count=snapshot.event_count,
+                        error_type=type(error).__name__,
+                        exc_info=True,
+                    )
+                else:
+                    if cancellation is not None:
+                        raise cancellation
             root = self._sessions.residency(parent.root_session_id) if parent is not None else None
             if snapshot is not saved and (parent is not None or moved is None):
                 # Before the restore, so a failed save leaves no Runtime to close. A moved root
@@ -787,12 +871,7 @@ class LocalSessionManager(SessionControlPlane):
             and str(child.session_id) not in self._sessions.records
         ]
         inspected = (
-            await asyncio.to_thread(
-                inspect_unloaded_children,
-                self._journal_factory,
-                deferred,
-                self._residency_policy.resident_history_bytes,
-            )
+            await asyncio.to_thread(inspect_unloaded_children, self._journal_factory, deferred)
             if deferred and not for_disposal
             else {}
         )
@@ -899,13 +978,13 @@ class LocalSessionManager(SessionControlPlane):
                 moves.insert(min(initial_count, len(moves)), (None, *moved))
         return moves
 
-    def _find_unloaded_chain(self, session_id: str) -> tuple[str, list[str]] | None:
-        """Return ``(root_session_id, [ancestor_1, ..., session_id])`` when ``session_id`` is
-        an unloaded descendant of a held root, else ``None``."""
-        unloaded = self._sessions.unloaded_child(session_id)
-        if unloaded is None:
-            return None
-        return unloaded.root_session_id, self._unloaded_ancestor_chain(unloaded)
+    async def _reopen_if_unloaded(self, session_id: str) -> LocalSessionRecord | None:
+        if (
+            session_id not in self._sessions.records
+            and (unloaded := self._sessions.unloaded_child(session_id)) is not None
+        ):
+            return await self._reopen_unloaded_chain(unloaded.root_session_id, session_id)
+        return None
 
     def _unloaded_ancestor_chain(self, child: UnloadedChild) -> list[str]:
         chain = [child.session_id]
@@ -916,18 +995,16 @@ class LocalSessionManager(SessionControlPlane):
         return chain
 
     async def _reopen_unloaded_chain(
-        self, root_session_id: str, chain: list[str], *, for_agent: bool = False
+        self, root_session_id: str, target_id: str, *, for_agent: bool = False
     ) -> LocalSessionRecord | None:
-        """Reopen ``chain`` (unloaded ancestors then target) on demand under the tree lock.
+        """Reopen ``target_id`` and any unloaded ancestors on demand under the tree lock.
 
         None when the tree left memory meanwhile, as an idle tree does: the caller then treats
         the target as a Session held only by its saved files, as it would just after.
         """
-        tree_lock = self._sessions.find_tree_lock(root_session_id)
-        if tree_lock is None:
+        if (tree_lock := self._sessions.find_tree_lock(root_session_id)) is None:
             return None
         async with tree_lock:
-            target_id = chain[-1]
             if target_id in self._sessions.records:
                 return self._sessions.records[target_id]
             # A delete holds every child's file lock already and is removing the tree's files.
@@ -940,6 +1017,15 @@ class LocalSessionManager(SessionControlPlane):
             root = self._sessions.records.get(root_session_id)
             if root is None:
                 return None
+            if (unloaded := self._sessions.unloaded_child(target_id)) is None:
+                raise (
+                    _unavailable_session_error(target_id)
+                    if for_agent
+                    else SessionControlPlaneError(
+                        SESSION_NOT_FOUND, f"Unknown local Session {target_id!r}"
+                    )
+                )
+            chain = self._unloaded_ancestor_chain(unloaded)
             cancelling = root_session_id in self._cancels
             # Read once under the tree lock, which a move takes too: none lands meanwhile.
             try:
@@ -992,6 +1078,7 @@ class LocalSessionManager(SessionControlPlane):
                 parent=parent,
                 moves=moves,
                 creation_order=unloaded.creation_order,
+                lineage=unloaded.lineage,
                 for_disposal=for_disposal,
             )
             newly_loaded.append(child_id)
@@ -1070,7 +1157,7 @@ class LocalSessionManager(SessionControlPlane):
         if unloaded is None:
             return None
         record = await self._reopen_unloaded_chain(
-            root_session_id, self._unloaded_ancestor_chain(unloaded), for_agent=True
+            root_session_id, unloaded.session_id, for_agent=True
         )
         if record is None:
             # The agent is still saved: its tree left memory meanwhile, as by Session ID.
@@ -1189,6 +1276,7 @@ class LocalSessionManager(SessionControlPlane):
                 subagent_policy=parent.subagent_policy,
                 binding_context=context,
                 max_retained_events=self._residency_policy.max_retained_events,
+                replay_from_event_log=self._replay_from_event_log,
             )
             parent.has_children = True
             try:
@@ -1269,7 +1357,7 @@ class LocalSessionManager(SessionControlPlane):
                     )
                 recipient = await self._reopen_unloaded_chain(
                     unloaded.root_session_id,
-                    self._unloaded_ancestor_chain(unloaded),
+                    unloaded.session_id,
                     for_agent=True,
                 )
                 if recipient is None:
@@ -1497,11 +1585,8 @@ class LocalSessionManager(SessionControlPlane):
     async def _watch_tree(
         self, session_id: str, attachment_closed: Callable[[], bool]
     ) -> AsyncIterator[CallbacksTreeResponse]:
-        # Watching keeps the tree in memory, as following its events does: a tree that left
-        # memory would look ended. A held child is reached through its root, which holds the tree.
-        root_session_id = (await self._held_record(session_id)).root_session_id
-        async with self.following(root_session_id):
-            record = self._require_record(session_id)
+        # Watching keeps the watched Session and its tree in memory, as following its events does.
+        async with self.following(session_id) as record:
             async for tree in watch_callbacks_tree(
                 lambda: build_callbacks_tree(session_id, self._sessions.records.values()),
                 self._tree_changes,
@@ -1524,10 +1609,7 @@ class LocalSessionManager(SessionControlPlane):
 
         A running process already keeps its Session loaded; a pinned stream would block a cancel.
         """
-        if params.session_id not in self._sessions.records:
-            chain = self._find_unloaded_chain(params.session_id)
-            if chain is not None:
-                await self._reopen_unloaded_chain(*chain)
+        await self._reopen_if_unloaded(params.session_id)
         record = self._require_record(params.session_id)
         record.validate_public_procedure("app_server/session/backgroundProcess/output")
         execution = await self._load_execution(params.session_id)
@@ -1558,31 +1640,30 @@ class LocalSessionManager(SessionControlPlane):
         if method == "app_server/session/callbacks/tree":
             if not isinstance(params, CallbacksTreeParams):
                 raise TypeError("app_server/session/callbacks/tree requires CallbacksTreeParams")
-            if session_id not in self._sessions.records:
-                chain = self._find_unloaded_chain(session_id)
-                if chain is not None:
-                    await self._reopen_unloaded_chain(*chain)
+            await self._reopen_if_unloaded(session_id)
             return _expect(method, self.read_callbacks_tree(params), result_type)
         if method in SAVED_READ_PROCEDURES:
-            if session_id not in self._sessions.records:
-                chain = self._find_unloaded_chain(session_id)
-                record = await self._reopen_unloaded_chain(*chain) if chain is not None else None
-                if record is not None:
-                    record.validate_public_procedure(method)
-                    return _expect(method, await record.request(method, params), result_type)
-            # A Session this manager does not hold is read from its saved files.
-            snapshot = (
-                await self._storage.snapshot(session_id)
+            if (record := await self._reopen_if_unloaded(session_id)) is not None:
+                record.validate_public_procedure(method)
+                return _expect(method, await record.request(method, params), result_type)
+            # A Session this manager does not hold is read from its saved files: its newest
+            # history entries, and the older ones from the file the read took.
+            snapshot, cold = (
+                await self._storage.read_saved(session_id, self._saved_read_budget(params))
                 if session_id not in self._sessions.records
-                else None
+                else (None, None)
             )
-            record = (
-                LocalSessionRecord.from_snapshot(snapshot)
-                if snapshot is not None
-                else self._require_record(session_id)
-            )
-            record.validate_public_procedure(method)
-            return _expect(method, await record.request(method, params), result_type)
+            try:
+                if snapshot is not None:
+                    record = LocalSessionRecord.from_snapshot(snapshot)
+                    record.cold = cold
+                else:
+                    record = self._require_record(session_id)
+                record.validate_public_procedure(method)
+                return _expect(method, await record.request(method, params), result_type)
+            finally:
+                if cold is not None:
+                    await asyncio.to_thread(cold.retire)
         record = await self._held_record(session_id)
         record.validate_public_procedure(method, own_session=own_session)
         if method == "app_server/session/fork":
@@ -2048,13 +2129,8 @@ class LocalSessionManager(SessionControlPlane):
         ``interrupt_left_turns``: see ``following``.
         """
         while True:
-            if session_id not in self._sessions.records:
-                chain = self._find_unloaded_chain(session_id)
-                if chain is not None:
-                    record = await self._reopen_unloaded_chain(*chain)
-                    if record is not None:
-                        return record
-                    # Its tree left memory meanwhile: it is held by its saved files only now.
+            if (record := await self._reopen_if_unloaded(session_id)) is not None:
+                return record
             if self._storage.serves_saved_sessions and session_id not in self._sessions.records:
                 unloaded_retry = False
                 starting: asyncio.Lock | None = None
@@ -2109,16 +2185,32 @@ class LocalSessionManager(SessionControlPlane):
             return None
         try:
             session, _cached = await asyncio.to_thread(
-                read_session_summary,
-                journal.path,
-                session_id,
-                resident_history_bytes=self._residency_policy.resident_history_bytes,
+                read_session_summary, journal.path, session_id
             )
         except (OSError, SessionControlPlaneError):
             return None
         if session is None or session.parent_session_id is None:
             return None
         return str(session.root_session_id)
+
+    def _saved_read_budget(self, params: SessionModel) -> int | None:
+        """The history budget of a read of a saved Session: none (the whole read model, as a read
+        of a Session no manager holds always was) when the request asks for the history in one
+        page that the resident window cannot hold, so that it does not scan and decode what it
+        reads whole anyway."""
+        budget = self._residency_policy.resident_history_bytes
+        if budget is None:
+            return None
+        page = None
+        if isinstance(params, SessionReadParams):
+            if params.history is None:
+                return None
+            page = params.history
+        elif isinstance(params, SessionHistoryListParams) and params.turn_id is None:
+            page = params.page
+        if page is not None and page.limit > budget // _SMALLEST_ENTRY_BYTES:
+            return None
+        return budget
 
     @asynccontextmanager
     async def _holding(
@@ -2138,6 +2230,415 @@ class LocalSessionManager(SessionControlPlane):
                     continue
                 yield record, residence
                 return
+
+    def _event_log(self, session_id: str) -> SessionEventLog | None:
+        factory = self._event_log_factory
+        if factory is None or not is_safe_session_id(session_id):
+            return None
+        try:
+            return factory(session_id)
+        except ValueError:
+            return None
+
+    def _is_record_ready(self, session_id: str) -> bool:
+        """Whether ``session_id`` is held in memory and its tree has finished reopening."""
+        record = self._sessions.records.get(session_id)
+        return record is not None and record.root_session_id not in self._reopening
+
+    @asynccontextmanager
+    async def _try_following_held(
+        self,
+        session_id: str,
+        *,
+        wake_signals: Sequence[asyncio.Event] = (),
+    ) -> AsyncIterator[LocalSessionRecord | None]:
+        """Follow ``session_id`` once this manager holds a ready tree; wait through in-flight
+        tree transitions and yield ``None`` when the tree leaves memory or a wake signal fires."""
+        self._ensure_open()
+        pinned: SessionResidency | None = None
+        record: LocalSessionRecord | None = None
+        while True:
+            if self._close_task is not None or any(sig.is_set() for sig in wake_signals):
+                break
+            tree_changed = self._tree_changes.changed()
+            residence = self._sessions.find_residency(session_id)
+            if residence is not None:
+                reopening: asyncio.Event | None = None
+                async with residence.lock:
+                    self._ensure_open()
+                    current = self._sessions.records.get(session_id)
+                    if current is None or current is not residence.record:
+                        continue
+                    reopening = self._reopening.get(current.root_session_id)
+                    if reopening is None:
+                        residence.followers += 1
+                        residence.unfollowed.clear()
+                        pinned = residence
+                        record = current
+                        break
+                await _first_of(
+                    [tree_changed.wait(), reopening.wait(), *(sig.wait() for sig in wake_signals)]
+                )
+                continue
+            reopening = self._reopening.get(session_id)
+            if reopening is not None:
+                await _first_of(
+                    [tree_changed.wait(), reopening.wait(), *(sig.wait() for sig in wake_signals)]
+                )
+                continue
+            tree_lock = self._sessions.find_tree_lock(session_id)
+            if tree_lock is not None:
+                waits: list[Awaitable[object]] = [
+                    tree_changed.wait(),
+                    *(sig.wait() for sig in wake_signals),
+                ]
+                if tree_lock.locked():
+
+                    async def _wait_lock(lock: asyncio.Lock) -> None:
+                        async with lock:
+                            pass
+
+                    waits.append(_wait_lock(tree_lock))
+                await _first_of(waits)
+                continue
+            break
+        try:
+            yield record
+        finally:
+            if pinned is not None:
+                self._release_follower(pinned)
+
+    def _release_follower(self, residence: SessionResidency) -> None:
+        residence.followers -= 1
+        if residence.followers == 0:
+            residence.unfollowed.set()
+            root_session_id = residence.record.root_session_id
+            if root_session_id in self._ended_roots and not self._tree_is_held(root_session_id):
+                self._schedule_ended_eviction()
+
+    async def read_events(
+        self,
+        params: EventsReadParams,
+        *,
+        attachment_closed: Callable[[], bool] = lambda: False,
+        closed_signal: asyncio.Event | None = None,
+        track_record: Callable[[LocalSessionRecord], AbstractAsyncContextManager[None]]
+        | None = None,
+    ) -> AsyncIterator[ClientTransportStreamItem]:
+        """Replay and follow a Session's events, lock-free from saved event files when not held."""
+        self._ensure_open()
+        session_id = params.session_id
+        if session_id not in self._sessions.records and not is_safe_session_id(session_id):
+            raise SessionControlPlaneError(
+                SESSION_NOT_FOUND, f"Local Session {session_id!r} was not found"
+            )
+        log: SessionEventLog | None = None
+        log_checked = False
+        journal_path: Path | None = None
+        journal_checked = False
+
+        def _resolve_lock_free_journal() -> Path | None:
+            nonlocal journal_path, journal_checked
+            if not journal_checked:
+                journal_checked = True
+                if self._storage.serves_saved_sessions and is_safe_session_id(session_id):
+                    journal = file_journal(self._journal_factory, session_id)
+                    journal_path = journal.path if journal is not None else None
+            return journal_path
+
+        def _resolve_lock_free_log() -> SessionEventLog | None:
+            nonlocal log, log_checked
+            if not log_checked:
+                log_checked = True
+                if (
+                    self._replay_from_event_log
+                    and self._storage.serves_saved_sessions
+                    and is_safe_session_id(session_id)
+                ):
+                    log = self._event_log(session_id)
+            return log
+
+        async def _refresh_saved_fence() -> SavedSessionFence | None:
+            return await self._storage.read_fence(session_id, check_journal=False)
+
+        def _is_locally_loading_or_held(root_session_id: str | None = None) -> bool:
+            if (
+                session_id in self._sessions.records
+                or self._sessions.find_tree_lock(session_id) is not None
+                or session_id in self._reopening
+            ):
+                return True
+            # Subagents require their root: never bypass lazy child loading or
+            # CHILD_SESSION_REQUIRES_PARENT with a proactive lock-free read.
+            return root_session_id is not None and root_session_id != session_id
+
+        current_params = params
+        stream_started = False
+        last_event_id: EventId | None = params.after_event_id
+        pinned_created_at: int | None = None
+        prefer_event_log = False
+        last_route: Literal["saved", "event_log"] | None = None
+        pending_tail: (
+            tuple[SavedSessionFence, LockFreeTailSource, Literal["saved", "event_log"]] | None
+        ) = None
+        wake_signals = tuple(
+            signal for signal in (self._closed_signal, closed_signal) if signal is not None
+        )
+
+        def _end_item(
+            reason: Literal["client_closed", "server_closed"] = "server_closed",
+        ) -> TransportStreamEnded:
+            return TransportStreamEnded(
+                reason=reason,
+                latest_event_id=last_event_id or _event_id(session_id, 0),
+            )
+
+        def _close_end_item(route: str | None) -> TransportStreamEnded | None:
+            reason: Literal["client_closed", "server_closed"] = (
+                "client_closed" if attachment_closed() else "server_closed"
+            )
+            logger.info(
+                "local_session_read_events_ended",
+                session_id=session_id,
+                route=route,
+                reason=reason,
+            )
+            return _end_item(reason) if stream_started else None
+
+        async def _open_log_tail(
+            fence: SavedSessionFence,
+            tail_params: EventsReadParams,
+        ) -> tuple[LockFreeTailSource, Literal["event_log"]] | None:
+            candidate_log = _resolve_lock_free_log()
+            if candidate_log is None or (
+                fence.event_count > 0 and not await candidate_log.exists()
+            ):
+                return None
+            return (
+                candidate_log.open_tail_source(
+                    tail_params,
+                    read_fence=_refresh_saved_fence,
+                    initial_fence=fence,
+                ),
+                "event_log",
+            )
+
+        async def _build_tail_source(
+            fence: SavedSessionFence,
+            *,
+            prefer_log: bool,
+        ) -> tuple[LockFreeTailSource, Literal["saved", "event_log"]] | None:
+            if prefer_log:
+                log_tail = await _open_log_tail(fence, current_params)
+                if log_tail is not None:
+                    return log_tail
+            candidate_journal = _resolve_lock_free_journal()
+            if candidate_journal is not None:
+                return (
+                    SavedEventsTailSource(
+                        candidate_journal,
+                        current_params,
+                        initial_fence=fence,
+                        read_fence=_refresh_saved_fence,
+                        max_retained_events=self._residency_policy.max_retained_events,
+                        read_policy=self._saved_events_read_policy,
+                        wake_signals=wake_signals,
+                        next_wake_signal=self._record_loaded.changed,
+                    ),
+                    "saved",
+                )
+            return await _open_log_tail(fence, current_params)
+
+        async def _stream_record(
+            record: LocalSessionRecord,
+        ) -> AsyncIterator[ClientTransportStreamItem]:
+            nonlocal stream_started, last_event_id
+            stream = record.read_events(current_params, attachment_closed=attachment_closed)
+            tracker = track_record(record) if track_record is not None else contextlib.nullcontext()
+            try:
+                async with tracker:
+                    async for item in stream:
+                        if isinstance(item, TransportStreamStarted):
+                            if stream_started:
+                                continue
+                            stream_started = True
+                        elif isinstance(item, ClientEventBatch) and item.events:
+                            last_event_id = item.events[-1].event_id
+                        yield item
+            finally:
+                if isinstance(stream, AsyncGenerator):
+                    await stream.aclose()
+
+        while True:
+            if attachment_closed() or self._close_task is not None:
+                if (end := _close_end_item(last_route)) is not None:
+                    yield end
+                return
+            tail: (
+                tuple[SavedSessionFence, LockFreeTailSource, Literal["saved", "event_log"]] | None
+            ) = None
+            if pending_tail is not None:
+                tail = pending_tail
+                pending_tail = None
+            elif not _is_locally_loading_or_held(None):
+                candidate_journal = _resolve_lock_free_journal()
+                candidate_log = _resolve_lock_free_log()
+                if candidate_journal is not None or candidate_log is not None:
+                    fence = await self._storage.read_fence(session_id)
+                    if pinned_created_at is not None and (
+                        fence is None or fence.created_at != pinned_created_at
+                    ):
+                        logger.info(
+                            "local_session_read_events_ended",
+                            session_id=session_id,
+                            route=last_route,
+                            reason="created_at_changed",
+                        )
+                        if stream_started:
+                            yield _end_item()
+                        return
+                    if fence is None:
+                        if candidate_journal is not None and not _is_locally_loading_or_held(None):
+                            raise SessionControlPlaneError(
+                                SESSION_NOT_FOUND,
+                                f"Local Session {session_id!r} was not found",
+                            )
+                    elif not _is_locally_loading_or_held(fence.root_session_id):
+                        built = await _build_tail_source(fence, prefer_log=prefer_event_log)
+                        if built is not None:
+                            tail = (fence, built[0], built[1])
+
+            if tail is not None:
+                fence, source, route = tail
+                last_route = route
+                if pinned_created_at is None:
+                    pinned_created_at = fence.created_at
+                elif fence.created_at != pinned_created_at:
+                    logger.info(
+                        "local_session_read_events_ended",
+                        session_id=session_id,
+                        route=route,
+                        reason="created_at_changed",
+                    )
+                    if stream_started:
+                        yield _end_item()
+                    return
+                ended = False
+                tail_stream = tail_lock_free_events(
+                    source,
+                    current_params,
+                    attachment_closed=attachment_closed,
+                    manager_closed=lambda: self._close_task is not None,
+                    wake_signals=wake_signals,
+                    next_wake_signal=self._record_loaded.changed,
+                    emit_started=not stream_started,
+                    stop_for_handoff=lambda: self._is_record_ready(session_id),
+                )
+                try:
+                    async for item in tail_stream:
+                        if isinstance(item, TransportStreamStarted):
+                            stream_started = True
+                        elif isinstance(item, ClientEventBatch) and item.events:
+                            last_event_id = item.events[-1].event_id
+                        elif isinstance(item, TransportStreamEnded):
+                            ended = True
+                        yield item
+                except LocalSessionEventCursorExpiredError:
+                    if route == "saved" and _resolve_lock_free_log() is not None:
+                        fresh_fence = await _refresh_saved_fence()
+                        if fresh_fence is None or fresh_fence.created_at != pinned_created_at:
+                            logger.info(
+                                "local_session_read_events_ended",
+                                session_id=session_id,
+                                route=route,
+                                reason="created_at_changed",
+                            )
+                            if stream_started:
+                                yield _end_item()
+                            return
+                        fallback_params = params.model_copy(
+                            update={"after_event_id": last_event_id}
+                        )
+                        log_tail = await _open_log_tail(fresh_fence, fallback_params)
+                        if log_tail is not None:
+                            prefer_event_log = True
+                            current_params = fallback_params
+                            logger.info(
+                                "local_session_read_events_route_switch",
+                                session_id=session_id,
+                                route="event_log",
+                                reason="saved_cursor_expired",
+                            )
+                            pending_tail = (fresh_fence, log_tail[0], log_tail[1])
+                            continue
+                    raise
+                finally:
+                    if isinstance(tail_stream, AsyncGenerator):
+                        await tail_stream.aclose()
+                if ended:
+                    return
+                current_params = params.model_copy(update={"after_event_id": last_event_id})
+                continue
+
+            if pinned_created_at is not None:
+                if _is_locally_loading_or_held(None):
+                    async with self._try_following_held(
+                        session_id, wake_signals=wake_signals
+                    ) as held_record:
+                        if held_record is not None:
+                            if (
+                                not held_record.reopened
+                                or held_record.state is None
+                                or held_record.state.session.created_at != pinned_created_at
+                            ):
+                                logger.info(
+                                    "local_session_read_events_ended",
+                                    session_id=session_id,
+                                    route="held",
+                                    reason="created_at_changed",
+                                )
+                                if stream_started:
+                                    yield _end_item()
+                                return
+                            record_stream = _stream_record(held_record)
+                            try:
+                                async for item in record_stream:
+                                    yield item
+                            finally:
+                                if isinstance(record_stream, AsyncGenerator):
+                                    await record_stream.aclose()
+                            return
+                    continue
+                if (end := _close_end_item(last_route)) is not None:
+                    yield end
+                return
+
+            try:
+                async with self.following(session_id) as record:
+                    record_stream = _stream_record(record)
+                    try:
+                        async for item in record_stream:
+                            yield item
+                    finally:
+                        if isinstance(record_stream, AsyncGenerator):
+                            await record_stream.aclose()
+                return
+            except SessionControlPlaneError as error:
+                if error.code != SESSION_IN_USE:
+                    raise
+                fence = await self._storage.read_fence(session_id)
+                if fence is None or fence.root_session_id != session_id:
+                    raise
+                built = await _build_tail_source(fence, prefer_log=False)
+                if built is None:
+                    raise
+                logger.info(
+                    "local_session_read_events_route_switch",
+                    session_id=session_id,
+                    route=built[1],
+                    reason="session_in_use",
+                )
+                pending_tail = (fence, built[0], built[1])
 
     async def saved_running_turn_id(self, session_id: str) -> str | None:
         """Return a running Turn ID left in ``session_id`` or its saved tree, lock-free."""
@@ -2166,13 +2667,7 @@ class LocalSessionManager(SessionControlPlane):
         try:
             yield record
         finally:
-            residence.followers -= 1
-            if residence.followers == 0:
-                residence.unfollowed.set()
-                if record.root_session_id in self._ended_roots and not self._tree_is_held(
-                    record.root_session_id
-                ):
-                    self._schedule_ended_eviction()
+            self._release_follower(residence)
 
     def _start_cancel(self, root: LocalSessionRecord, reason: str) -> Awaitable[None]:
         """Start ending this Session Tree for good, as a served cancel does; return the end.
@@ -2326,6 +2821,7 @@ class LocalSessionManager(SessionControlPlane):
             self._close_task = asyncio.create_task(
                 self._close(), name="local-session-manager-close"
             )
+            self._closed_signal.set()
             self._tree_changes.notify()
         await finish_local_cleanup(self._close_task)
 
@@ -2686,7 +3182,7 @@ class LocalSessionManager(SessionControlPlane):
             # cancelled tree starts no child.
             await stopped
             async with tree_lock:
-                await asyncio.to_thread(self._remove_tree_files, tree)
+                await self._remove_tree_files(tree)
                 self._forget(
                     [session_id for session_id in tree if session_id in self._sessions.records]
                 )
@@ -2718,13 +3214,14 @@ class LocalSessionManager(SessionControlPlane):
         try:
             tree, files = await self._lock_saved_tree(session_id)
             try:
-                await asyncio.to_thread(self._remove_tree_files, tree)
+                await self._remove_tree_files(tree)
             finally:
                 for held in files:
                     held.unlock()
         finally:
             tree_lock.release()
             self._sessions.release_tree(session_id)
+            self._tree_changes.notify()
         return tree
 
     async def _lock_saved_tree(self, session_id: str) -> tuple[list[str], list[LocalSessionFiles]]:
@@ -2834,8 +3331,8 @@ class LocalSessionManager(SessionControlPlane):
                 record.files = None
         return locked
 
-    def _remove_tree_files(self, tree: list[str]) -> None:
-        """Remove the saved files of each Session of ``tree``, in order. Blocking.
+    async def _remove_tree_files(self, tree: list[str]) -> None:
+        """Remove the saved files of each Session of ``tree``, in order.
 
         The root's plan, saved first, lets another delete cut off partway still list them all. A
         lone root needs none. A plan that cannot be saved, as in the read-only target of a linked
@@ -2845,7 +3342,7 @@ class LocalSessionManager(SessionControlPlane):
         root_journal = file_journal(self._journal_factory, tree[-1])
         if root_journal is not None and len(tree) > 1:
             try:
-                write_delete_plan(root_journal.path, tree)
+                await asyncio.to_thread(write_delete_plan, root_journal.path, tree)
             except OSError as error:
                 logger.warning(
                     "local_session_delete_plan_not_saved",
@@ -2853,9 +3350,12 @@ class LocalSessionManager(SessionControlPlane):
                     error=str(error),
                 )
         for session_id in tree:
+            log = self._event_log(session_id)
+            if log is not None:
+                await log.remove(ignore_symlink_parent=True)
             journal = file_journal(self._journal_factory, session_id)
             if journal is not None:
-                remove_saved_files(journal.path, session_id)
+                await asyncio.to_thread(remove_saved_files, journal.path, session_id)
 
     async def _dispose_all(
         self, session_ids: list[str], failure: str, *, mode: _CloseMode = "end_with_parent"
@@ -3041,6 +3541,16 @@ class LocalSessionManager(SessionControlPlane):
                             f"Session {record.session_id!r} already exists"
                         )
                     record.files.start_over()
+                if record.event_log is not None:
+                    _, cancellation = await wait_for_owned_task(
+                        asyncio.create_task(record.event_log.remove()),
+                        failure_note=(
+                            f"Removing orphaned event log for local Session "
+                            f"{record.session_id!r} failed"
+                        ),
+                    )
+                    if cancellation is not None:
+                        raise cancellation
                 worker = self._build_execution(
                     record, binding, journal, conversation=conversation, seed=seed
                 )
@@ -3119,6 +3629,7 @@ class LocalSessionManager(SessionControlPlane):
         residence.released.set()
         residence.unfollowed.set()
         self._sessions.add(residence, creation_order=creation_order)
+        self._record_loaded.notify()
         self._tree_changes.notify()
         if worker is not None:
             self._log_residency("local_session_execution_loaded", record, reason=reason)
@@ -3344,7 +3855,11 @@ class LocalSessionManager(SessionControlPlane):
         if residence.idle_task is not None:
             residence.idle_task.cancel()
             residence.idle_task = None
-        if delay is None or (worker is None and not self._may_leave_memory(record)):
+        if delay is None or (
+            worker is None
+            and not self._may_leave_memory(record)
+            and not self._may_demote_child(record)
+        ):
             return
         residence.idle_task = asyncio.create_task(
             self._release_when_idle(record, residence, worker, delay),
@@ -3370,6 +3885,8 @@ class LocalSessionManager(SessionControlPlane):
                     return
                 if self._may_leave_memory(record):
                     await self._leave_memory_when_unwatched(record, residence, delay)
+                elif self._may_demote_child(record):
+                    await self._demote_child_when_unwatched(record, residence, delay)
             except asyncio.CancelledError:
                 raise
             except Exception as error:
@@ -3501,6 +4018,65 @@ class LocalSessionManager(SessionControlPlane):
                     # reopens the tree from its files, as after a failed reopen.
                     self._forget([session_id, *(child.record.session_id for child in children)])
                 _raise_cleanup_errors("Local Session Tree unload failed", errors)
+            self._log_residency("local_session_left_memory", record, reason="idle")
+            return
+
+    def _may_demote_child(self, record: LocalSessionRecord) -> bool:
+        """Whether this saved child can demote to an unloaded summary once unfollowed."""
+        return (
+            self._storage.serves_saved_sessions
+            and record.parent_session_id is not None
+            and record.files is not None
+            and record.child_admitted
+            and record.name is not None
+            and record.state is not None
+            and not record.closed
+            and record.failure is None
+            and record.root_session_id not in self._cancels
+            and record.root_session_id not in self._deletes
+        )
+
+    async def _demote_child_when_unwatched(
+        self, record: LocalSessionRecord, residence: SessionResidency, delay: float
+    ) -> None:
+        """Demote an idle saved child to an unloaded summary while its root stays held."""
+        session_id, root_id = record.session_id, record.root_session_id
+        while self._close_task is None:
+            await residence.unfollowed.wait()
+            await asyncio.sleep(delay)
+            if (tree_lock := self._sessions.find_tree_lock(root_id)) is None:
+                return
+            async with tree_lock, residence.lock:
+                if (
+                    self._sessions.find_residency(session_id) is not residence
+                    or residence.worker is not None
+                    or record.failure is not None
+                    or record.closed
+                ):
+                    return
+                parent_id, state = record.parent_session_id, record.state
+                # No resident child has an unloaded parent, so direct resident children suffice.
+                if (
+                    self._close_task is not None
+                    or residence.users
+                    or residence.followers
+                    or parent_id is None
+                    or state is None
+                    or not self._may_demote_child(record)
+                    or any(
+                        other.parent_session_id == session_id
+                        for other in self._sessions.tree(root_id)
+                    )
+                    or self._child_ends.telling({session_id, parent_id})
+                ):
+                    continue
+                summary = state.session.model_copy(deep=True)
+                residence.idle_task = None
+                try:
+                    await self._close_residency(residence, "unload")
+                finally:
+                    self._sessions.demote_to_unloaded_child(record, summary)
+                    self._tree_changes.notify()
             self._log_residency("local_session_left_memory", record, reason="idle")
             return
 

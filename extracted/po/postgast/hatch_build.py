@@ -7,6 +7,7 @@ import os
 import platform
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +17,13 @@ _LIB_NAMES = {
     "Linux": "libpg_query.so",
     "Darwin": "libpg_query.dylib",
     "Windows": "pg_query.dll",
+}
+
+# Maps platform.machine() on Windows to the vcvarsall.bat target architecture.
+_VCVARS_ARCH = {
+    "AMD64": "x64",
+    "ARM64": "arm64",
+    "x86": "x86",
 }
 
 
@@ -29,7 +37,13 @@ class CustomBuildHook(BuildHookInterface):
 
         Set ``POSTGAST_SKIP_NATIVE_BUILD=1`` to skip compilation (useful in CI
         where the native library is built in a separate step).
+
+        The hook does nothing for the sdist target. An sdist must hold only sources. Object files or a shared library
+        compiled on the build host break source builds on other architectures, such as piwheels on armv7l.
         """
+        if self.target_name != "wheel":
+            return
+
         if os.environ.get("POSTGAST_SKIP_NATIVE_BUILD"):
             self.app.display_warning("POSTGAST_SKIP_NATIVE_BUILD is set — skipping native library build.")
             return
@@ -65,8 +79,9 @@ class CustomBuildHook(BuildHookInterface):
         # Include the shared library in the wheel alongside the postgast package.
         build_data["force_include"][str(lib_path)] = f"postgast/{lib_name}"
 
-        # Mark as platform-specific wheel (not pure Python).
-        build_data["infer_tag"] = True
+        # The wheel holds a shared library but no CPython extension module, so one wheel serves every Python 3 version.
+        # Tag it py3-none-<platform> instead of letting hatchling infer a cpXY-cpXY-<platform> tag.
+        build_data["tag"] = f"py3-none-{_platform_tag()}"
         build_data["pure_python"] = False
 
     def _build_windows_dll(self, root: Path, libpg_query_dir: Path) -> None:
@@ -86,6 +101,8 @@ class CustomBuildHook(BuildHookInterface):
         include_dirs = [
             libpg_query_dir,
             libpg_query_dir / "vendor",
+            libpg_query_dir / "vendor" / "upb",
+            libpg_query_dir / "vendor" / "upb" / "third_party" / "utf8_range",
             libpg_query_dir / "src" / "postgres" / "include",
             libpg_query_dir / "src" / "include",
             libpg_query_dir / "src" / "postgres" / "include" / "port" / "win32",
@@ -100,9 +117,10 @@ class CustomBuildHook(BuildHookInterface):
         src_files = (
             glob.glob(str(libpg_query_dir / "src" / "*.c"))
             + glob.glob(str(libpg_query_dir / "src" / "postgres" / "*.c"))
-            + [str(libpg_query_dir / "vendor" / "protobuf-c" / "protobuf-c.c")]
             + [str(libpg_query_dir / "vendor" / "xxhash" / "xxhash.c")]
-            + [str(libpg_query_dir / "protobuf" / "pg_query.pb-c.c")]
+            + [str(libpg_query_dir / "vendor" / "upb" / "upb.c")]
+            + [str(libpg_query_dir / "vendor" / "upb" / "third_party" / "utf8_range" / "utf8_range.c")]
+            + [str(libpg_query_dir / "protobuf" / "pg_query.upb_minitable.c")]
         )
 
         # Compile all sources to object files in a single output directory.
@@ -121,7 +139,8 @@ class CustomBuildHook(BuildHookInterface):
 
         If they're already available, this is a no-op. Otherwise, locates
         vcvarsall.bat via vswhere.exe and imports the developer environment
-        variables into the current process.
+        variables into the current process. The target architecture matches
+        the running interpreter, so a native ARM64 Python gets an ARM64 DLL.
         """
         if shutil.which("cl"):
             return
@@ -144,9 +163,15 @@ class CustomBuildHook(BuildHookInterface):
             msg = f"vcvarsall.bat not found at {vcvarsall}"
             raise RuntimeError(msg)
 
+        machine = platform.machine()
+        vcvars_arch = _VCVARS_ARCH.get(machine)
+        if vcvars_arch is None:
+            msg = f"Unsupported Windows architecture: {machine}"
+            raise RuntimeError(msg)
+
         # Run vcvarsall and capture the resulting environment.
         output = subprocess.check_output(
-            f'call "{vcvarsall}" x64 >nul 2>&1 && set',
+            f'call "{vcvarsall}" {vcvars_arch} >nul 2>&1 && set',
             shell=True,
             text=True,
         )
@@ -168,3 +193,16 @@ class CustomBuildHook(BuildHookInterface):
             obj_dir = libpg_query_dir / "obj"
             if obj_dir.exists():
                 shutil.rmtree(obj_dir)
+
+
+def _platform_tag() -> str:
+    """Return the platform part of the wheel tag, with the same rules that hatchling uses for ``infer_tag``."""
+    from packaging.tags import sys_tags
+
+    # auditwheel sets the manylinux or musllinux tag later, so start from the plain linux_<arch> tag.
+    tag = next(t for t in sys_tags() if "manylinux" not in t.platform and "musllinux" not in t.platform)
+    if sys.platform == "darwin":
+        from hatchling.builders.macos import process_macos_plat_tag
+
+        return process_macos_plat_tag(tag.platform, compat=False)
+    return tag.platform

@@ -59,11 +59,13 @@ def sync_detailed(
 ) -> Response[Error | MeEmailState]:
     """The address we mail this person at, and whether mail to it bounces.
 
-     P1-030. `status` is `bounced` or `complained` when the person's own, verified address is on the
-    platform's undeliverable list (our mail to it is suppressed, so notices reach them only in the app),
-    `ok` otherwise, and `unverified` when the address is not proven theirs (whether an address bounces
-    is told only to its owner). `since` is when it was first suppressed. An API key or an impersonating
-    operator gets 403.
+     P1-030. `status` is `bounced` or `complained` when the person's own sign-in address is on the
+    platform's undeliverable list or flagged as hard-bouncing (our mail to it is suppressed, so notices
+    reach them only in the app; EMAILBOUNCE 2026-12-15: told to the signed-in person even before the
+    address is confirmed), `ok` otherwise, and `unverified` when the address is not yet proven theirs
+    and does not bounce. `since` is when it was first suppressed. While it bounces, `POST
+    /v1/me/email/change` mails its code to the NEW address only. An API key or an impersonating operator
+    gets 403.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -88,11 +90,13 @@ def sync(
 ) -> Error | MeEmailState | None:
     """The address we mail this person at, and whether mail to it bounces.
 
-     P1-030. `status` is `bounced` or `complained` when the person's own, verified address is on the
-    platform's undeliverable list (our mail to it is suppressed, so notices reach them only in the app),
-    `ok` otherwise, and `unverified` when the address is not proven theirs (whether an address bounces
-    is told only to its owner). `since` is when it was first suppressed. An API key or an impersonating
-    operator gets 403.
+     P1-030. `status` is `bounced` or `complained` when the person's own sign-in address is on the
+    platform's undeliverable list or flagged as hard-bouncing (our mail to it is suppressed, so notices
+    reach them only in the app; EMAILBOUNCE 2026-12-15: told to the signed-in person even before the
+    address is confirmed), `ok` otherwise, and `unverified` when the address is not yet proven theirs
+    and does not bounce. `since` is when it was first suppressed. While it bounces, `POST
+    /v1/me/email/change` mails its code to the NEW address only. An API key or an impersonating operator
+    gets 403.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -113,11 +117,13 @@ async def asyncio_detailed(
 ) -> Response[Error | MeEmailState]:
     """The address we mail this person at, and whether mail to it bounces.
 
-     P1-030. `status` is `bounced` or `complained` when the person's own, verified address is on the
-    platform's undeliverable list (our mail to it is suppressed, so notices reach them only in the app),
-    `ok` otherwise, and `unverified` when the address is not proven theirs (whether an address bounces
-    is told only to its owner). `since` is when it was first suppressed. An API key or an impersonating
-    operator gets 403.
+     P1-030. `status` is `bounced` or `complained` when the person's own sign-in address is on the
+    platform's undeliverable list or flagged as hard-bouncing (our mail to it is suppressed, so notices
+    reach them only in the app; EMAILBOUNCE 2026-12-15: told to the signed-in person even before the
+    address is confirmed), `ok` otherwise, and `unverified` when the address is not yet proven theirs
+    and does not bounce. `since` is when it was first suppressed. While it bounces, `POST
+    /v1/me/email/change` mails its code to the NEW address only. An API key or an impersonating operator
+    gets 403.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -140,11 +146,13 @@ async def asyncio(
 ) -> Error | MeEmailState | None:
     """The address we mail this person at, and whether mail to it bounces.
 
-     P1-030. `status` is `bounced` or `complained` when the person's own, verified address is on the
-    platform's undeliverable list (our mail to it is suppressed, so notices reach them only in the app),
-    `ok` otherwise, and `unverified` when the address is not proven theirs (whether an address bounces
-    is told only to its owner). `since` is when it was first suppressed. An API key or an impersonating
-    operator gets 403.
+     P1-030. `status` is `bounced` or `complained` when the person's own sign-in address is on the
+    platform's undeliverable list or flagged as hard-bouncing (our mail to it is suppressed, so notices
+    reach them only in the app; EMAILBOUNCE 2026-12-15: told to the signed-in person even before the
+    address is confirmed), `ok` otherwise, and `unverified` when the address is not yet proven theirs
+    and does not bounce. `since` is when it was first suppressed. While it bounces, `POST
+    /v1/me/email/change` mails its code to the NEW address only. An API key or an impersonating operator
+    gets 403.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

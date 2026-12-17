@@ -22,8 +22,32 @@ import binascii
 import json
 import logging
 import os
+from urllib.parse import unquote
+
+from testmu._v4._step_variables import record_db_name, set_last_db_name
 
 _log = logging.getLogger("testmu")
+
+
+def _apply_db_connection_swap(db_id, db_name):
+    """Point the step at the run's replacement connection, if its DB group swaps this one.
+
+    DB_CONNECTION_SWAPS is a JSON object of source -> replacement connection id. A swapped
+    step sends db_name "" so automind uses the replacement connection's saved database.
+    """
+    raw = os.environ.get("DB_CONNECTION_SWAPS", "")
+    if not raw:
+        return db_id, db_name
+    try:
+        swaps = json.loads(raw)
+    except ValueError:
+        _log.warning("[execute_db] DB_CONNECTION_SWAPS is not valid JSON; running the query as written")
+        return db_id, db_name
+    to_id = swaps.get(str(db_id)) if isinstance(swaps, dict) else None
+    if not to_id:
+        return db_id, db_name
+    _log.info("[execute_db] DB connection swapped: %s -> %s", db_id, to_id)
+    return to_id, ""
 
 
 def _do_query(query, db_id, db_name, timeout, tunnel_id, auth_header, automind_url):
@@ -59,6 +83,13 @@ def _do_query(query, db_id, db_name, timeout, tunnel_id, auth_header, automind_u
         result = json.loads(result)
     if "error" in result:
         raise RuntimeError(f"DB query error: {result['error']}")
+    # the database automind ran on (X-DB-Name, URL-encoded); an older automind sends none.
+    # Only inside a step, so a query outside one cannot land on the next step's hook.
+    ran_on = unquote(resp.headers.get("X-DB-Name", "")) or db_name
+    set_last_db_name(ran_on)
+    from testmu._step import _current_step
+    if _current_step.get() is not None:
+        record_db_name(ran_on)
     return result
 
 
@@ -124,7 +155,9 @@ async def execute_db(
     except (binascii.Error, UnicodeDecodeError):
         pass  # not valid base64 or UTF-8 — leave query unchanged
 
+    db_id, db_name = _apply_db_connection_swap(db_id, db_name)
     _log.info("    [execute_db] db_id=%r db_name=%r", db_id, db_name)
+    set_last_db_name("")  # a failed query must not report the previous one's database
     try:
         result = await asyncio.to_thread(
             _do_query, query, db_id, db_name, timeout, tunnel_id, auth_header, automind_url

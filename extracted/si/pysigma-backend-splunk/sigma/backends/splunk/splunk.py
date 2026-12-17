@@ -174,13 +174,16 @@ class SplunkDeferredORRegularExpression(DeferredTextQueryExpression):
 
     @classmethod
     def add_field(cls, field):
-        cls.field_counts[field] = (
-            cls.field_counts.get(field, 0) + 1
+        # Count by the cleaned name: fields like a.x and b.x both map to the
+        # variable prefix "x" and must get different suffixes.
+        cleaned_field = cls.clean_field(field)
+        cls.field_counts[cleaned_field] = (
+            cls.field_counts.get(cleaned_field, 0) + 1
         )  # increment the field count
 
     @classmethod
     def get_field_suffix(cls, field):
-        index_suffix = cls.field_counts.get(field, "")
+        index_suffix = cls.field_counts.get(cls.clean_field(field), "")
         if index_suffix == 1:
             index_suffix = ""
         return index_suffix
@@ -326,11 +329,15 @@ class SplunkBackend(TextQueryBackend):
     # Correlations
     correlation_methods: ClassVar[Dict[str, str]] = {
         "stats": "Correlation using stats command (more efficient, static time window)",
-        # "transaction": "Correlation using transaction command (less efficient, sliding time window",
+        "streamstats": (
+            "Correlation using streamstats command (sliding time window, "
+            "emits every event whose trailing window matches the condition)"
+        ),
     }
     default_correlation_method: ClassVar[str] = "stats"
     default_correlation_query: ClassVar[str] = {
-        "stats": "{search}\n\n{aggregate}\n\n{condition}"
+        "stats": "{search}\n\n{aggregate}\n\n{condition}",
+        "streamstats": "{search}\n\n{aggregate}\n\n{condition}",
     }
 
     correlation_search_single_rule_expression: ClassVar[str] = "{query}"
@@ -345,24 +352,41 @@ class SplunkBackend(TextQueryBackend):
     )
     correlation_search_field_normalization_expression_joiner: ClassVar[str] = ""
 
+    # The "stats" method buckets events into fixed, non-overlapping windows. The
+    # "streamstats" method implements the sliding window of the Sigma correlation
+    # specification: for every event, the aggregate covers the events of the same
+    # group within the preceding timespan. streamstats time_window requires the
+    # events to be ordered by time, so they are sorted explicitly (multisearch does
+    # not guarantee a time-ordered output).
     event_count_aggregation_expression: ClassVar[Dict[str, str]] = {
         "stats": "| bin _time span={timespan}\n| stats count as event_count{fields} by _time{groupby}",
+        "streamstats": "| sort 0 _time\n| streamstats time_window={timespan} count as event_count{fields}{groupby}",
     }
     value_count_aggregation_expression: ClassVar[Dict[str, str]] = {
         "stats": "| bin _time span={timespan}\n| stats dc({field}) as value_count{fields} by _time{groupby}",
+        "streamstats": "| sort 0 _time\n| streamstats time_window={timespan} dc({field}) as value_count{fields}{groupby}",
     }
     temporal_aggregation_expression: ClassVar[Dict[str, str]] = {
         "stats": "| bin _time span={timespan}\n| stats dc(event_type) as event_type_count{fields} by _time{groupby}",
+        "streamstats": "| sort 0 _time\n| streamstats time_window={timespan} dc(event_type) as event_type_count{fields}{groupby}",
     }
     temporal_extended_aggregation_expression: ClassVar[Dict[str, str]] = {
         "stats": "| bin _time span={timespan}\n| stats values(event_type) as event_types{fields} by _time{groupby}",
+        "streamstats": "| sort 0 _time\n| streamstats time_window={timespan} values(event_type) as event_types{fields}{groupby}",
     }
 
-    correlation_fields_expression: ClassVar[Dict[str, str]] = {"stats": "{fields}"}
-    correlation_fields_field_expression: ClassVar[Dict[str, str]] = {
-        "stats": " values({field}) as {field}"
+    correlation_fields_expression: ClassVar[Dict[str, str]] = {
+        "stats": "{fields}",
+        "streamstats": "{fields}",
     }
-    correlation_fields_field_expression_joiner: ClassVar[Dict[str, str]] = {"stats": ""}
+    correlation_fields_field_expression: ClassVar[Dict[str, str]] = {
+        "stats": " values({field}) as {field}",
+        "streamstats": " values({field}) as {field}",
+    }
+    correlation_fields_field_expression_joiner: ClassVar[Dict[str, str]] = {
+        "stats": "",
+        "streamstats": "",
+    }
 
     timespan_mapping: ClassVar[Dict[str, str]] = {
         "M": "mon",
@@ -386,26 +410,40 @@ class SplunkBackend(TextQueryBackend):
             return f"{timespan.count * multiplier}{unit}"
         return super().convert_timespan(timespan, output_format, method)
 
-    groupby_expression: ClassVar[Dict[str, str]] = {"stats": " {fields}"}
-    groupby_field_expression: ClassVar[Dict[str, str]] = {"stats": "{field}"}
-    groupby_field_expression_joiner: ClassVar[Dict[str, str]] = {"stats": " "}
+    groupby_expression: ClassVar[Dict[str, str]] = {
+        "stats": " {fields}",
+        "streamstats": " by {fields}",
+    }
+    groupby_field_expression: ClassVar[Dict[str, str]] = {
+        "stats": "{field}",
+        "streamstats": "{field}",
+    }
+    groupby_field_expression_joiner: ClassVar[Dict[str, str]] = {
+        "stats": " ",
+        "streamstats": " ",
+    }
 
     event_count_condition_expression: ClassVar[Dict[str, str]] = {
-        "stats": "| search event_count {op} {count}"
+        "stats": "| search event_count {op} {count}",
+        "streamstats": "| search event_count {op} {count}",
     }
     value_count_condition_expression: ClassVar[Dict[str, str]] = {
-        "stats": "| search value_count {op} {count}"
+        "stats": "| search value_count {op} {count}",
+        "streamstats": "| search value_count {op} {count}",
     }
     temporal_condition_expression: ClassVar[Dict[str, str]] = {
-        "stats": "| search event_type_count {op} {count}"
+        "stats": "| search event_type_count {op} {count}",
+        "streamstats": "| search event_type_count {op} {count}",
     }
     temporal_extended_condition_expression: ClassVar[dict[str, str]] = {
-        "stats": "| search {extended_condition}"
+        "stats": "| search {extended_condition}",
+        "streamstats": "| search {extended_condition}",
     }
 
-    extended_correlation_condition_rule_reference_expression: ClassVar[
-        dict[str, str]
-    ] = {"stats": 'event_types="{ruleid}"'}
+    extended_correlation_condition_rule_reference_expression: ClassVar[dict[str, str]] = {
+        "stats": 'event_types="{ruleid}"',
+        "streamstats": 'event_types="{ruleid}"',
+    }
 
     # Splunk stats/tstats functions allowed in the `tstats_aggregations` data model setting.
     data_model_aggregation_functions: ClassVar[Set[str]] = {
@@ -434,7 +472,7 @@ class SplunkBackend(TextQueryBackend):
     }
     _data_model_identifier_re: ClassVar[Pattern] = re.compile(r"^[\w.]+$")
     _data_model_span_re: ClassVar[Pattern] = re.compile(
-        r"^\d+(?:s|sec|secs|second|seconds|m|min|mins|minute|minutes|h|hr|hrs|hour|hours|d|day|days|mon|mont|months)?$"
+        r"^\d+(?:s|sec|secs|second|seconds|m|min|mins|minute|minutes|h|hr|hrs|hour|hours|d|day|days|mon|month|months)?$"
     )
 
     def __init__(
@@ -744,6 +782,12 @@ class SplunkBackend(TextQueryBackend):
         return SplunkDeferredFieldRefExpression(
             state, cond.field, super().convert_condition_field_eq_field(cond, state)
         ).postprocess(None, cond)
+
+    def convert_rule(self, rule: SigmaRule, *args, **kwargs) -> List[Any]:
+        # A rule that failed to convert never reaches the reset in finish_query, and its
+        # field counts would change the variable names in the query of the next rule.
+        SplunkDeferredORRegularExpression.reset()
+        return super().convert_rule(rule, *args, **kwargs)
 
     def finish_query(
         self,

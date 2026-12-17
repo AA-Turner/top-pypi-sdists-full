@@ -1,3 +1,4 @@
+from chalk._gen.chalk.auth.v1 import audit_pb2 as _audit_pb2
 from chalk._gen.chalk.auth.v1 import permissions_pb2 as _permissions_pb2
 from chalk._gen.chalk.server.v1 import datasets_pb2 as _datasets_pb2
 from chalk._gen.chalk.utils.v1 import filter_pb2 as _filter_pb2

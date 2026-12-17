@@ -132,6 +132,7 @@ _MISTRAL_LARGE_4 = KnownModel(
     image_cost=_MISTRAL_IMAGE_COST,
     # The Mistral API takes up to 100 images in one request for Mistral Large 4.
     max_images=100,
+    picks_own_sampling=True,
 )
 # The Mistral API takes up to 85 images in one request for Ministral 8B 2512.
 _MINISTRAL_8B_2512 = KnownModel(max_images=85)

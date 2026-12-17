@@ -56,11 +56,18 @@ USED = (
     "agent_env.task.usage.summary.Share", "agent_env.task.usage.summary.Bound",
     # What a runner calls and returns, and the run index it records each run in.
     "agent_env.task.task.Task.get", "agent_env.task.task.Task.run", "agent_env.task.teardown.teardown_run",
+    "agent_env.task.teardown.tear_down_rolled_back",
     "agent_env.runner.runner.run_outcome",
     "agent_env.runner.runner.RunStatus", "agent_env.runner.runner.RunHandle", "agent_env.runner.runner.RunRecord",
     "agent_env.runner.store.ensure_indexes", "agent_env.runner.store.insert_run", "agent_env.runner.store.get_run",
     "agent_env.runner.store.list_runs", "agent_env.runner.store.count_runs", "agent_env.runner.store.active_runs",
     "agent_env.runner.store.set_running", "agent_env.runner.store.mark_terminal",
+    # What a service that shows an eval's results builds, stores, checks and prints the stats block with.
+    "agent_env.eval.stats_block.block.stats_block", "agent_env.eval.stats_block.block.StatsBlock",
+    "agent_env.eval.stats_block.block.StatsOptions", "agent_env.eval.stats_block.block.is_current",
+    "agent_env.eval.stats_block.render.render_stats", "agent_env.eval.stats.STATS_VERSION",
+    "agent_env.eval.stats.RunValue", "agent_env.eval.stats.RunState", "agent_env.eval.stats.GradeValue",
+    "agent_env.eval.stats.GradeStatus", "agent_env.eval.headline.TaskGrades",
     # What a verifier step returns, scores its rows with and writes.
     "agent_env.task_step.task_steps.verifiers.Verification", "agent_env.task_step.task_steps.verifiers.Grade", "agent_env.task_step.task_steps.verifiers.VerifierStatus",
     "agent_env.task_step.task_steps.verifiers.ScoreAggregator", "agent_env.task_step.task_steps.verifiers.aggregate_score",

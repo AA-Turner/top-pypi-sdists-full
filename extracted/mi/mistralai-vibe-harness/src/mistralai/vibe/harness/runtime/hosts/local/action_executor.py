@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from pydantic import JsonValue
 
 from ....core import protocol as core_protocol
+from ...capabilities.partial_results import ActionResultReporter
 from ...completion.budget import CompletionBudget
 from ...completion.config import (
     CompletionConfig,
@@ -62,6 +63,7 @@ from ...observability import (
     model_attempt_started,
     observation_context_factory,
 )
+from ...sandbox.partial_results import show_partial_results_at
 from ...session.actions.execution import (
     PendingLLMActionExecutor,
     abandon_builtin_tool,
@@ -70,6 +72,7 @@ from ...session.actions.execution import (
 from ...session.actions.executor import (
     ActionExecutor,
     ActionLiveOutputPublisher,
+    ActionResultLiveOutputPublisher,
     CompletionRouteExecutor,
     RestartableActionLiveOutputPublisher,
     RetryReportingActionLiveOutputPublisher,
@@ -131,6 +134,23 @@ def _finished_hook(
             await record(usage)
 
     return finished
+
+
+def _builtin_tool_result_reporter(
+    pending: PendingAction, live_output: ActionLiveOutputPublisher
+) -> ActionResultReporter | None:
+    """The partial result reporter of a built-in tool call whose result entry clients see.
+
+    It is the call's partial results target (``show_partial_results_at``): the tool's executor in
+    this process, such as a sandbox helper run on the host, reports through it.
+    """
+
+    if not isinstance(pending.action, core_protocol.RuntimeBuiltinToolCallAction):
+        return None
+    if not isinstance(live_output, ActionResultLiveOutputPublisher):
+        return None
+    action_id = pending.action.action_id
+    return ActionResultReporter.open(lambda: live_output.action_result_publisher(action_id))
 
 
 class _ModelAttempt:
@@ -341,6 +361,12 @@ class DirectActionExecutor(ActionExecutor, PendingLLMActionExecutor, CompletionR
         self._completion_policy = completion_policy
         self._session_id = session_id
 
+    def active_builtin_tool(
+        self, name: core_protocol.RuntimeBuiltinToolName
+    ) -> BuiltinToolHandler | None:
+        """Return the built-in tool handler currently executing calls in this step."""
+        return self._runtime_builtin_tools.get(name)
+
     def stage_tools(
         self,
         runtime_builtin_tools: Mapping[core_protocol.RuntimeBuiltinToolName, BuiltinToolHandler],
@@ -370,13 +396,20 @@ class DirectActionExecutor(ActionExecutor, PendingLLMActionExecutor, CompletionR
         pending: PendingAction,
         live_output: ActionLiveOutputPublisher,
     ) -> ActionExecutionResult:
-        return await execute_pending_action(
-            pending,
-            live_output,
-            llm_executor=self,
-            runtime_builtin_tools=self._runtime_builtin_tools,
-            filesystem=self._filesystem,
-        )
+        reporter = _builtin_tool_result_reporter(pending, live_output)
+        try:
+            with show_partial_results_at(reporter):
+                return await execute_pending_action(
+                    pending,
+                    live_output,
+                    llm_executor=self,
+                    runtime_builtin_tools=self._runtime_builtin_tools,
+                    filesystem=self._filesystem,
+                )
+        finally:
+            # Before the result commits: it replaces the partial results, and none may follow it.
+            if reporter is not None:
+                await reporter.aclose(send_unsent=False)
 
     async def execute_llm_action(
         self,

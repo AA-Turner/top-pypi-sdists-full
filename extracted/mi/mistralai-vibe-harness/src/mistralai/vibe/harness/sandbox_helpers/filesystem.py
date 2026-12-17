@@ -24,7 +24,12 @@ from .line_endings import (
     replace_passages,
     to_lf,
 )
-from .path_policy import ResolvedFileToolPath, resolve_file_tool_path
+from .path_policy import (
+    ResolvedFileToolPath,
+    get_trusted_extra_roots,
+    optional_authorized_path,
+    resolve_file_tool_path,
+)
 from .results import JsonValue, SandboxToolError, build_permission_denied
 from .workspace import get_trusted_workspace
 
@@ -110,9 +115,13 @@ def edit(
     :func:`_replaced_text` carries it.
     """
     workspace = get_trusted_workspace(request)
+    allow_outside = request.get("allow_outside_default_scope") is True
     resolved = resolve_file_tool_path(
         workspace,
         _required_nonempty_str(request, "file_path"),
+        extra_roots=get_trusted_extra_roots(request),
+        allow_outside_default_scope=allow_outside,
+        authorized_path=optional_authorized_path(request),
     )
     target = resolved.path
     raw_old_string = _required_str(request, "old_string")
@@ -189,7 +198,9 @@ def edit(
             if preview_truncated:
                 warnings.append("edit preview truncated because the diff exceeds preview limits")
             default_newline = dominant_newline(decoded) or new_file_newline(
-                target, sandbox=sandbox, workspace=workspace
+                target,
+                sandbox=sandbox,
+                workspace=workspace if resolved.is_temporary or allow_outside else resolved.root,
             )
             written, _ = replace_passages(
                 decoded, old_string, new_string, matches if replace_all else 1, default_newline

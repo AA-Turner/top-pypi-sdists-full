@@ -20,6 +20,7 @@ import reprlib
 from functools import cached_property
 from typing import List, Mapping, Optional, Union
 
+from nanoarrow import _repr_utils, _types
 from nanoarrow._schema import (
     CArrowTimeUnit,
     CSchemaBuilder,
@@ -28,8 +29,6 @@ from nanoarrow._schema import (
 )
 from nanoarrow.c_schema import c_schema
 from nanoarrow.extension import resolve_extension
-
-from nanoarrow import _repr_utils, _types
 
 
 class Type(enum.Enum):
@@ -62,6 +61,8 @@ class Type(enum.Enum):
     TIME64 = int(_types.TIME64)
     INTERVAL_MONTHS = int(_types.INTERVAL_MONTHS)
     INTERVAL_DAY_TIME = int(_types.INTERVAL_DAY_TIME)
+    DECIMAL32 = int(_types.DECIMAL32)
+    DECIMAL64 = int(_types.DECIMAL64)
     DECIMAL128 = int(_types.DECIMAL128)
     DECIMAL256 = int(_types.DECIMAL256)
     LIST = int(_types.LIST)
@@ -80,6 +81,8 @@ class Type(enum.Enum):
     RUN_END_ENCODED = int(_types.RUN_END_ENCODED)
     BINARY_VIEW = int(_types.BINARY_VIEW)
     STRING_VIEW = int(_types.STRING_VIEW)
+    LIST_VIEW = int(_types.LIST_VIEW)
+    LARGE_LIST_VIEW = int(_types.LARGE_LIST_VIEW)
 
     def __arrow_c_schema__(self):
         # This will only work for parameter-free types
@@ -425,6 +428,8 @@ class Schema:
             _types.LIST,
             _types.LARGE_LIST,
             _types.FIXED_SIZE_LIST,
+            _types.LIST_VIEW,
+            _types.LARGE_LIST_VIEW,
         ):
             return self.field(0)
         elif self._c_schema_view.type_id == _types.MAP:
@@ -530,7 +535,6 @@ class Schema:
             return the serialized result.
         """
         from nanoarrow.c_array_stream import CArrayStream
-
         from nanoarrow.ipc import StreamWriter
 
         empty = CArrayStream.from_c_arrays([], self._c_schema, validate=False)
@@ -1100,6 +1104,52 @@ def interval_month_day_nano(nullable: bool = True) -> Schema:
     return Schema(Type.INTERVAL_MONTH_DAY_NANO, nullable=nullable)
 
 
+def decimal32(precision: int, scale: int, nullable: bool = True) -> Schema:
+    """Create an instance of a 32-bit decimal type.
+
+    Parameters
+    ----------
+    precision : int
+        The number of significant digits representable by this type. Must be
+        between 1 and 9.
+    scale : int
+        The number of digits after the decimal point for values of this type.
+    nullable : bool, optional
+        Use ``False`` to mark this field as non-nullable.
+
+    Examples
+    --------
+
+    >>> import nanoarrow as na
+    >>> na.decimal32(5, 2)
+    <Schema> decimal32(5, 2)
+    """
+    return Schema(Type.DECIMAL32, precision=precision, scale=scale, nullable=nullable)
+
+
+def decimal64(precision: int, scale: int, nullable: bool = True) -> Schema:
+    """Create an instance of a 64-bit decimal type.
+
+    Parameters
+    ----------
+    precision : int
+        The number of significant digits representable by this type. Must be
+        between 1 and 18.
+    scale : int
+        The number of digits after the decimal point for values of this type.
+    nullable : bool, optional
+        Use ``False`` to mark this field as non-nullable.
+
+    Examples
+    --------
+
+    >>> import nanoarrow as na
+    >>> na.decimal64(10, 3)
+    <Schema> decimal64(10, 3)
+    """
+    return Schema(Type.DECIMAL64, precision=precision, scale=scale, nullable=nullable)
+
+
 def decimal128(precision: int, scale: int, nullable: bool = True) -> Schema:
     """Create an instance of a 128-bit decimal type.
 
@@ -1538,6 +1588,8 @@ _PARAM_NAMES = {
     _types.TIME32: ("unit",),
     _types.TIME64: ("unit",),
     _types.DURATION: ("unit",),
+    _types.DECIMAL32: ("precision", "scale"),
+    _types.DECIMAL64: ("precision", "scale"),
     _types.DECIMAL128: ("precision", "scale"),
     _types.DECIMAL256: ("precision", "scale"),
     _types.STRUCT: ("fields",),

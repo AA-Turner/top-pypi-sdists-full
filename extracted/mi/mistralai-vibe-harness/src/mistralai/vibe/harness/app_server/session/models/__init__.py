@@ -35,6 +35,7 @@ from .callbacks import (
 )
 from .common import (
     AbsolutePath,
+    AppToolCallId,
     CallbackId,
     EncryptedValue,
     EventId,
@@ -247,6 +248,7 @@ __all__ = [
     "AudioContentBlock",
     "ApprovalCallback",
     "ApprovalScope",
+    "AppToolCallId",
     "AuthCallback",
     "AuthMode",
     "AuthRequest",

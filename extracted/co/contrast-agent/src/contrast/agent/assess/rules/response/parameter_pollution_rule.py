@@ -8,12 +8,11 @@ class ParameterPollutionRule(BaseBodyOnlyRule):
     def name(self):
         return "parameter-pollution"
 
-    def is_body_violated(self, body, form_tags):
+    def is_body_violated(self, form_tags):
         """
         Rule is violated if:
         1. action attribute is missing within the form tag
         2. action attribute is unset or empty
-        :param body: response body
         :param form_tags: list of Tag namedtuple
         :return: bool, properties dict
         """
@@ -28,13 +27,13 @@ class ParameterPollutionRule(BaseBodyOnlyRule):
                     action_attr_found = True
 
                     if not attr_value or attr_value.isspace():
-                        properties = self.build_properties(tag.tag, body)
+                        properties = self.build_properties(tag)
                         return True, properties
 
                     break
 
             if not action_attr_found:
-                properties = self.build_properties(tag.tag, body)
+                properties = self.build_properties(tag)
                 return True, properties
 
         return False, {}

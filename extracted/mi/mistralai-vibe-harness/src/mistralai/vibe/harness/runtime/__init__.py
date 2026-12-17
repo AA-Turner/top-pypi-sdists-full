@@ -8,122 +8,243 @@
   implementations.
 """
 
-from .completion.models import (
-    CompletionError,
-    CompletionFailure,
-    CompletionRequest,
-    CompletionUsage,
-    ModelAssistantContentDelta,
-    ModelCompletionFinished,
-    ModelReasoningRedactedDelta,
-    ModelReasoningSummaryDelta,
-    ModelReasoningTextDelta,
-    ModelResponseIdentified,
-    ModelToolCallArgumentsDelta,
-    ModelToolCallStartedDelta,
-)
-from .completion.policy import CompletionRequestPolicy
-from .completion.provider import CallableCompletionProvider
-from .errors import (
-    HarnessCommandRejectedError,
-    HarnessCompletionFailedError,
-    HarnessInterruptedError,
-    HarnessTurnFailedError,
-    RuntimeCommitError,
-    ToolNameCollisionError,
-    UnboundCapabilityRouteError,
-)
-from .genai import (
-    AgentOperationCompleted,
-    AgentOperationFailed,
-    AgentOperationFinished,
-    AgentOperationInterrupted,
-    AgentOperationStarted,
-    HookOperationFinished,
-    ModelOperationCancelled,
-    ModelOperationCompleted,
-    ModelOperationErrored,
-    ModelOperationFailed,
-    ModelOperationFinished,
-    ModelOperationStarted,
-    ToolOperationCancelled,
-    ToolOperationCompleted,
-    ToolOperationFailed,
-    ToolOperationFinished,
-    ToolOperationStarted,
-)
-from .hosts.local.action_executor import DirectActionExecutor
-from .hosts.local.active_turn import InMemoryActiveTurnCommandSource
-from .hosts.local.determinism import LocalDeterminismSource
-from .hosts.local.events import InMemorySessionEventPublisher
-from .hosts.local.journal import InMemorySessionJournal, JsonFileSessionJournal
-from .hosts.local.tools import (
-    MAX_FILE_BYTES,
-    LocalWorkspaceTools,
-)
-from .observability import ObservabilityEvent, ObservabilitySink, ObservationContext
-from .processes import (
-    DEFAULT_BACKGROUND_PROCESS_LIMIT,
-    BackgroundProcessGateway,
-    BackgroundProcessOperationCancelledError,
-    BackgroundProcessOperationError,
-    ProcessRecord,
-)
-from .session.actions.executor import UnsupportedHarnessActionError
-from .session.active_turn import (
-    ActiveTurnCommandAdmission,
-    ActiveTurnCommandCandidate,
-    ActiveTurnCommandSource,
-    ActiveTurnSessionCommand,
-)
-from .session.commands import (
-    AgentMessageAccepted,
-    AgentMessageCommand,
-    ContextMessage,
-    InterruptTurnCommand,
-    NotificationCommand,
-    SendMessageCommand,
-    SessionCommand,
-    SessionCommandAccepted,
-    SessionCommandBusy,
-    SessionCommandHandler,
-    SessionCommandRejected,
-    SessionCommandResult,
-    StartTurnCommand,
-    SteerTurnCommand,
-)
-from .session.events.state import SessionEventBatch
-from .session.model_wait import ModelWaitPolicy
-from .session.processes import BackgroundNotificationPolicy, ProcessWatcherPolicy
-from .session.programs import ProgramExecutionPolicy
-from .session.runtime import SessionRuntime
-from .session.state import (
-    CompletedRuntimeTurn,
-    FailedRuntimeTurn,
-    InterruptedRuntimeTurn,
-    RuntimeSessionState,
-)
-from .session.turn_policy import TurnExecutionPolicy
-from .session.turns import (
-    NeverRequestTurnContinuation,
-    TurnCompleted,
-    TurnContinuationPolicy,
-    TurnContinuationRequested,
-    TurnFailed,
-    TurnInterrupted,
-    TurnRunResult,
-)
-from .tools.models import (
-    ToolExecutionFailed,
-    ToolExecutionResult,
-    ToolExecutionSucceeded,
-    ToolFailure,
-)
-from .tools.processes import (
-    BUILTIN_PROCESS_TOOLS,
-    BackgroundProcessToolHandler,
-    build_background_process_tool_handlers,
-)
+from typing import TYPE_CHECKING
+
+from ._lazy_exports import lazy_exports as _lazy_exports
+
+if TYPE_CHECKING:
+    from .completion.models import (
+        CompletionError,
+        CompletionFailure,
+        CompletionRequest,
+        CompletionUsage,
+        ModelAssistantContentDelta,
+        ModelCompletionFinished,
+        ModelReasoningRedactedDelta,
+        ModelReasoningSummaryDelta,
+        ModelReasoningTextDelta,
+        ModelResponseIdentified,
+        ModelToolCallArgumentsDelta,
+        ModelToolCallStartedDelta,
+    )
+    from .completion.policy import CompletionRequestPolicy
+    from .completion.provider import CallableCompletionProvider
+    from .errors import (
+        HarnessCommandRejectedError,
+        HarnessCompletionFailedError,
+        HarnessInterruptedError,
+        HarnessTurnFailedError,
+        RuntimeCommitError,
+        ToolNameCollisionError,
+        UnboundCapabilityRouteError,
+    )
+    from .genai import (
+        AgentOperationCompleted,
+        AgentOperationFailed,
+        AgentOperationFinished,
+        AgentOperationInterrupted,
+        AgentOperationStarted,
+        HookOperationFinished,
+        ModelOperationCancelled,
+        ModelOperationCompleted,
+        ModelOperationErrored,
+        ModelOperationFailed,
+        ModelOperationFinished,
+        ModelOperationStarted,
+        ToolOperationCancelled,
+        ToolOperationCompleted,
+        ToolOperationFailed,
+        ToolOperationFinished,
+        ToolOperationStarted,
+    )
+    from .hosts.local.action_executor import DirectActionExecutor
+    from .hosts.local.active_turn import InMemoryActiveTurnCommandSource
+    from .hosts.local.determinism import LocalDeterminismSource
+    from .hosts.local.events import InMemorySessionEventPublisher
+    from .hosts.local.journal import InMemorySessionJournal, JsonFileSessionJournal
+    from .hosts.local.tools import (
+        MAX_FILE_BYTES,
+        LocalWorkspaceTools,
+    )
+    from .observability import ObservabilityEvent, ObservabilitySink, ObservationContext
+    from .processes import (
+        DEFAULT_BACKGROUND_PROCESS_LIMIT,
+        BackgroundProcessGateway,
+        BackgroundProcessOperationCancelledError,
+        BackgroundProcessOperationError,
+        ProcessRecord,
+    )
+    from .session.actions.executor import UnsupportedHarnessActionError
+    from .session.active_turn import (
+        ActiveTurnCommandAdmission,
+        ActiveTurnCommandCandidate,
+        ActiveTurnCommandSource,
+        ActiveTurnSessionCommand,
+    )
+    from .session.commands import (
+        AgentMessageAccepted,
+        AgentMessageCommand,
+        ContextMessage,
+        InterruptTurnCommand,
+        NotificationCommand,
+        SendMessageCommand,
+        SessionCommand,
+        SessionCommandAccepted,
+        SessionCommandBusy,
+        SessionCommandHandler,
+        SessionCommandRejected,
+        SessionCommandResult,
+        StartTurnCommand,
+        SteerTurnCommand,
+    )
+    from .session.events.state import SessionEventBatch
+    from .session.model_wait import ModelWaitPolicy
+    from .session.processes import BackgroundNotificationPolicy, ProcessWatcherPolicy
+    from .session.programs import ProgramExecutionPolicy
+    from .session.runtime import SessionRuntime
+    from .session.state import (
+        CompletedRuntimeTurn,
+        FailedRuntimeTurn,
+        InterruptedRuntimeTurn,
+        RuntimeSessionState,
+    )
+    from .session.turn_policy import TurnExecutionPolicy
+    from .session.turns import (
+        NeverRequestTurnContinuation,
+        TurnCompleted,
+        TurnContinuationPolicy,
+        TurnContinuationRequested,
+        TurnFailed,
+        TurnInterrupted,
+        TurnRunResult,
+    )
+    from .tools.models import (
+        ToolExecutionFailed,
+        ToolExecutionResult,
+        ToolExecutionSucceeded,
+        ToolFailure,
+    )
+    from .tools.processes import (
+        BUILTIN_PROCESS_TOOLS,
+        BackgroundProcessToolHandler,
+        build_background_process_tool_handlers,
+    )
+
+_EXPORTS: dict[str, tuple[str, ...]] = {
+    ".completion.models": (
+        "CompletionError",
+        "CompletionFailure",
+        "CompletionRequest",
+        "CompletionUsage",
+        "ModelAssistantContentDelta",
+        "ModelCompletionFinished",
+        "ModelReasoningRedactedDelta",
+        "ModelReasoningSummaryDelta",
+        "ModelReasoningTextDelta",
+        "ModelResponseIdentified",
+        "ModelToolCallArgumentsDelta",
+        "ModelToolCallStartedDelta",
+    ),
+    ".completion.policy": ("CompletionRequestPolicy",),
+    ".completion.provider": ("CallableCompletionProvider",),
+    ".errors": (
+        "HarnessCommandRejectedError",
+        "HarnessCompletionFailedError",
+        "HarnessInterruptedError",
+        "HarnessTurnFailedError",
+        "RuntimeCommitError",
+        "ToolNameCollisionError",
+        "UnboundCapabilityRouteError",
+    ),
+    ".genai": (
+        "AgentOperationCompleted",
+        "AgentOperationFailed",
+        "AgentOperationFinished",
+        "AgentOperationInterrupted",
+        "AgentOperationStarted",
+        "HookOperationFinished",
+        "ModelOperationCancelled",
+        "ModelOperationCompleted",
+        "ModelOperationErrored",
+        "ModelOperationFailed",
+        "ModelOperationFinished",
+        "ModelOperationStarted",
+        "ToolOperationCancelled",
+        "ToolOperationCompleted",
+        "ToolOperationFailed",
+        "ToolOperationFinished",
+        "ToolOperationStarted",
+    ),
+    ".hosts.local.action_executor": ("DirectActionExecutor",),
+    ".hosts.local.active_turn": ("InMemoryActiveTurnCommandSource",),
+    ".hosts.local.determinism": ("LocalDeterminismSource",),
+    ".hosts.local.events": ("InMemorySessionEventPublisher",),
+    ".hosts.local.journal": ("InMemorySessionJournal", "JsonFileSessionJournal"),
+    ".hosts.local.tools": ("MAX_FILE_BYTES", "LocalWorkspaceTools"),
+    ".observability": ("ObservabilityEvent", "ObservabilitySink", "ObservationContext"),
+    ".processes": (
+        "DEFAULT_BACKGROUND_PROCESS_LIMIT",
+        "BackgroundProcessGateway",
+        "BackgroundProcessOperationCancelledError",
+        "BackgroundProcessOperationError",
+        "ProcessRecord",
+    ),
+    ".session.actions.executor": ("UnsupportedHarnessActionError",),
+    ".session.active_turn": (
+        "ActiveTurnCommandAdmission",
+        "ActiveTurnCommandCandidate",
+        "ActiveTurnCommandSource",
+        "ActiveTurnSessionCommand",
+    ),
+    ".session.commands": (
+        "AgentMessageAccepted",
+        "AgentMessageCommand",
+        "ContextMessage",
+        "InterruptTurnCommand",
+        "NotificationCommand",
+        "SendMessageCommand",
+        "SessionCommand",
+        "SessionCommandAccepted",
+        "SessionCommandBusy",
+        "SessionCommandHandler",
+        "SessionCommandRejected",
+        "SessionCommandResult",
+        "StartTurnCommand",
+        "SteerTurnCommand",
+    ),
+    ".session.events.state": ("SessionEventBatch",),
+    ".session.model_wait": ("ModelWaitPolicy",),
+    ".session.processes": ("BackgroundNotificationPolicy", "ProcessWatcherPolicy"),
+    ".session.programs": ("ProgramExecutionPolicy",),
+    ".session.runtime": ("SessionRuntime",),
+    ".session.state": (
+        "CompletedRuntimeTurn",
+        "FailedRuntimeTurn",
+        "InterruptedRuntimeTurn",
+        "RuntimeSessionState",
+    ),
+    ".session.turn_policy": ("TurnExecutionPolicy",),
+    ".session.turns": (
+        "NeverRequestTurnContinuation",
+        "TurnCompleted",
+        "TurnContinuationPolicy",
+        "TurnContinuationRequested",
+        "TurnFailed",
+        "TurnInterrupted",
+        "TurnRunResult",
+    ),
+    ".tools.models": (
+        "ToolExecutionFailed",
+        "ToolExecutionResult",
+        "ToolExecutionSucceeded",
+        "ToolFailure",
+    ),
+    ".tools.processes": (
+        "BUILTIN_PROCESS_TOOLS",
+        "BackgroundProcessToolHandler",
+        "build_background_process_tool_handlers",
+    ),
+}
 
 __all__ = [
     "AgentMessageAccepted",
@@ -225,3 +346,8 @@ __all__ = [
     "UnsupportedHarnessActionError",
     "build_background_process_tool_handlers",
 ]
+
+# A module `__getattr__` makes type checkers accept any imported name, so they do not see it.
+if not TYPE_CHECKING:
+    __getattr__, __dir__ = _lazy_exports(__name__, _EXPORTS, globals())
+    del TYPE_CHECKING, _lazy_exports

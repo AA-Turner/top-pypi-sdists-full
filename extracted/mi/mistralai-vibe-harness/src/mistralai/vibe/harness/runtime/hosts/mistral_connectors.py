@@ -22,7 +22,6 @@ from http import HTTPStatus
 from urllib.parse import quote
 
 import httpx
-from mcp import types as mcp_types
 from mistralai.client.httpclient import AsyncHttpClient
 from pydantic import JsonValue, ValidationError
 
@@ -36,7 +35,7 @@ from ..capabilities.plugins.mcp import McpCredentialRejectedError
 from ..capabilities.plugins.mistral_connectors import MistralConnectorNotFoundError
 from ..http import parse_retry_after
 from ..logging import get_logger
-from .mcp import build_mcp_tool_call_result
+from .mcp import build_mcp_tool_call_result, mcp_types
 from .mcp_results import from_mcp_result, with_structured_content_from_text
 
 logger = get_logger(__name__)
@@ -47,6 +46,8 @@ _REQUEST_ID = 1
 _ERROR_MAX_CHARS = 300
 # The header that picks a connector's named login at the gateway.
 CREDENTIALS_NAME_HEADER = "X-Credentials-Name"
+# The header whose JSON object the gateway copies onto the usage record of a request.
+_METADATA_HEADER = "x-metadata"
 # The gateway's RFC 9209 `Proxy-Status` details for the refusals it writes itself. Only these are
 # classified: the same status from the edge, or from a deployment without the gateway route, is not.
 _PROTOCOL_MISMATCH = 'details="connector_protocol_mismatch"'
@@ -121,7 +122,12 @@ class MistralConnectorsClient:
         api_key: str | None,
         timeout_s: float,
         client_name: str,
+        metadata: Mapping[str, str] | None = None,
     ) -> None:
+        """``metadata`` is the metadata of the Session's model calls. Each gateway request sends it,
+        so that the connector usage of the Session has the same attribution as its model usage.
+        """
+
         self._http = http
         # The name the connector's MCP server sees at `initialize`.
         self._client_name = client_name
@@ -131,6 +137,12 @@ class MistralConnectorsClient:
         # Set on each request: a bare request falls back to httpx's 5 seconds, which a large
         # catalog outlasts.
         self._timeout_s = timeout_s
+        # An empty object attributes nothing, so no metadata sends no header.
+        self._gateway_headers = (
+            {_METADATA_HEADER: json.dumps(dict(metadata), separators=(",", ":"))}
+            if metadata
+            else {}
+        )
 
     async def bootstrap(
         self,
@@ -238,7 +250,9 @@ class MistralConnectorsClient:
         _require_path_segment(connector, what="connector")
         path = f"/v1/connectors-gateway/{quote(connector, safe='')}/mcp"
         body: JsonValue = {"jsonrpc": "2.0", "id": _REQUEST_ID, "method": method, "params": params}
-        headers = {} if credentials_name is None else {CREDENTIALS_NAME_HEADER: credentials_name}
+        headers = dict(self._gateway_headers)
+        if credentials_name is not None:
+            headers[CREDENTIALS_NAME_HEADER] = credentials_name
         response = await self._send("POST", path, json_body=body, accept=_ACCEPT, headers=headers)
         status = response.status_code
         if not response.is_success:

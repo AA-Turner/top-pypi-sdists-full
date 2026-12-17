@@ -1,6 +1,7 @@
 """
 Bindings to serve rolo through Twisted.
 """
+
 import logging
 import time
 import typing as t
@@ -27,6 +28,8 @@ from zope.interface import implementer
 
 from rolo.gateway import Gateway
 from rolo.gateway.wsgi import WsgiGateway
+from rolo.grpc import GrpcListener, GrpcRequest
+from rolo.serving import SERVER_HEADER_PASSTHROUGH
 from rolo.websocket import (
     WebSocketDisconnectedError,
     WebSocketEnvironment,
@@ -39,7 +42,8 @@ from rolo.websocket import (
 )
 
 if H2_ENABLED:
-    from twisted.web._http2 import H2Connection
+    from rolo.serving.twisted_grpc import GrpcH2Connection
+    from rolo.serving.twisted_h2 import RoloH2Connection
 
 if t.TYPE_CHECKING:
     from _typeshed.wsgi import WSGIEnvironment
@@ -234,6 +238,10 @@ class PriorKnowledgeHTTPChannelProtocol(_GenericHTTPChannelProtocol):
     Clients do this over cleartext TCP ("prior knowledge"), but some also do it over TLS without sending ALPN at
     all, like the AWS SDK for Java v2 Netty client with its default ``ProtocolNegotiation.ASSUME_PROTOCOL``. AWS
     accepts such connections.
+
+    Both ways to HTTP/2, prior knowledge and ALPN, go through ``_switchToH2``, which builds the HTTP/2 connection with
+    the factory's ``buildH2Connection`` (see ``TwistedGateway.buildH2Connection``), or a ``RoloH2Connection`` if the
+    factory has none, instead of twisted's ``H2Connection``.
     """
 
     _prefaceBuffer = b""
@@ -242,8 +250,12 @@ class PriorKnowledgeHTTPChannelProtocol(_GenericHTTPChannelProtocol):
         if self._negotiatedProtocol is not None:
             return self._channel.dataReceived(data)
 
-        if getattr(self._channel.transport, "negotiatedProtocol", None) is not None:
-            # a protocol was negotiated via ALPN (or by a wrapping transport), which twisted handles
+        negotiatedProtocol = getattr(self._channel.transport, "negotiatedProtocol", None)
+        if negotiatedProtocol == b"h2":
+            # negotiated via ALPN (or by a wrapping transport). twisted would switch to its own ``H2Connection``
+            self._switchToH2()
+            return self._channel.dataReceived(data)
+        if negotiatedProtocol is not None:
             return super().dataReceived(data)
 
         # the preface may arrive in fragments, so we buffer until we can tell whether this is the preface
@@ -262,8 +274,8 @@ class PriorKnowledgeHTTPChannelProtocol(_GenericHTTPChannelProtocol):
 
     def _switchToH2(self):
         """
-        Replaces the HTTP/1 channel with an ``H2Connection``, the same way
-        ``_GenericHTTPChannelProtocol.dataReceived`` does when ALPN negotiated ``h2``.
+        Replaces the HTTP/1 channel with the HTTP/2 connection ``_buildH2Connection`` builds, the same way
+        ``_GenericHTTPChannelProtocol.dataReceived`` does with twisted's ``H2Connection`` when ALPN negotiated ``h2``.
         """
         if not H2_ENABLED:
             raise ValueError("Received HTTP/2 connection preface without HTTP/2 support.")
@@ -276,7 +288,7 @@ class PriorKnowledgeHTTPChannelProtocol(_GenericHTTPChannelProtocol):
         self._channel.setTimeout(None)
 
         transport = self._channel.transport
-        self._channel = H2Connection()
+        self._channel = self._buildH2Connection()
         self._channel.requestFactory = self._requestFactory
         self._channel.site = self._site
         self._channel.factory = self._factory
@@ -288,6 +300,12 @@ class PriorKnowledgeHTTPChannelProtocol(_GenericHTTPChannelProtocol):
         networkProducer.registerProducer(self._channel, True)
 
         self._negotiatedProtocol = b"h2"
+
+    def _buildH2Connection(self) -> "RoloH2Connection":
+        build = getattr(self._factory, "buildH2Connection", None)
+        if build is not None:
+            return build()
+        return RoloH2Connection()
 
 
 class HeaderPreservingHTTPChannel(HTTPChannel):
@@ -356,6 +374,23 @@ class HeaderPreservingWSGIResponse(_WSGIResponse):
             header = header.encode("latin-1")
             self.request.responseHeaders.rememberHeaderCasing(header)
         return result
+
+    def _sendResponseHeaders(self):
+        super()._sendResponseHeaders()
+        # twisted drops the ``Server`` header set by the application, and ``Request.process`` already set its own.
+        # the application can opt in to sending exactly its own ``Server`` header(s), or none at all. this runs in
+        # the reactor thread once the response started, and sees the environ key the same way it sees
+        # ``self.status`` and ``self.headers``: set by the application thread before it handed over to the reactor.
+        if not self.environ.get(SERVER_HEADER_PASSTHROUGH):
+            return
+        values = [
+            value.encode("latin-1") for name, value in self.headers if name.lower() == "server"
+        ]
+        if values:
+            # ``startResponse`` remembered the casing the application used for the header name
+            self.request.responseHeaders.setRawHeaders(b"Server", values)
+        else:
+            self.request.responseHeaders.removeHeader(b"Server")
 
 
 class HeaderPreservingWSGIResource(WSGIResource):
@@ -709,11 +744,72 @@ class TwistedGateway(Site):
     """
     Expose a Gateway as a ``twisted.web.server.Site`` which is a ProtocolFactory that can be served via
     ``reactor.listenTCP``.
+
+    With ``grpc=True``, the gateway also serves gRPC calls over HTTP/2: they reach the gateway as
+    ``rolo.grpc.GrpcRequest`` through ``Gateway.accept_grpc``, while all other requests on the same connection are
+    served through WSGI as before. Without it, gRPC calls are served like any other HTTP request.
     """
 
-    def __init__(self, gateway: Gateway):
+    grpcListener: GrpcListener | None
+    """The listener that handles gRPC calls, or ``None`` if gRPC serving is disabled."""
+
+    resetTokenBurst: int | None = None
+    """The number of stream resets a client may send in a burst on an HTTP/2 connection that serves gRPC, before
+    twisted's Rapid Reset protection (CVE-2023-44487) drops the connection. gRPC clients reset a stream for every
+    call they cancel and every deadline they enforce themselves. ``None`` keeps twisted's default.
+
+    twisted has this protection from 26.10 on. Older versions don't limit stream resets at all, and ignore this, see
+    ``rolo.serving.twisted_grpc.RESET_LIMITS_SUPPORTED``."""
+
+    resetTokenRate: float | None = None
+    """The number of stream resets per second a client may send in the long run on an HTTP/2 connection that serves
+    gRPC, see ``resetTokenBurst``, which also says which twisted versions honor it. ``None`` keeps twisted's
+    default."""
+
+    streamWindowSize: int | None = None
+    """The size the receive window of each gRPC call on an HTTP/2 connection that serves gRPC may grow to, in bytes:
+    how much a client may send on a call before the handler consumed it. A call's window starts at HTTP/2's default
+    65,535 bytes, and grows only while its handler keeps up, as far as the round trip needs. Larger windows make
+    uploads faster, since an upload gets at most about one window per round trip, but a handler that read and then
+    stops holds up to the window its call grew to, for each of the up to 100 concurrent calls of a connection.
+    Between 65,535 (no growth) and 2,147,483,647. ``None`` keeps the default of 1 MiB, see
+    ``rolo.serving.twisted_grpc.GrpcH2Connection.streamWindowSize``."""
+
+    connectionWindowSize: int | None = None
+    """The receive window of an HTTP/2 connection that serves gRPC, in bytes, which all calls on the connection share:
+    their uploads together get at most about one window per round trip. Between 65,535 (HTTP/2's default) and
+    2,147,483,647. ``None`` keeps the default of 4 MiB, see
+    ``rolo.serving.twisted_grpc.GrpcH2Connection.connectionWindowSize``."""
+
+    def __init__(self, gateway: Gateway, grpc: bool = False):
+        """
+        :param gateway: the gateway to serve
+        :param grpc: whether to serve gRPC calls natively, which requires twisted's HTTP/2 support
+        """
         super().__init__(
             resource=GatewayResource(gateway, reactor, reactor.getThreadPool()),
             requestFactory=TwistedRequestAdapter,
         )
         self.protocol = HeaderPreservingHTTPChannel.protocol_factory
+        if grpc and not H2_ENABLED:
+            raise ValueError("serving gRPC requires twisted's HTTP/2 support (twisted[http2])")
+        self.grpcListener = GrpcRequest.listener(gateway.accept_grpc) if grpc else None
+
+    def buildH2Connection(self) -> "RoloH2Connection":
+        """
+        Builds the HTTP/2 connection for a connection that switched to HTTP/2, see
+        ``PriorKnowledgeHTTPChannelProtocol``.
+
+        :return: a ``GrpcH2Connection`` if gRPC serving is enabled, otherwise a ``RoloH2Connection``
+        :raises ValueError: if ``streamWindowSize`` or ``connectionWindowSize`` is out of range
+        """
+        if self.grpcListener is None:
+            return RoloH2Connection()
+        return GrpcH2Connection(
+            grpcListener=self.grpcListener,
+            threadpool=reactor.getThreadPool(),
+            resetTokenBurst=self.resetTokenBurst,
+            resetTokenRate=self.resetTokenRate,
+            streamWindowSize=self.streamWindowSize,
+            connectionWindowSize=self.connectionWindowSize,
+        )

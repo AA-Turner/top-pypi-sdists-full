@@ -2,6 +2,7 @@
 # See https://www.contrastsecurity.com/enduser-terms-0317a for more details.
 from __future__ import annotations
 
+import time
 from contextlib import contextmanager
 from dataclasses import replace
 from functools import cached_property
@@ -14,6 +15,7 @@ from contrast_fireball import (
     Browser,
     ObservedRoute,
     ProtectEventSample,
+    RecordedMetric,
     RouteSource,
 )
 
@@ -29,6 +31,8 @@ from contrast.utils.loggers.logger import security_log_attack
 from contrast_vendor import structlog as logging
 
 if TYPE_CHECKING:
+    from contrast_fireball import OtelAttributes
+
     from contrast.agent.agent_lib.input_tracing import InputAnalysisResult
     from contrast.agent.exclusions import Exclusions
     from contrast.agent.middlewares.response_wrappers.base_response_wrapper import (
@@ -39,6 +43,10 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger("contrast")
 
+HTTP_SERVER_REQUEST_DURATION_METRIC = "http.server.request.duration"
+HTTP_SERVER_REQUEST_BODY_SIZE_METRIC = "http.server.request.body.size"
+HTTP_SERVER_RESPONSE_BODY_SIZE_METRIC = "http.server.response.body.size"
+
 
 class ContrastContext:
     @scope.contrast_scope()
@@ -48,6 +56,7 @@ class ContrastContext:
         event_handlers: dict[str, list[EventHandler]] | None = None,
         assess_enabled: bool = False,
         observe_enabled: bool = False,
+        profile_enabled: bool = False,
         protect_enabled: bool = False,
         shield_enabled: bool = False,
     ):
@@ -55,6 +64,7 @@ class ContrastContext:
 
         self.assess_enabled = assess_enabled
         self.observe_enabled = observe_enabled
+        self.profile_enabled = profile_enabled
         self.protect_enabled = protect_enabled
         self.shield_enabled = shield_enabled
 
@@ -97,6 +107,7 @@ class ContrastContext:
             self.assess_enabled is False
             and self.protect_enabled is False
             and self.observe_enabled is False
+            and self.profile_enabled is False
             # NOTE: ideally, ContrastContext wouldn't be aware of CVE shields
             # because CVE shields run outside of contrast contexts. However,
             # we instrument dangerous capabilities using v2 policy, which only
@@ -142,7 +153,12 @@ class WebContext:
         exclusions: Exclusions | None = None,
         request_data_masker: RequestMasker | None = None,
         first_request: bool = False,
+        start_time: float | None = None,
     ):
+        # Monotonic start time (in seconds) used to compute request duration. If
+        # provided, `start_time` must come from `time.perf_counter()`.
+        self.start_time = start_time if start_time is not None else time.perf_counter()
+
         self.request = Request(environ)
         self.exclusions = exclusions
         self.first_request = first_request
@@ -240,21 +256,98 @@ class WebContext:
             (trace := context.observability_trace) is not None
         ):
             http_span_attrs = self.request.get_otel_attributes()
-            if self.path_template is not None:
-                http_span_attrs["http.route"] = self.path_template
-            if self.response:
-                http_span_attrs.update(
-                    response_wrappers.get_otel_attributes(self.response)
-                )
-            if self.response_exception is not None:
-                error_type = type(self.response_exception)
-                http_span_attrs["error.type"] = (
-                    f"{error_type.__module__}.{error_type.__qualname__}"
-                )
+            http_span_attrs.update(self._get_response_otel_attributes())
             trace.update(http_span_attrs)
 
         self._send_inventory_components()
         self._log_response_info()
+
+        if context.profile_enabled:
+            self._record_profile_metrics()
+
+    def _get_response_otel_attributes(self) -> OtelAttributes:
+        """
+        Common OTEL attributes for HTTP responses used for several different messages.
+        """
+        attrs: OtelAttributes = {}
+        if self.path_template is not None:
+            attrs["http.route"] = self.path_template
+        if self.response is not None:
+            attrs.update(response_wrappers.get_otel_attributes(self.response))
+        if (error_type := self._get_otel_error_type()) is not None:
+            attrs["error.type"] = error_type
+        return attrs
+
+    def _get_otel_error_type(self) -> str | None:
+        """
+        Returns the OpenTelemetry `error.type` attribute for this request, or None if
+        the request did not end with an error.
+
+        An exception raised by the application takes precedence over the response
+        status code.
+        """
+        if self.response_exception is not None:
+            error_type = type(self.response_exception)
+            return f"{error_type.__module__}.{error_type.__qualname__}"
+        if self.response is not None and self.response.status_code >= 500:
+            return str(self.response.status_code)
+        return None
+
+    @fail_loudly("Failed to record profile metrics")
+    def _record_profile_metrics(self) -> None:
+        """
+        Record HTTP server metrics for profile mode. These are predefined metrics in
+        Fireball, so they don't need to be created first.
+        """
+        if (fireball_client := agent_state.module.fireball_client) is None:
+            return
+
+        attrs = self._get_profile_metric_attributes()
+
+        duration_s = time.perf_counter() - self.start_time
+        body_size = (
+            self.request.content_length
+            if self.request.content_length is not None
+            else len(self.request.body)
+        )
+        metrics = [
+            RecordedMetric(
+                name=HTTP_SERVER_REQUEST_DURATION_METRIC,
+                value=duration_s,
+                attributes=attrs,
+            ),
+            RecordedMetric(
+                name=HTTP_SERVER_REQUEST_BODY_SIZE_METRIC,
+                value=body_size,
+                attributes=attrs,
+            ),
+        ]
+        if self.response is not None and (
+            (response_body_size := response_wrappers.get_body_size(self.response))
+            is not None
+        ):
+            metrics.append(
+                RecordedMetric(
+                    name=HTTP_SERVER_RESPONSE_BODY_SIZE_METRIC,
+                    value=response_body_size,
+                    attributes=attrs,
+                )
+            )
+
+        fireball_client.record_metrics(metrics)
+
+    def _get_profile_metric_attributes(self) -> OtelAttributes:
+        """
+        OTEL attributes shared by Profile mode HTTP server metrics.
+        """
+        attrs: OtelAttributes = {
+            "http.request.method": self.request.get_otel_method(),
+            "url.scheme": self.request.scheme,
+        }
+        if protocol_version := self.request.get_network_protocol_version():
+            attrs["network.protocol.version"] = protocol_version
+        attrs.update(self._get_response_otel_attributes())
+        return attrs
 
     def _get_signature(self) -> str:
         """

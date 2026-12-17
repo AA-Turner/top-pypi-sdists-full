@@ -24,27 +24,6 @@ class SamplerConfig:
     request_freq: int
 
 
-DEFAULT_ASSESS_IN_PRODUCTION_SAMPLER_CONFIG = SamplerConfig(
-    assess_enabled=True,
-    sampler_enabled=True,
-    window_ms=3600000,  # 1 hour
-    baseline=20,
-    request_freq=2147483647,  # In most languages this is the maximum signed 4 byte integer (ints are unbound in python)
-)
-
-
-def _set_assess_in_prod_defaults(agent_config: AgentConfig) -> SamplerConfig:
-    for opt_name, default_value in {
-        SAMPLER_ENABLED_CONFIG_NAME: DEFAULT_ASSESS_IN_PRODUCTION_SAMPLER_CONFIG.sampler_enabled,
-        "assess.sampling.window_ms": DEFAULT_ASSESS_IN_PRODUCTION_SAMPLER_CONFIG.window_ms,
-        "assess.sampling.baseline": DEFAULT_ASSESS_IN_PRODUCTION_SAMPLER_CONFIG.baseline,
-        "assess.sampling.request_frequency": DEFAULT_ASSESS_IN_PRODUCTION_SAMPLER_CONFIG.request_freq,
-    }.items():
-        agent_config.get_option(opt_name).ui_value = default_value
-
-    return DEFAULT_ASSESS_IN_PRODUCTION_SAMPLER_CONFIG
-
-
 def update_sampler_config(agent_config: AgentConfig):
     from contrast.agent import agent_state
 
@@ -53,27 +32,14 @@ def update_sampler_config(agent_config: AgentConfig):
     baseline = agent_config.get("assess.sampling.baseline")
     req_freq = agent_config.get("assess.sampling.request_frequency")
     sampler_enabled_value = agent_config.get(SAMPLER_ENABLED_CONFIG_NAME)
-    sampler_enabled_opt = agent_config.get_option(SAMPLER_ENABLED_CONFIG_NAME)
-    server_environ = agent_state.get_server_environment()
 
-    if (
-        server_environ == "PRODUCTION"
-        and sampler_enabled_opt.is_definitely_static() is False
-        and sampler_enabled_value is False
-    ):
-        # We only want to apply defaults in production if the sampler was not
-        # previously configured (i.e. sampler_enabled_value is False)
-        cfg = _set_assess_in_prod_defaults(agent_config)
-    else:
-        cfg = SamplerConfig(
-            assess_enabled,
-            sampler_enabled_value,
-            window,
-            baseline,
-            req_freq,
-        )
-
-    agent_state.module.sampling_cfg = cfg
+    agent_state.module.sampling_cfg = SamplerConfig(
+        assess_enabled,
+        sampler_enabled_value,
+        window,
+        baseline,
+        req_freq,
+    )
 
 
 def _enabled(config: SamplerConfig):

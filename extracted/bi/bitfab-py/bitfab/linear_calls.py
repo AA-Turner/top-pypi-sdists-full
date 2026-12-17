@@ -398,7 +398,7 @@ patch_points.expect(
         transports.REQUESTS_SEND,
         *transports.HTTPX_SENDS,
         transports.PUTREQUEST,
-        transports.AIOHTTP_REQUEST,
+        *transports.AIOHTTP_POINTS,
     ],
 )
 

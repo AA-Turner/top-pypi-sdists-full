@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# CI dependency: .github/workflows/release-staging.yml and release-prod.yml.
+# CI dependency: .github/workflows/release-staging.yml and release-prod-real-models.yml.
 #
 # The release gate that calls no model: it ingests one trace into the
 # just-released stack and searches for it. A provider outage cannot fail it, so

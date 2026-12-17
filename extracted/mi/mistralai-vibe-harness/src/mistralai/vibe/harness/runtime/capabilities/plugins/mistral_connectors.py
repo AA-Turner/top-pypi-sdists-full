@@ -1149,7 +1149,6 @@ async def prepare_mistral_connectors(
     catalog_unavailable = catalog.mcp_catalog_status == "unavailable"
     selected = _select_connectors(configuration, catalog.connectors)
     mcp_sources: list[McpSourceConfiguration] = []
-    mcp_catalogs: dict[str, McpToolCatalog] = {}
     # One notice per connector id: a connector with MCP tools and auth_only credentials has two
     # descriptors, and the model signs in to it once. A not-signed-in descriptor's notice wins,
     # since it is the one that tells the model how to sign in, except over a failed MCP
@@ -1159,6 +1158,7 @@ async def prepare_mistral_connectors(
         notice.source_id: notice
         for notice in (_unavailable_catalog(configuration).notices if catalog_unavailable else [])
     }
+    mcp_catalogs = _given_tool_catalogs(selected)
     failed_mcp = {connector.id: connector for connector in selected if connector.mcp_failed}
     unauthenticated: list[MistralConnectorDescriptor] = []
     for connector in selected:
@@ -1171,8 +1171,6 @@ async def prepare_mistral_connectors(
             mcp_sources.append(
                 connector.mcp_source.model_copy(update={"model_access": "programmatic"})
             )
-            if connector.tool_catalog is not None:
-                mcp_catalogs[connector.mcp_source.id] = connector.tool_catalog
             continue
         if connector.status == "unauthenticated":
             if _can_sign_in(configuration, connector):
@@ -1235,49 +1233,45 @@ def has_unavailable_connectors(snapshot: MistralConnectorSourceSnapshotResult) -
     )
 
 
-async def list_recovered_connectors(
+async def list_connector_catalog(
     snapshot: MistralConnectorSourceSnapshotResult,
-    host: MistralConnectorHost | None,
+    host: MistralConnectorHost,
     *,
     mounted_source_ids: AbstractSet[str] = frozenset(),
-) -> MistralConnectorHostListing | None:
-    """List the connectors again; the listing if it recovers a failure of `snapshot`, else None.
+) -> MistralConnectorCatalog | None:
+    """List the connectors of `snapshot`'s configuration again, as the host answers; None when
+    listing failed. A source in `mounted_source_ids` keeps its saved tools, so the host may
+    leave its tool catalog out."""
 
-    The catalog recovers when it lists at all; a connector recovers when its status is no longer
-    "unavailable". The caller bounds the wait: the host may retry rate limits for a while.
-    A source in `mounted_source_ids` keeps its saved tools, so the host may leave its tool
-    catalog out.
-    """
-
-    if host is None or not has_unavailable_connectors(snapshot):
-        return None
     try:
-        catalog = MistralConnectorCatalog.from_listing(
+        return MistralConnectorCatalog.from_listing(
             await host.list_connectors(
                 snapshot.configuration, without_tool_catalogs=mounted_source_ids
             )
         )
     except asyncio.CancelledError:
         raise
-    except Exception as error:  # noqa: BLE001 - a failed probe leaves the catalog as it is.
+    except Exception as error:  # noqa: BLE001 - a failed listing leaves the catalog as it is.
         log_connector_probe_failure(error)
         return None
+
+
+def keep_mounted_connectors(
+    snapshot: MistralConnectorSourceSnapshotResult, catalog: MistralConnectorCatalog
+) -> MistralConnectorHostListing:
+    """The listing to install from `catalog`, listed again for `snapshot`.
+
+    A connector whose MCP interface `snapshot` mounted keeps its descriptor when `catalog`
+    finds it unavailable, and when a catalog that failed to list leaves it out: that failure
+    says nothing about its tools.
+    """
+
     catalog_unavailable = catalog.mcp_catalog_status == "unavailable"
     listed = catalog.connectors
     if isinstance(snapshot, FailedMistralConnectorSourceSnapshot):
         return catalog if catalog_unavailable else listed
-    statuses = {(connector.id, connector.auth_only): connector.status for connector in listed}
-    recovered = (snapshot.catalog_unavailable and not catalog_unavailable) or any(
-        connector.status == "unavailable"
-        and statuses.get((connector.id, connector.auth_only), "unavailable") != "unavailable"
-        for connector in snapshot.connectors
-    )
-    if not recovered:
-        return None
-    # An MCP interface that worked until now keeps its descriptor when this listing fails for
-    # it: installing the recovered one must not take away mounted tools. A credential takes
-    # its fresh status: an old "authenticated" would admit and claim credentials no one could
-    # check, and stop the recovery that checks them again.
+    # A credential takes its fresh status: an old "authenticated" would admit and claim
+    # credentials no one could check, and stop the recovery that checks them again.
     installed = {
         (connector.id, connector.auth_only): connector
         for connector in snapshot.connectors
@@ -1290,13 +1284,89 @@ async def list_recovered_connectors(
         for connector in listed
     ]
     if not catalog_unavailable:
+        # A successful catalog that leaves a connector out has removed it.
         return merged
     # A catalog that failed to list leaves out the connectors it would have discovered; that
-    # absence says nothing about their tools, so the mounted ones stay. A successful catalog
-    # that leaves one out has removed it.
+    # absence says nothing about their tools, so the mounted ones stay.
     listed_keys = {(connector.id, connector.auth_only) for connector in listed}
     merged.extend(connector for key, connector in installed.items() if key not in listed_keys)
     return catalog.model_copy(update={"connectors": merged})
+
+
+def given_tool_source_ids(
+    snapshot: MistralConnectorSourceSnapshotResult, listing: MistralConnectorHostListing
+) -> frozenset[str]:
+    """The MCP sources of the connectors `snapshot`'s configuration selects whose tools
+    `listing` carries: preparing from `listing` gives them those tools, whatever their own
+    listing says."""
+
+    return frozenset(
+        _given_tool_catalogs(
+            _select_connectors(
+                snapshot.configuration, MistralConnectorCatalog.from_listing(listing).connectors
+            )
+        )
+    )
+
+
+def _given_tool_catalogs(
+    connectors: list[MistralConnectorDescriptor],
+) -> dict[str, McpToolCatalog]:
+    return {
+        connector.mcp_source.id: connector.tool_catalog
+        for connector in connectors
+        if connector.status == "authenticated"
+        and not connector.auth_only
+        and connector.mcp_source is not None
+        and connector.tool_catalog is not None
+    }
+
+
+def unavailable_connector_ids(
+    snapshot: MistralConnectorSourceSnapshotResult, catalog: MistralConnectorCatalog
+) -> frozenset[str]:
+    """The ids of the connectors `snapshot`'s configuration selects that `catalog` lists as
+    unavailable."""
+
+    return frozenset(
+        connector.id
+        for connector in _select_connectors(snapshot.configuration, catalog.connectors)
+        if connector.status == "unavailable"
+    )
+
+
+async def list_recovered_connectors(
+    snapshot: MistralConnectorSourceSnapshotResult,
+    host: MistralConnectorHost | None,
+    *,
+    mounted_source_ids: AbstractSet[str] = frozenset(),
+) -> MistralConnectorHostListing | None:
+    """List the connectors again; the listing if it recovers a failure of `snapshot`, else None.
+
+    The catalog recovers when it lists at all; a connector recovers when its status is no longer
+    "unavailable". The caller bounds the wait: the host may retry rate limits for a while.
+    """
+
+    if host is None or not has_unavailable_connectors(snapshot):
+        return None
+    listed = await list_connector_catalog(snapshot, host, mounted_source_ids=mounted_source_ids)
+    if listed is None:
+        return None
+    listing = keep_mounted_connectors(snapshot, listed)
+    if isinstance(snapshot, FailedMistralConnectorSourceSnapshot):
+        return listing
+    catalog = MistralConnectorCatalog.from_listing(listing)
+    statuses = {
+        (connector.id, connector.auth_only): connector.status for connector in catalog.connectors
+    }
+    recovered = (
+        snapshot.catalog_unavailable and catalog.mcp_catalog_status != "unavailable"
+    ) or any(
+        connector.status == "unavailable"
+        and statuses.get((connector.id, connector.auth_only), "unavailable") != "unavailable"
+        for connector in snapshot.connectors
+    )
+    return listing if recovered else None
 
 
 def omit_tool_catalogs(

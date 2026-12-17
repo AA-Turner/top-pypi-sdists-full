@@ -387,6 +387,7 @@ async def _grep(
         "--with-filename",
         "--smart-case",
         "--no-binary",
+        "--no-messages",
         "--max-count",
         str(arguments.max_matches + 1),
     ]
@@ -400,10 +401,27 @@ async def _grep(
     for pattern in arguments.exclude_patterns:
         excluded = f"{pattern.rstrip('/')}/*" if pattern.endswith("/") else pattern
         command.extend(["--glob", f"!{excluded}"])
-    command.extend(["--", arguments.pattern, sandbox_path(arguments.path, cwd)])
+    search_path = sandbox_path(arguments.path, cwd)
+    command.extend(["--", arguments.pattern, search_path])
     execution = await interpreter.execute(" ".join(shlex.quote(part) for part in command))
-    if execution.exit_code not in {0, 1}:
-        error = execution.stderr or getattr(execution, "error", None)
+    error = execution.stderr or getattr(execution, "error", None)
+    # rg exits 2 when a file cannot be read, and still prints the matches it found.
+    # With its messages off, it says nothing about a missing or unreadable path either.
+    if execution.exit_code == 2 and not execution.stdout:
+        try:
+            exists = filesystem.exists(search_path)
+            unreadable_file = (
+                exists and not error and filesystem.stat(search_path).get("file_type") == "file"
+            )
+        except RuntimeError as exc:  # Bashkit raises for a path inside an unreadable folder.
+            raise ValueError(f"grep error: cannot read {arguments.path}") from exc
+        if not exists:
+            raise ValueError(f"Path does not exist: {arguments.path}")
+        if unreadable_file:
+            raise ValueError(f"grep error: cannot read {arguments.path}")
+    if execution.exit_code not in {0, 1, 2} or (
+        execution.exit_code == 2 and error and not execution.stdout
+    ):
         raise ValueError(
             f"grep error: {error or f'Process exited with code {execution.exit_code}'}"
         )

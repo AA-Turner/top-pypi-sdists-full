@@ -23,6 +23,7 @@ import argparse
 import logging
 import os
 import sys
+import textwrap
 
 from . import logger, CliError
 from .context import Context
@@ -385,11 +386,36 @@ def cmd_man(ctx, args):
     check_call([sys.executable, '-m', 'pyarmor.man.shell'])
 
 
+cmd_epilog = """Refer to
+https://pyarmor.readthedocs.io/en/stable/reference/man.html
+"""
+
+
 def main_parser(cmd=None):
+    """
+    obfuscate scripts by simple way (junior user)
+       obf       Obfuscated scripts with few options
+       pack      Like `obf`, but pack them to one bundle
+
+    generate latest Pyarmor 9 obfuscated scripts
+       init      Create project or append project scripts
+       build     Obfuscate project scripts, modules and packages
+       env       Get and set project settings
+
+    generate Pyarmor 8 obfuscated scripts
+       gen       Obfuscate scripts (v8)
+       cfg       Get and set v8 build environments
+
+    register Pyarmor
+       reg       Register Pyarmor or update old Pyarmor license
+       auth      Start auth server for local docker containers
+    """
     parser = argparse.ArgumentParser(
         prog='pyarmor',
         fromfile_prefix_chars='@',
         formatter_class=argparse.RawDescriptionHelpFormatter,
+        usage="pyarmor [-h] [-v] [-q] [-d] <command> [args]",
+        epilog=cmd_epilog,
     )
     parser.add_argument(
         '-v', '--version', action='store_true',
@@ -400,55 +426,67 @@ def main_parser(cmd=None):
         help='suppress all normal output'
     )
     parser.add_argument(
-        '-d', '--debug', action='store_true',
-        help='generate debug file "pyarmor.debug.log"'
+        '-d', '--debug', action='count',
+        help='enable debug log to `pyarmor.debug.log`'
     )
     parser.add_argument(
         '-i', dest='interactive', action='store_true',
-        help=argparse.SUPPRESS,
+        help=argparse.SUPPRESS
     )
     parser.add_argument('--home', help=argparse.SUPPRESS)
 
     subparsers = parser.add_subparsers(
-        title='The most commonly used pyarmor commands are',
+        prog='pyarmor',
+        title='These are common Pyarmor commands used in various situations',
+        metavar='show subcommand usage by `pyarmor <command> -h`',
+        description=textwrap.dedent(main_parser.__doc__),
     )
-
     gen_parser(subparsers)
     reg_parser(subparsers)
+    cfg_parser(subparsers)
+    man_parser(subparsers)
 
     if cmd:
         cmd.env_parser(subparsers)
         cmd.init_parser(subparsers)
         cmd.build_parser(subparsers)
-
-    cfg_parser(subparsers)
-    man_parser(subparsers)
+        cmd.obf_parser(subparsers)
+        cmd.pack_parser(subparsers)
+        cmd.auth_parser(subparsers)
 
     return parser
 
 
 def gen_parser(subparsers):
-    '''generate obfuscated scripts and all required runtime files
-    pyarmor gen <options> <scripts>
+    """
+    Generate obfuscated scripts and all required runtime files
 
-generate runtime key only
-    pyarmor gen key <options>
+        pyarmor gen <options> <scripts>
 
-generate runtime package only
-    pyarmor gen runtime <options>
+    Generate runtime key only
 
-Refer to
-https://pyarmor.readthedocs.io/en/stable/reference/man.html#pyarmor-gen
-'''
+        pyarmor gen key <options>
+
+    Generate runtime package only
+
+        pyarmor gen runtime <options>
+    """
     cparser = subparsers.add_parser(
         'gen',
         aliases=['generate', 'g'],
         formatter_class=argparse.RawDescriptionHelpFormatter,
-        description=gen_parser.__doc__,
-        help='generate obfuscated scripts and required runtime files'
+        description=textwrap.dedent(gen_parser.__doc__),
+        epilog=cmd_epilog,
     )
 
-    cparser.add_argument('-O', '--output', metavar='PATH', help='output path')
+    cparser.add_argument(
+        '-O', '--output', metavar='PATH',
+        help='output path'
+    )
+    cparser.add_argument(
+        '-d', '--debug', action='count',
+        help=argparse.SUPPRESS
+    )
 
     group = cparser.add_argument_group(
         'action arguments'
@@ -586,24 +624,21 @@ https://pyarmor.readthedocs.io/en/stable/reference/man.html#pyarmor-gen
 
 
 def cfg_parser(subparsers):
-    '''show all options:
-    pyarmor cfg
-
-show option `OPT` value:
-    pyarmor cfg OPT
-
-change option value:
-    pyarmor cfg OPT=VALUE
-
-Refer to
-https://pyarmor.readthedocs.io/en/stable/reference/man.html#pyarmor-cfg
     '''
+    Show all options:
+        pyarmor cfg
 
+    Show option `OPT` value:
+        pyarmor cfg OPT
+
+    Change option value:
+        pyarmor cfg OPT=VALUE
+    '''
     cparser = subparsers.add_parser(
         'cfg',
         formatter_class=argparse.RawDescriptionHelpFormatter,
-        description=cfg_parser.__doc__,
-        help='show and config Pyarmor environments',
+        description=textwrap.dedent(cfg_parser.__doc__),
+        epilog=cmd_epilog,
     )
 
     cparser.add_argument(
@@ -635,54 +670,89 @@ https://pyarmor.readthedocs.io/en/stable/reference/man.html#pyarmor-cfg
 
 
 def reg_parser(subparsers):
-    '''register Pyarmor or upgrade Pyarmor license
+    """
+    Examples:
 
-At the first time to register Pyarmor, `-p` (product name) should be
-set. For non-commercial use, set it to "non-profits". The product name
-can't be changed after initial registration.
+    - Activate pyarmor license `8000` bind to product `ekeapp`:
 
-Refer to
-https://pyarmor.readthedocs.io/en/stable/reference/man.html#pyarmor-reg
-    '''
+        pyarmor reg -p ekeapp pyarmor-regcode-8000.txt
+
+    - Register pyarmor in build device:
+
+        pyarmor reg pyarmor-regfile-8000.zip
+
+    - Request CI regfile for pyarmor CI license `6000`:
+
+        pyarmor reg -C pyarmor-regfile-6000.zip
+
+    - Register CI regfile in CI/CD pipeline::
+
+        pyarmor reg pyarmor-ci-6000.zip
+
+    - Generate device information file:
+
+        pyarmor reg -g 1
+
+    - Request device registration file:
+
+        pyarmor reg -m pyarmor-group-device.1 pyarmor-regfile-xxxx.zip
+
+    - Register pyarmor in local docker containers
+
+        pyarmor reg docker
+
+    """
     cparser = subparsers.add_parser(
         'reg',
         aliases=['register', 'r'],
         formatter_class=argparse.RawDescriptionHelpFormatter,
-        description=reg_parser.__doc__,
-        help='register Pyarmor or upgrade old Pyarmor license'
+        description='Register pyarmor or update pyarmor license',
+        epilog=cmd_epilog,
     )
 
-    cparser.add_argument(
+    group = cparser.add_argument_group('initial registration options')
+    group.add_argument(
         '-r', '--regname', metavar='NAME',
         help=argparse.SUPPRESS
     )
-    cparser.add_argument(
+    group.add_argument(
         '-p', '--product', metavar='NAME',
         help='bind license to this product'
     )
     cparser.add_argument(
         '-u', '--upgrade', action='store_true',
-        help='upgrade old Pyarmor license'
+        help=argparse.SUPPRESS
     )
-    cparser.add_argument(
+
+    group = cparser.add_argument_group('only for Group license')
+    group.add_argument(
         '-g', '--device', metavar='ID', type=int, choices=range(1, 201),
         help='device id (1-200) in group license'
     )
-    cparser.add_argument(
+    group.add_argument(
         '-m', '--machine', metavar='FILENAME',
-        help='request device registration file (only for group license)'
+        help='request device registration file'
     )
-    cparser.add_argument(
+
+    group = cparser.add_argument_group('only for Basic or CI license')
+    group.add_argument(
+        '-C', '--CI', action='store_true', dest='ci',
+        help='request license regfile for CI pipeline'
+    )
+
+    group = cparser.add_argument_group('misc. options')
+    group.add_argument(
         '--buy', action='store_true',
         help='open buy link in default web browser'
     )
+
     cparser.add_argument(
         '-y', '--confirm', action='store_true',
         help=argparse.SUPPRESS
     )
     cparser.add_argument(
-        '-C', '--CI', action='store_true', dest='ci',
-        help='request license regfile for CI pipeline'
+        '-d', '--debug', action='count',
+        help=argparse.SUPPRESS
     )
 
     cparser.add_argument(
@@ -693,7 +763,8 @@ https://pyarmor.readthedocs.io/en/stable/reference/man.html#pyarmor-reg
 
 
 def man_parser(subparsers):
-    '''Start Pyarmor Man shell
+    '''
+    Start Pyarmor Man shell
 
     Pyarmor Man is designed to help Pyarmor users to learn and use
     Pyarmor, to find solution quickly when something is wrong, to
@@ -703,27 +774,29 @@ def man_parser(subparsers):
     cparser = subparsers.add_parser(
         'man',
         formatter_class=argparse.RawDescriptionHelpFormatter,
-        description=man_parser.__doc__,
-        help='start Pyarmor Man shell'
+        description=textwrap.dedent(man_parser.__doc__),
     )
 
     cparser.set_defaults(func=cmd_man)
     return cparser
 
 
-def log_settings(ctx, args):
+def log_settings(ctx, args, argv):
     import logging.config
     logging.config.fileConfig(ctx.default_config)
+
+    debug = args.debug or '-d' in argv
 
     if args.silent:
         logger.setLevel(logging.ERROR)
 
-    elif args.debug:
+    elif debug:
         logger.setLevel(logging.DEBUG)
+        logger.handlers[0].setLevel(logging.DEBUG)
         logger.handlers[1].setLevel(logging.DEBUG)
 
     if ctx.cfg.getboolean('builder', 'enable_trace'):
-        level = logging.DEBUG if args.debug else logging.INFO
+        level = logging.DEBUG if debug else logging.INFO
         logging.getLogger('trace').setLevel(level)
 
 
@@ -778,7 +851,7 @@ def main_entry(argv):
     args = parser.parse_args(argv)
 
     ctx = cmd.ctx = Context(*get_home_paths(args))
-    log_settings(ctx, args)
+    log_settings(ctx, args, argv)
 
     x, y = sys.version_info[:2]
     if not (x == 3 and y > 6 and y < 16):
@@ -792,7 +865,7 @@ def main_entry(argv):
         parser.exit()
 
     if args.interactive:
-        return PyarmorShell(ctx).cmdloop()
+        return PyarmorShell(ctx, domain='global').start()
 
     logger.info('Python %d.%d.%d', *sys.version_info[:3])
     logger.info('Pyarmor %s', ctx.version_info())

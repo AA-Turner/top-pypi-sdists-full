@@ -5,6 +5,7 @@ import functools
 import weakref
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from datetime import timedelta
+from typing import TYPE_CHECKING
 
 from pydantic import JsonValue
 
@@ -15,6 +16,10 @@ from ...capabilities import (
     CapabilityCallbackPort,
     DirectCapabilityCallableAdapter,
     McpCapabilityHost,
+    McpSourceConfiguration,
+    McpToolCallRequest,
+    McpToolCallResult,
+    McpToolCatalog,
     MistralConnectorHost,
 )
 from ...capabilities.binding import DEFAULT_CALLBACK_TIMEOUT, RuntimeCapabilityBinder
@@ -68,8 +73,11 @@ from ...observability import (
     observe_session_start,
 )
 from ...process_transport import validate_background_process_configuration
-from ...sandbox import SandboxCoordinator, SandboxResource
-from ...session.callbacks import SessionEventCapabilityCallbackPort, public_callback_id
+from ...session.callbacks import (
+    ApprovalTargetResolver,
+    SessionEventCapabilityCallbackPort,
+    public_callback_id,
+)
 from ...session.commands import ContextMessage
 from ...session.continuation import SessionContinuation
 from ...session.definition import SessionDefinition
@@ -102,9 +110,11 @@ from ...tools.policy import (
 )
 from ...tools.processes import BackgroundProcessToolHandler
 from ..completion_notices import CompletionNoticePolicy, public_completion_warnings
-from ..mcp_http import McpHttpCapabilityHost
 from .action_executor import CompactionProvider, DirectActionExecutor
 from .conditions import AsyncioSessionConditionWaiter
+
+if TYPE_CHECKING:
+    from ...sandbox import SandboxResource
 
 type MovedTools = tuple[
     Mapping[core_protocol.RuntimeBuiltinToolName, BuiltinToolHandler], FilesystemHandler | None
@@ -135,6 +145,8 @@ class LocalSessionHost:
         | None = None,
         callback_port: CapabilityCallbackPort | None = None,
         callback_timeout: timedelta = DEFAULT_CALLBACK_TIMEOUT,
+        resolve_approval_target: ApprovalTargetResolver | None = None,
+        is_outside_default_scope_approval: Callable[[str], bool] | None = None,
         mcp_host: McpCapabilityHost | None = None,
         connector_host: MistralConnectorHost | None = None,
         skill_host: SkillHost | None = None,
@@ -160,7 +172,7 @@ class LocalSessionHost:
         completion_metadata: CompletionMetadata | None = None,
         provider_credentials: ProviderCredentialProvider | PerProviderCredentials | None = None,
         completion_budget: CompletionBudget | None = None,
-        sandbox: SandboxResource | None = None,
+        sandbox: "SandboxResource | None" = None,
         http_transport_pool: HttpTransportPool | None = None,
     ) -> None:
         self._completion_budget = completion_budget
@@ -186,10 +198,12 @@ class LocalSessionHost:
         self._executor: weakref.ref[DirectActionExecutor] | None = None
         self._callback_port = callback_port
         self._callback_timeout = callback_timeout
+        self._resolve_approval_target = resolve_approval_target
+        self._is_outside_default_scope_approval = is_outside_default_scope_approval
         self._mcp_host = (
             mcp_host
             if mcp_host is not None
-            else McpHttpCapabilityHost(http_transport_pool=http_transport_pool)
+            else _McpHttpCapabilityHostOnFirstUse(http_transport_pool=http_transport_pool)
         )
         self._connector_host = connector_host
         self._skill_host = skill_host
@@ -245,6 +259,7 @@ class LocalSessionHost:
         keyed_instructions: Sequence[KeyedInstructions] = (),
         start_new_actions: bool = True,
         continuation: SessionContinuation | None = None,
+        on_created_at: Callable[[int], None] | None = None,
     ) -> SessionRuntime:
         """Prepare capabilities privately and open the local Session Runtime.
 
@@ -295,6 +310,7 @@ class LocalSessionHost:
                     keyed_instructions=keyed_instructions,
                     start_new_actions=start_new_actions,
                     continuation=continuation,
+                    on_created_at=on_created_at,
                 )
 
             if restored_state is not None:
@@ -321,6 +337,7 @@ class LocalSessionHost:
         keyed_instructions: Sequence[KeyedInstructions],
         start_new_actions: bool,
         continuation: SessionContinuation | None,
+        on_created_at: Callable[[int], None] | None = None,
     ) -> SessionRuntime:
         registry = registrations or CapabilityRegistrationRegistry()
         selected_session_inputs = dict(session_inputs) if session_inputs is not None else {}
@@ -463,14 +480,16 @@ class LocalSessionHost:
             stream_idle_timeout_seconds=stream_idle_seconds,
             start_new_actions=start_new_actions,
             continuation=continuation,
+            on_created_at=on_created_at,
         )
         if self._sandbox is not None and self._sandbox.durability is not None:
             try:
+                from ...sandbox import SandboxCoordinator
+
                 runtime.bind_sandbox_coordinator(
                     SandboxCoordinator(
                         runtime,
                         condition_waiter,
-                        self._sandbox.durability,
                         sandbox=self._sandbox,
                         session_id=runtime.state.session_id,
                     )
@@ -483,6 +502,15 @@ class LocalSessionHost:
                     error.add_note(f"Closing the opened Runtime also failed: {close_error!r}")
                 raise
         return runtime
+
+    def active_builtin_tool(
+        self, name: core_protocol.RuntimeBuiltinToolName
+    ) -> BuiltinToolHandler | None:
+        """Return the built-in tool handler currently active for tool calls in this step."""
+        executor = None if self._executor is None else self._executor()
+        if executor is not None:
+            return executor.active_builtin_tool(name)
+        return self._runtime_builtin_tools.get(name)
 
     def _stage_tools(
         self,
@@ -526,6 +554,8 @@ class LocalSessionHost:
         the opened Session runs those built-in tools and that file system from its next model
         call (`_stage_tools`), staged with the commit, so no model call starts in between.
         `context_messages` are steered with the commit too, for the same next model call.
+        Healthy `http` and `stdio` MCP sources whose listing inputs match the active revision
+        reuse their saved listings instead of listing again.
         """
 
         with session_log_ids(runtime.state.session_id):
@@ -538,6 +568,7 @@ class LocalSessionHost:
                 moved_tools=moved_tools,
                 context_messages=context_messages,
                 agents=agents,
+                reuse_unchanged_mcp_listings=True,
             )
 
     async def _refresh_session(
@@ -551,6 +582,7 @@ class LocalSessionHost:
         moved_tools: MovedTools | None,
         context_messages: Sequence[ContextMessage],
         agents: AgentRuntimeBinding | None = None,
+        reuse_unchanged_mcp_listings: bool = False,
     ) -> None:
         # Session inputs are immutable for the Session lifetime, so a refresh
         # that introduces a declaration this Session never received can never
@@ -582,7 +614,7 @@ class LocalSessionHost:
             agent_config.compaction_completion,
             self._catalogue_snapshot,
         )
-        replaced = await runtime._refresh_from_host(
+        refresh = await runtime._refresh_from_host(
             build_capability_configuration_from_agent_config(agent_config),
             base_config=build_harness_config_from_agent_config(
                 agent_config,
@@ -615,10 +647,11 @@ class LocalSessionHost:
             ),
             context_messages=context_messages,
             agents=agents,
+            reuse_unchanged_mcp_listings=reuse_unchanged_mcp_listings,
         )
         if self._agents is None and runtime._agents is not None:
             self._agents = runtime._agents
-        await runtime._stop_stdio_mcp_sources(replaced)
+        await runtime._stop_stdio_mcp_sources(refresh.replaced_stdio_sources)
 
     def _build_completion(
         self, config: CompletionConfig, catalogue: CompletionCatalogueSnapshot | None
@@ -685,6 +718,8 @@ class LocalSessionHost:
             event_publisher=self._event_publisher,
             time_unix_ms=self._determinism.time_unix_ms,
             public_callback_id=public_callback_id,
+            resolve_approval_target=self._resolve_approval_target,
+            is_outside_default_scope_approval=self._is_outside_default_scope_approval,
             sink=self._sink,
         )
 
@@ -711,6 +746,36 @@ def _validate_command_handler_configuration(
         raise ValueError("disabled command environment cannot install a file_system.bash handler")
     if not commands_disabled and not has_bash_handler:
         raise ValueError("enabled command environment requires a file_system.bash handler")
+
+
+class _McpHttpCapabilityHostOnFirstUse(McpCapabilityHost):
+    """The default HTTP MCP Host, built at its first request.
+
+    Building the Host imports `hosts.mcp_http`, which reads MCP's wire types. On MCP 1, which
+    `pyproject.toml` allows and the Harness lock installs, they come from `mcp.types`, which
+    loads MCP's client and server stack, so a Session without MCP sources never imports them.
+    The first request of the process imports them on the event loop. On MCP 2 the types
+    import without that stack, and this saves only `hosts.mcp_http`, the Harness modules it
+    imports and the `mcp_types` package. On MCP 1 the import tests of
+    `tests/test_session_imports.py` fail without this class.
+    """
+
+    def __init__(self, *, http_transport_pool: HttpTransportPool | None) -> None:
+        self._http_transport_pool = http_transport_pool
+        self._host: McpCapabilityHost | None = None
+
+    async def list_tools(self, source: McpSourceConfiguration) -> McpToolCatalog:
+        return await self._host_on_first_use().list_tools(source)
+
+    async def call_tool(self, request: McpToolCallRequest) -> McpToolCallResult:
+        return await self._host_on_first_use().call_tool(request)
+
+    def _host_on_first_use(self) -> McpCapabilityHost:
+        if self._host is None:
+            from ..mcp_http import McpHttpCapabilityHost
+
+            self._host = McpHttpCapabilityHost(http_transport_pool=self._http_transport_pool)
+        return self._host
 
 
 __all__ = ["LocalSessionHost"]

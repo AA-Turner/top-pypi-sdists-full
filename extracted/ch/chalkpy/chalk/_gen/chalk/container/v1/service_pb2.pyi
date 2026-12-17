@@ -244,6 +244,7 @@ class ChalkContainerSpec(_message.Message):
         "host_os",
         "group_limits",
         "trace_syscalls",
+        "image_name",
     )
     class TagsEntry(_message.Message):
         __slots__ = ("key", "value")
@@ -302,6 +303,7 @@ class ChalkContainerSpec(_message.Message):
     HOST_OS_FIELD_NUMBER: _ClassVar[int]
     GROUP_LIMITS_FIELD_NUMBER: _ClassVar[int]
     TRACE_SYSCALLS_FIELD_NUMBER: _ClassVar[int]
+    IMAGE_NAME_FIELD_NUMBER: _ClassVar[int]
     name: str
     image: str
     entrypoint: _containers.RepeatedScalarFieldContainer[str]
@@ -333,6 +335,7 @@ class ChalkContainerSpec(_message.Message):
     host_os: HostOs
     group_limits: SandboxGroupLimits
     trace_syscalls: _containers.RepeatedScalarFieldContainer[str]
+    image_name: str
     def __init__(
         self,
         name: _Optional[str] = ...,
@@ -368,6 +371,7 @@ class ChalkContainerSpec(_message.Message):
         host_os: _Optional[_Union[HostOs, str]] = ...,
         group_limits: _Optional[_Union[SandboxGroupLimits, _Mapping]] = ...,
         trace_syscalls: _Optional[_Iterable[str]] = ...,
+        image_name: _Optional[str] = ...,
     ) -> None: ...
 
 class ResourceDetectionConfig(_message.Message):
@@ -1309,18 +1313,24 @@ class CreateContainerDebugTTYResponse(_message.Message):
     def __init__(self, data: _Optional[bytes] = ..., error: _Optional[str] = ..., closed: bool = ...) -> None: ...
 
 class WorkloadPrincipalIdentity(_message.Message):
-    __slots__ = ("permissions", "feature_permissions", "customer_claims")
+    __slots__ = ("permissions", "feature_permissions", "customer_claims", "creator_subject", "creator_actor_subject")
     PERMISSIONS_FIELD_NUMBER: _ClassVar[int]
     FEATURE_PERMISSIONS_FIELD_NUMBER: _ClassVar[int]
     CUSTOMER_CLAIMS_FIELD_NUMBER: _ClassVar[int]
+    CREATOR_SUBJECT_FIELD_NUMBER: _ClassVar[int]
+    CREATOR_ACTOR_SUBJECT_FIELD_NUMBER: _ClassVar[int]
     permissions: _containers.RepeatedScalarFieldContainer[_permissions_pb2.Permission]
     feature_permissions: _featurepermission_pb2.FeaturePermissions
     customer_claims: _containers.RepeatedCompositeFieldContainer[_agent_pb2.CustomClaim]
+    creator_subject: str
+    creator_actor_subject: str
     def __init__(
         self,
         permissions: _Optional[_Iterable[_Union[_permissions_pb2.Permission, str]]] = ...,
         feature_permissions: _Optional[_Union[_featurepermission_pb2.FeaturePermissions, _Mapping]] = ...,
         customer_claims: _Optional[_Iterable[_Union[_agent_pb2.CustomClaim, _Mapping]]] = ...,
+        creator_subject: _Optional[str] = ...,
+        creator_actor_subject: _Optional[str] = ...,
     ) -> None: ...
 
 class SandboxGroupLimits(_message.Message):

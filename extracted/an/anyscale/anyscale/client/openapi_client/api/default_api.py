@@ -5825,6 +5825,124 @@ class DefaultApi(object):
             _request_timeout=local_var_params.get('_request_timeout'),
             collection_formats=collection_formats)
 
+    def clear_payment_method_api_v2_billing_scripts_clear_payment_method_post(self, clear_payment_method_request, **kwargs):  # noqa: E501
+        """Clear Payment Method  # noqa: E501
+
+        Remove an organization's payment method from Anyscale and Metronome  # noqa: E501
+        This method makes a synchronous HTTP request by default. To make an
+        asynchronous HTTP request, please pass async_req=True
+        >>> thread = api.clear_payment_method_api_v2_billing_scripts_clear_payment_method_post(clear_payment_method_request, async_req=True)
+        >>> result = thread.get()
+
+        :param async_req bool: execute request asynchronously
+        :param ClearPaymentMethodRequest clear_payment_method_request: (required)
+        :param _preload_content: if False, the urllib3.HTTPResponse object will
+                                 be returned without reading/decoding response
+                                 data. Default is True.
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :return: BillingscriptresponseResponse
+                 If the method is called asynchronously,
+                 returns the request thread.
+        """
+        kwargs['_return_http_data_only'] = True
+        return self.clear_payment_method_api_v2_billing_scripts_clear_payment_method_post_with_http_info(clear_payment_method_request, **kwargs)  # noqa: E501
+
+    def clear_payment_method_api_v2_billing_scripts_clear_payment_method_post_with_http_info(self, clear_payment_method_request, **kwargs):  # noqa: E501
+        """Clear Payment Method  # noqa: E501
+
+        Remove an organization's payment method from Anyscale and Metronome  # noqa: E501
+        This method makes a synchronous HTTP request by default. To make an
+        asynchronous HTTP request, please pass async_req=True
+        >>> thread = api.clear_payment_method_api_v2_billing_scripts_clear_payment_method_post_with_http_info(clear_payment_method_request, async_req=True)
+        >>> result = thread.get()
+
+        :param async_req bool: execute request asynchronously
+        :param ClearPaymentMethodRequest clear_payment_method_request: (required)
+        :param _return_http_data_only: response data without head status code
+                                       and headers
+        :param _preload_content: if False, the urllib3.HTTPResponse object will
+                                 be returned without reading/decoding response
+                                 data. Default is True.
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :return: tuple(BillingscriptresponseResponse, status_code(int), headers(HTTPHeaderDict))
+                 If the method is called asynchronously,
+                 returns the request thread.
+        """
+
+        local_var_params = locals()
+
+        all_params = [
+            'clear_payment_method_request'
+        ]
+        all_params.extend(
+            [
+                'async_req',
+                '_return_http_data_only',
+                '_preload_content',
+                '_request_timeout'
+            ]
+        )
+
+        for key, val in six.iteritems(local_var_params['kwargs']):
+            if key not in all_params:
+                raise ApiTypeError(
+                    "Got an unexpected keyword argument '%s'"
+                    " to method clear_payment_method_api_v2_billing_scripts_clear_payment_method_post" % key
+                )
+            local_var_params[key] = val
+        del local_var_params['kwargs']
+        # verify the required parameter 'clear_payment_method_request' is set
+        if self.api_client.client_side_validation and ('clear_payment_method_request' not in local_var_params or  # noqa: E501
+                                                        local_var_params['clear_payment_method_request'] is None):  # noqa: E501
+            raise ApiValueError("Missing the required parameter `clear_payment_method_request` when calling `clear_payment_method_api_v2_billing_scripts_clear_payment_method_post`")  # noqa: E501
+
+        collection_formats = {}
+
+        path_params = {}
+
+        query_params = []
+
+        header_params = {}
+
+        form_params = []
+        local_var_files = {}
+
+        body_params = None
+        if 'clear_payment_method_request' in local_var_params:
+            body_params = local_var_params['clear_payment_method_request']
+        # HTTP header `Accept`
+        header_params['Accept'] = self.api_client.select_header_accept(
+            ['application/json'])  # noqa: E501
+
+        # HTTP header `Content-Type`
+        header_params['Content-Type'] = self.api_client.select_header_content_type(  # noqa: E501
+            ['application/json'])  # noqa: E501
+
+        # Authentication setting
+        auth_settings = []  # noqa: E501
+
+        return self.api_client.call_api(
+            '/api/v2/billing_scripts/clear_payment_method', 'POST',
+            path_params,
+            query_params,
+            header_params,
+            body=body_params,
+            post_params=form_params,
+            files=local_var_files,
+            response_type='BillingscriptresponseResponse',  # noqa: E501
+            auth_settings=auth_settings,
+            async_req=local_var_params.get('async_req'),
+            _return_http_data_only=local_var_params.get('_return_http_data_only'),  # noqa: E501
+            _preload_content=local_var_params.get('_preload_content', True),
+            _request_timeout=local_var_params.get('_request_timeout'),
+            collection_formats=collection_formats)
+
     def cli_api_v2_machines_cli_get(self, **kwargs):  # noqa: E501
         """Cli  # noqa: E501
 
@@ -21438,6 +21556,7 @@ class DefaultApi(object):
         :param str cluster_id: (required)
         :param str ray_session_name: (required)
         :param str actor_id: (required)
+        :param str x_anyscale_shadow_read: 1 marks a shadow read: the console discards the response. Shadow reads get a 204 with no body while the backend has them switched off.
         :param _preload_content: if False, the urllib3.HTTPResponse object will
                                  be returned without reading/decoding response
                                  data. Default is True.
@@ -21465,6 +21584,7 @@ class DefaultApi(object):
         :param str cluster_id: (required)
         :param str ray_session_name: (required)
         :param str actor_id: (required)
+        :param str x_anyscale_shadow_read: 1 marks a shadow read: the console discards the response. Shadow reads get a 204 with no body while the backend has them switched off.
         :param _return_http_data_only: response data without head status code
                                        and headers
         :param _preload_content: if False, the urllib3.HTTPResponse object will
@@ -21484,7 +21604,8 @@ class DefaultApi(object):
         all_params = [
             'cluster_id',
             'ray_session_name',
-            'actor_id'
+            'actor_id',
+            'x_anyscale_shadow_read'
         ]
         all_params.extend(
             [
@@ -21529,6 +21650,8 @@ class DefaultApi(object):
             query_params.append(('actor_id', local_var_params['actor_id']))  # noqa: E501
 
         header_params = {}
+        if 'x_anyscale_shadow_read' in local_var_params:
+            header_params['X-Anyscale-Shadow-Read'] = local_var_params['x_anyscale_shadow_read']  # noqa: E501
 
         form_params = []
         local_var_files = {}
@@ -21571,6 +21694,7 @@ class DefaultApi(object):
         :param str ray_session_name:
         :param int offset:
         :param int page_size:
+        :param str x_anyscale_shadow_read: 1 marks a shadow read: the console discards the response. Shadow reads get a 204 with no body while the backend has them switched off.
         :param _preload_content: if False, the urllib3.HTTPResponse object will
                                  be returned without reading/decoding response
                                  data. Default is True.
@@ -21599,6 +21723,7 @@ class DefaultApi(object):
         :param str ray_session_name:
         :param int offset:
         :param int page_size:
+        :param str x_anyscale_shadow_read: 1 marks a shadow read: the console discards the response. Shadow reads get a 204 with no body while the backend has them switched off.
         :param _return_http_data_only: response data without head status code
                                        and headers
         :param _preload_content: if False, the urllib3.HTTPResponse object will
@@ -21619,7 +21744,8 @@ class DefaultApi(object):
             'cluster_id',
             'ray_session_name',
             'offset',
-            'page_size'
+            'page_size',
+            'x_anyscale_shadow_read'
         ]
         all_params.extend(
             [
@@ -21662,6 +21788,8 @@ class DefaultApi(object):
             query_params.append(('page_size', local_var_params['page_size']))  # noqa: E501
 
         header_params = {}
+        if 'x_anyscale_shadow_read' in local_var_params:
+            header_params['X-Anyscale-Shadow-Read'] = local_var_params['x_anyscale_shadow_read']  # noqa: E501
 
         form_params = []
         local_var_files = {}
@@ -21704,6 +21832,7 @@ class DefaultApi(object):
         :param str ray_session_name:
         :param int offset:
         :param int page_size:
+        :param str x_anyscale_shadow_read: 1 marks a shadow read: the console discards the response. Shadow reads get a 204 with no body while the backend has them switched off.
         :param _preload_content: if False, the urllib3.HTTPResponse object will
                                  be returned without reading/decoding response
                                  data. Default is True.
@@ -21732,6 +21861,7 @@ class DefaultApi(object):
         :param str ray_session_name:
         :param int offset:
         :param int page_size:
+        :param str x_anyscale_shadow_read: 1 marks a shadow read: the console discards the response. Shadow reads get a 204 with no body while the backend has them switched off.
         :param _return_http_data_only: response data without head status code
                                        and headers
         :param _preload_content: if False, the urllib3.HTTPResponse object will
@@ -21752,7 +21882,8 @@ class DefaultApi(object):
             'cluster_id',
             'ray_session_name',
             'offset',
-            'page_size'
+            'page_size',
+            'x_anyscale_shadow_read'
         ]
         all_params.extend(
             [
@@ -21795,6 +21926,8 @@ class DefaultApi(object):
             query_params.append(('page_size', local_var_params['page_size']))  # noqa: E501
 
         header_params = {}
+        if 'x_anyscale_shadow_read' in local_var_params:
+            header_params['X-Anyscale-Shadow-Read'] = local_var_params['x_anyscale_shadow_read']  # noqa: E501
 
         form_params = []
         local_var_files = {}
@@ -21837,6 +21970,7 @@ class DefaultApi(object):
         :param str ray_session_name:
         :param int offset:
         :param int page_size:
+        :param str x_anyscale_shadow_read: 1 marks a shadow read: the console discards the response. Shadow reads get a 204 with no body while the backend has them switched off.
         :param _preload_content: if False, the urllib3.HTTPResponse object will
                                  be returned without reading/decoding response
                                  data. Default is True.
@@ -21865,6 +21999,7 @@ class DefaultApi(object):
         :param str ray_session_name:
         :param int offset:
         :param int page_size:
+        :param str x_anyscale_shadow_read: 1 marks a shadow read: the console discards the response. Shadow reads get a 204 with no body while the backend has them switched off.
         :param _return_http_data_only: response data without head status code
                                        and headers
         :param _preload_content: if False, the urllib3.HTTPResponse object will
@@ -21885,7 +22020,8 @@ class DefaultApi(object):
             'cluster_id',
             'ray_session_name',
             'offset',
-            'page_size'
+            'page_size',
+            'x_anyscale_shadow_read'
         ]
         all_params.extend(
             [
@@ -21928,6 +22064,8 @@ class DefaultApi(object):
             query_params.append(('page_size', local_var_params['page_size']))  # noqa: E501
 
         header_params = {}
+        if 'x_anyscale_shadow_read' in local_var_params:
+            header_params['X-Anyscale-Shadow-Read'] = local_var_params['x_anyscale_shadow_read']  # noqa: E501
 
         form_params = []
         local_var_files = {}
@@ -21970,6 +22108,7 @@ class DefaultApi(object):
         :param str ray_session_name:
         :param str node_id:
         :param str data_operator_id:
+        :param str x_anyscale_shadow_read: 1 marks a shadow read: the console discards the response. Shadow reads get a 204 with no body while the backend has them switched off.
         :param _preload_content: if False, the urllib3.HTTPResponse object will
                                  be returned without reading/decoding response
                                  data. Default is True.
@@ -21998,6 +22137,7 @@ class DefaultApi(object):
         :param str ray_session_name:
         :param str node_id:
         :param str data_operator_id:
+        :param str x_anyscale_shadow_read: 1 marks a shadow read: the console discards the response. Shadow reads get a 204 with no body while the backend has them switched off.
         :param _return_http_data_only: response data without head status code
                                        and headers
         :param _preload_content: if False, the urllib3.HTTPResponse object will
@@ -22018,7 +22158,8 @@ class DefaultApi(object):
             'cluster_id',
             'ray_session_name',
             'node_id',
-            'data_operator_id'
+            'data_operator_id',
+            'x_anyscale_shadow_read'
         ]
         all_params.extend(
             [
@@ -22057,6 +22198,8 @@ class DefaultApi(object):
             query_params.append(('data_operator_id', local_var_params['data_operator_id']))  # noqa: E501
 
         header_params = {}
+        if 'x_anyscale_shadow_read' in local_var_params:
+            header_params['X-Anyscale-Shadow-Read'] = local_var_params['x_anyscale_shadow_read']  # noqa: E501
 
         form_params = []
         local_var_files = {}
@@ -22108,6 +22251,7 @@ class DefaultApi(object):
         :param str node_id:
         :param str data_operator_id:
         :param int since_transition_timestamp_ns:
+        :param str x_anyscale_shadow_read: 1 marks a shadow read: the console discards the response. Shadow reads get a 204 with no body while the backend has them switched off.
         :param _preload_content: if False, the urllib3.HTTPResponse object will
                                  be returned without reading/decoding response
                                  data. Default is True.
@@ -22145,6 +22289,7 @@ class DefaultApi(object):
         :param str node_id:
         :param str data_operator_id:
         :param int since_transition_timestamp_ns:
+        :param str x_anyscale_shadow_read: 1 marks a shadow read: the console discards the response. Shadow reads get a 204 with no body while the backend has them switched off.
         :param _return_http_data_only: response data without head status code
                                        and headers
         :param _preload_content: if False, the urllib3.HTTPResponse object will
@@ -22174,7 +22319,8 @@ class DefaultApi(object):
             'text_hash',
             'node_id',
             'data_operator_id',
-            'since_transition_timestamp_ns'
+            'since_transition_timestamp_ns',
+            'x_anyscale_shadow_read'
         ]
         all_params.extend(
             [
@@ -22238,6 +22384,8 @@ class DefaultApi(object):
             query_params.append(('since_transition_timestamp_ns', local_var_params['since_transition_timestamp_ns']))  # noqa: E501
 
         header_params = {}
+        if 'x_anyscale_shadow_read' in local_var_params:
+            header_params['X-Anyscale-Shadow-Read'] = local_var_params['x_anyscale_shadow_read']  # noqa: E501
 
         form_params = []
         local_var_files = {}
@@ -22279,6 +22427,7 @@ class DefaultApi(object):
         :param str cluster_id: (required)
         :param str ray_session_name: (required)
         :param str actor_id: (required)
+        :param str x_anyscale_shadow_read: 1 marks a shadow read: the console discards the response. Shadow reads get a 204 with no body while the backend has them switched off.
         :param _preload_content: if False, the urllib3.HTTPResponse object will
                                  be returned without reading/decoding response
                                  data. Default is True.
@@ -22306,6 +22455,7 @@ class DefaultApi(object):
         :param str cluster_id: (required)
         :param str ray_session_name: (required)
         :param str actor_id: (required)
+        :param str x_anyscale_shadow_read: 1 marks a shadow read: the console discards the response. Shadow reads get a 204 with no body while the backend has them switched off.
         :param _return_http_data_only: response data without head status code
                                        and headers
         :param _preload_content: if False, the urllib3.HTTPResponse object will
@@ -22325,7 +22475,8 @@ class DefaultApi(object):
         all_params = [
             'cluster_id',
             'ray_session_name',
-            'actor_id'
+            'actor_id',
+            'x_anyscale_shadow_read'
         ]
         all_params.extend(
             [
@@ -22370,6 +22521,8 @@ class DefaultApi(object):
             query_params.append(('actor_id', local_var_params['actor_id']))  # noqa: E501
 
         header_params = {}
+        if 'x_anyscale_shadow_read' in local_var_params:
+            header_params['X-Anyscale-Shadow-Read'] = local_var_params['x_anyscale_shadow_read']  # noqa: E501
 
         form_params = []
         local_var_files = {}
@@ -40732,6 +40885,7 @@ class DefaultApi(object):
         :param str ray_session_name: (required)
         :param str task_id: (required)
         :param int attempt_number: (required)
+        :param str x_anyscale_shadow_read: 1 marks a shadow read: the console discards the response. Shadow reads get a 204 with no body while the backend has them switched off.
         :param _preload_content: if False, the urllib3.HTTPResponse object will
                                  be returned without reading/decoding response
                                  data. Default is True.
@@ -40760,6 +40914,7 @@ class DefaultApi(object):
         :param str ray_session_name: (required)
         :param str task_id: (required)
         :param int attempt_number: (required)
+        :param str x_anyscale_shadow_read: 1 marks a shadow read: the console discards the response. Shadow reads get a 204 with no body while the backend has them switched off.
         :param _return_http_data_only: response data without head status code
                                        and headers
         :param _preload_content: if False, the urllib3.HTTPResponse object will
@@ -40780,7 +40935,8 @@ class DefaultApi(object):
             'cluster_id',
             'ray_session_name',
             'task_id',
-            'attempt_number'
+            'attempt_number',
+            'x_anyscale_shadow_read'
         ]
         all_params.extend(
             [
@@ -40831,6 +40987,8 @@ class DefaultApi(object):
             query_params.append(('attempt_number', local_var_params['attempt_number']))  # noqa: E501
 
         header_params = {}
+        if 'x_anyscale_shadow_read' in local_var_params:
+            header_params['X-Anyscale-Shadow-Read'] = local_var_params['x_anyscale_shadow_read']  # noqa: E501
 
         form_params = []
         local_var_files = {}
@@ -40873,6 +41031,7 @@ class DefaultApi(object):
         :param str ray_session_name:
         :param int offset:
         :param int page_size:
+        :param str x_anyscale_shadow_read: 1 marks a shadow read: the console discards the response. Shadow reads get a 204 with no body while the backend has them switched off.
         :param _preload_content: if False, the urllib3.HTTPResponse object will
                                  be returned without reading/decoding response
                                  data. Default is True.
@@ -40901,6 +41060,7 @@ class DefaultApi(object):
         :param str ray_session_name:
         :param int offset:
         :param int page_size:
+        :param str x_anyscale_shadow_read: 1 marks a shadow read: the console discards the response. Shadow reads get a 204 with no body while the backend has them switched off.
         :param _return_http_data_only: response data without head status code
                                        and headers
         :param _preload_content: if False, the urllib3.HTTPResponse object will
@@ -40921,7 +41081,8 @@ class DefaultApi(object):
             'cluster_id',
             'ray_session_name',
             'offset',
-            'page_size'
+            'page_size',
+            'x_anyscale_shadow_read'
         ]
         all_params.extend(
             [
@@ -40964,6 +41125,8 @@ class DefaultApi(object):
             query_params.append(('page_size', local_var_params['page_size']))  # noqa: E501
 
         header_params = {}
+        if 'x_anyscale_shadow_read' in local_var_params:
+            header_params['X-Anyscale-Shadow-Read'] = local_var_params['x_anyscale_shadow_read']  # noqa: E501
 
         form_params = []
         local_var_files = {}
@@ -41006,6 +41169,7 @@ class DefaultApi(object):
         :param str ray_session_name:
         :param int offset:
         :param int page_size:
+        :param str x_anyscale_shadow_read: 1 marks a shadow read: the console discards the response. Shadow reads get a 204 with no body while the backend has them switched off.
         :param _preload_content: if False, the urllib3.HTTPResponse object will
                                  be returned without reading/decoding response
                                  data. Default is True.
@@ -41034,6 +41198,7 @@ class DefaultApi(object):
         :param str ray_session_name:
         :param int offset:
         :param int page_size:
+        :param str x_anyscale_shadow_read: 1 marks a shadow read: the console discards the response. Shadow reads get a 204 with no body while the backend has them switched off.
         :param _return_http_data_only: response data without head status code
                                        and headers
         :param _preload_content: if False, the urllib3.HTTPResponse object will
@@ -41054,7 +41219,8 @@ class DefaultApi(object):
             'cluster_id',
             'ray_session_name',
             'offset',
-            'page_size'
+            'page_size',
+            'x_anyscale_shadow_read'
         ]
         all_params.extend(
             [
@@ -41097,6 +41263,8 @@ class DefaultApi(object):
             query_params.append(('page_size', local_var_params['page_size']))  # noqa: E501
 
         header_params = {}
+        if 'x_anyscale_shadow_read' in local_var_params:
+            header_params['X-Anyscale-Shadow-Read'] = local_var_params['x_anyscale_shadow_read']  # noqa: E501
 
         form_params = []
         local_var_files = {}
@@ -41139,6 +41307,7 @@ class DefaultApi(object):
         :param str ray_session_name:
         :param int offset:
         :param int page_size:
+        :param str x_anyscale_shadow_read: 1 marks a shadow read: the console discards the response. Shadow reads get a 204 with no body while the backend has them switched off.
         :param _preload_content: if False, the urllib3.HTTPResponse object will
                                  be returned without reading/decoding response
                                  data. Default is True.
@@ -41167,6 +41336,7 @@ class DefaultApi(object):
         :param str ray_session_name:
         :param int offset:
         :param int page_size:
+        :param str x_anyscale_shadow_read: 1 marks a shadow read: the console discards the response. Shadow reads get a 204 with no body while the backend has them switched off.
         :param _return_http_data_only: response data without head status code
                                        and headers
         :param _preload_content: if False, the urllib3.HTTPResponse object will
@@ -41187,7 +41357,8 @@ class DefaultApi(object):
             'cluster_id',
             'ray_session_name',
             'offset',
-            'page_size'
+            'page_size',
+            'x_anyscale_shadow_read'
         ]
         all_params.extend(
             [
@@ -41230,6 +41401,8 @@ class DefaultApi(object):
             query_params.append(('page_size', local_var_params['page_size']))  # noqa: E501
 
         header_params = {}
+        if 'x_anyscale_shadow_read' in local_var_params:
+            header_params['X-Anyscale-Shadow-Read'] = local_var_params['x_anyscale_shadow_read']  # noqa: E501
 
         form_params = []
         local_var_files = {}
@@ -41271,6 +41444,7 @@ class DefaultApi(object):
         :param str cluster_id: (required)
         :param str ray_session_name: (required)
         :param str task_id: (required)
+        :param str x_anyscale_shadow_read: 1 marks a shadow read: the console discards the response. Shadow reads get a 204 with no body while the backend has them switched off.
         :param _preload_content: if False, the urllib3.HTTPResponse object will
                                  be returned without reading/decoding response
                                  data. Default is True.
@@ -41298,6 +41472,7 @@ class DefaultApi(object):
         :param str cluster_id: (required)
         :param str ray_session_name: (required)
         :param str task_id: (required)
+        :param str x_anyscale_shadow_read: 1 marks a shadow read: the console discards the response. Shadow reads get a 204 with no body while the backend has them switched off.
         :param _return_http_data_only: response data without head status code
                                        and headers
         :param _preload_content: if False, the urllib3.HTTPResponse object will
@@ -41317,7 +41492,8 @@ class DefaultApi(object):
         all_params = [
             'cluster_id',
             'ray_session_name',
-            'task_id'
+            'task_id',
+            'x_anyscale_shadow_read'
         ]
         all_params.extend(
             [
@@ -41362,6 +41538,8 @@ class DefaultApi(object):
             query_params.append(('task_id', local_var_params['task_id']))  # noqa: E501
 
         header_params = {}
+        if 'x_anyscale_shadow_read' in local_var_params:
+            header_params['X-Anyscale-Shadow-Read'] = local_var_params['x_anyscale_shadow_read']  # noqa: E501
 
         form_params = []
         local_var_files = {}
@@ -41406,6 +41584,7 @@ class DefaultApi(object):
         :param bool latest_attempt_only:
         :param str node_id:
         :param str actor_id:
+        :param str x_anyscale_shadow_read: 1 marks a shadow read: the console discards the response. Shadow reads get a 204 with no body while the backend has them switched off.
         :param _preload_content: if False, the urllib3.HTTPResponse object will
                                  be returned without reading/decoding response
                                  data. Default is True.
@@ -41436,6 +41615,7 @@ class DefaultApi(object):
         :param bool latest_attempt_only:
         :param str node_id:
         :param str actor_id:
+        :param str x_anyscale_shadow_read: 1 marks a shadow read: the console discards the response. Shadow reads get a 204 with no body while the backend has them switched off.
         :param _return_http_data_only: response data without head status code
                                        and headers
         :param _preload_content: if False, the urllib3.HTTPResponse object will
@@ -41458,7 +41638,8 @@ class DefaultApi(object):
             'data_operator_id',
             'latest_attempt_only',
             'node_id',
-            'actor_id'
+            'actor_id',
+            'x_anyscale_shadow_read'
         ]
         all_params.extend(
             [
@@ -41501,6 +41682,8 @@ class DefaultApi(object):
             query_params.append(('actor_id', local_var_params['actor_id']))  # noqa: E501
 
         header_params = {}
+        if 'x_anyscale_shadow_read' in local_var_params:
+            header_params['X-Anyscale-Shadow-Read'] = local_var_params['x_anyscale_shadow_read']  # noqa: E501
 
         form_params = []
         local_var_files = {}
@@ -41557,6 +41740,7 @@ class DefaultApi(object):
         :param bool latest_attempt_only:
         :param str node_id:
         :param str actor_id:
+        :param str x_anyscale_shadow_read: 1 marks a shadow read: the console discards the response. Shadow reads get a 204 with no body while the backend has them switched off.
         :param _preload_content: if False, the urllib3.HTTPResponse object will
                                  be returned without reading/decoding response
                                  data. Default is True.
@@ -41599,6 +41783,7 @@ class DefaultApi(object):
         :param bool latest_attempt_only:
         :param str node_id:
         :param str actor_id:
+        :param str x_anyscale_shadow_read: 1 marks a shadow read: the console discards the response. Shadow reads get a 204 with no body while the backend has them switched off.
         :param _return_http_data_only: response data without head status code
                                        and headers
         :param _preload_content: if False, the urllib3.HTTPResponse object will
@@ -41633,7 +41818,8 @@ class DefaultApi(object):
             'data_operator_id',
             'latest_attempt_only',
             'node_id',
-            'actor_id'
+            'actor_id',
+            'x_anyscale_shadow_read'
         ]
         all_params.extend(
             [
@@ -41705,6 +41891,8 @@ class DefaultApi(object):
             query_params.append(('actor_id', local_var_params['actor_id']))  # noqa: E501
 
         header_params = {}
+        if 'x_anyscale_shadow_read' in local_var_params:
+            header_params['X-Anyscale-Shadow-Read'] = local_var_params['x_anyscale_shadow_read']  # noqa: E501
 
         form_params = []
         local_var_files = {}
@@ -43507,7 +43695,7 @@ class DefaultApi(object):
     def get_workload_manifest_api_v2_kuberay_workloads_production_job_id_manifest_get(self, production_job_id, **kwargs):  # noqa: E501
         """Get Workload Manifest  # noqa: E501
 
-        Get a KubeRay workload's CR manifest as YAML, for display. Accepts a job id or the id of a service version's job. `SUBMITTED` returns the CR as last recorded at submission: for a platform service, after its per-version transform and before the control plane's render; for a cluster-submitted one, as admitted. Returned as stored, except that when jobs UI secret masking is enabled, env var values that look like secrets are masked (in container `env` and in the `env_vars` of serveConfigV2 or runtimeEnvYAML) and the last-applied-configuration annotations are omitted. 404 when the workload has no stored manifest.  # noqa: E501
+        Get a KubeRay workload's CR manifest as YAML, for display. Accepts a job id or the id of a service version's job. `SUBMITTED` returns the CR as last recorded at submission: for a platform service, after its per-version transform and before the control plane's render; for a cluster-submitted one, as admitted. Returned as stored, except that when jobs UI secret masking is enabled, env var values that look like secrets are masked (in container `env` and in the `env_vars` of serveConfigV2 or runtimeEnvYAML), annotation and label values that look like secrets are masked, and the last-applied-configuration annotations are omitted. 404 when the workload has no stored manifest.  # noqa: E501
         This method makes a synchronous HTTP request by default. To make an
         asynchronous HTTP request, please pass async_req=True
         >>> thread = api.get_workload_manifest_api_v2_kuberay_workloads_production_job_id_manifest_get(production_job_id, async_req=True)
@@ -43533,7 +43721,7 @@ class DefaultApi(object):
     def get_workload_manifest_api_v2_kuberay_workloads_production_job_id_manifest_get_with_http_info(self, production_job_id, **kwargs):  # noqa: E501
         """Get Workload Manifest  # noqa: E501
 
-        Get a KubeRay workload's CR manifest as YAML, for display. Accepts a job id or the id of a service version's job. `SUBMITTED` returns the CR as last recorded at submission: for a platform service, after its per-version transform and before the control plane's render; for a cluster-submitted one, as admitted. Returned as stored, except that when jobs UI secret masking is enabled, env var values that look like secrets are masked (in container `env` and in the `env_vars` of serveConfigV2 or runtimeEnvYAML) and the last-applied-configuration annotations are omitted. 404 when the workload has no stored manifest.  # noqa: E501
+        Get a KubeRay workload's CR manifest as YAML, for display. Accepts a job id or the id of a service version's job. `SUBMITTED` returns the CR as last recorded at submission: for a platform service, after its per-version transform and before the control plane's render; for a cluster-submitted one, as admitted. Returned as stored, except that when jobs UI secret masking is enabled, env var values that look like secrets are masked (in container `env` and in the `env_vars` of serveConfigV2 or runtimeEnvYAML), annotation and label values that look like secrets are masked, and the last-applied-configuration annotations are omitted. 404 when the workload has no stored manifest.  # noqa: E501
         This method makes a synchronous HTTP request by default. To make an
         asynchronous HTTP request, please pass async_req=True
         >>> thread = api.get_workload_manifest_api_v2_kuberay_workloads_production_job_id_manifest_get_with_http_info(production_job_id, async_req=True)
@@ -45986,6 +46174,7 @@ class DefaultApi(object):
         :param str cluster_id: (required)
         :param str ray_session_name: (required)
         :param str actor_id: (required)
+        :param str x_anyscale_shadow_read: 1 marks a shadow read: the console discards the response. Shadow reads get a 204 with no body while the backend has them switched off.
         :param _preload_content: if False, the urllib3.HTTPResponse object will
                                  be returned without reading/decoding response
                                  data. Default is True.
@@ -46013,6 +46202,7 @@ class DefaultApi(object):
         :param str cluster_id: (required)
         :param str ray_session_name: (required)
         :param str actor_id: (required)
+        :param str x_anyscale_shadow_read: 1 marks a shadow read: the console discards the response. Shadow reads get a 204 with no body while the backend has them switched off.
         :param _return_http_data_only: response data without head status code
                                        and headers
         :param _preload_content: if False, the urllib3.HTTPResponse object will
@@ -46032,7 +46222,8 @@ class DefaultApi(object):
         all_params = [
             'cluster_id',
             'ray_session_name',
-            'actor_id'
+            'actor_id',
+            'x_anyscale_shadow_read'
         ]
         all_params.extend(
             [
@@ -46077,6 +46268,8 @@ class DefaultApi(object):
             query_params.append(('actor_id', local_var_params['actor_id']))  # noqa: E501
 
         header_params = {}
+        if 'x_anyscale_shadow_read' in local_var_params:
+            header_params['X-Anyscale-Shadow-Read'] = local_var_params['x_anyscale_shadow_read']  # noqa: E501
 
         form_params = []
         local_var_files = {}
@@ -53454,6 +53647,7 @@ class DefaultApi(object):
 
         :param async_req bool: execute request asynchronously
         :param str cluster_id: (required)
+        :param str x_anyscale_shadow_read: 1 marks a shadow read: the console discards the response. Shadow reads get a 204 with no body while the backend has them switched off.
         :param _preload_content: if False, the urllib3.HTTPResponse object will
                                  be returned without reading/decoding response
                                  data. Default is True.
@@ -53479,6 +53673,7 @@ class DefaultApi(object):
 
         :param async_req bool: execute request asynchronously
         :param str cluster_id: (required)
+        :param str x_anyscale_shadow_read: 1 marks a shadow read: the console discards the response. Shadow reads get a 204 with no body while the backend has them switched off.
         :param _return_http_data_only: response data without head status code
                                        and headers
         :param _preload_content: if False, the urllib3.HTTPResponse object will
@@ -53496,7 +53691,8 @@ class DefaultApi(object):
         local_var_params = locals()
 
         all_params = [
-            'cluster_id'
+            'cluster_id',
+            'x_anyscale_shadow_read'
         ]
         all_params.extend(
             [
@@ -53529,6 +53725,8 @@ class DefaultApi(object):
             query_params.append(('cluster_id', local_var_params['cluster_id']))  # noqa: E501
 
         header_params = {}
+        if 'x_anyscale_shadow_read' in local_var_params:
+            header_params['X-Anyscale-Shadow-Read'] = local_var_params['x_anyscale_shadow_read']  # noqa: E501
 
         form_params = []
         local_var_files = {}
@@ -55378,6 +55576,7 @@ class DefaultApi(object):
         :param str task_id: (required)
         :param int offset:
         :param int page_size:
+        :param str x_anyscale_shadow_read: 1 marks a shadow read: the console discards the response. Shadow reads get a 204 with no body while the backend has them switched off.
         :param _preload_content: if False, the urllib3.HTTPResponse object will
                                  be returned without reading/decoding response
                                  data. Default is True.
@@ -55407,6 +55606,7 @@ class DefaultApi(object):
         :param str task_id: (required)
         :param int offset:
         :param int page_size:
+        :param str x_anyscale_shadow_read: 1 marks a shadow read: the console discards the response. Shadow reads get a 204 with no body while the backend has them switched off.
         :param _return_http_data_only: response data without head status code
                                        and headers
         :param _preload_content: if False, the urllib3.HTTPResponse object will
@@ -55428,7 +55628,8 @@ class DefaultApi(object):
             'ray_session_name',
             'task_id',
             'offset',
-            'page_size'
+            'page_size',
+            'x_anyscale_shadow_read'
         ]
         all_params.extend(
             [
@@ -55481,6 +55682,8 @@ class DefaultApi(object):
             query_params.append(('page_size', local_var_params['page_size']))  # noqa: E501
 
         header_params = {}
+        if 'x_anyscale_shadow_read' in local_var_params:
+            header_params['X-Anyscale-Shadow-Read'] = local_var_params['x_anyscale_shadow_read']  # noqa: E501
 
         form_params = []
         local_var_files = {}
@@ -71026,6 +71229,143 @@ class DefaultApi(object):
             post_params=form_params,
             files=local_var_files,
             response_type='object',  # noqa: E501
+            auth_settings=auth_settings,
+            async_req=local_var_params.get('async_req'),
+            _return_http_data_only=local_var_params.get('_return_http_data_only'),  # noqa: E501
+            _preload_content=local_var_params.get('_preload_content', True),
+            _request_timeout=local_var_params.get('_request_timeout'),
+            collection_formats=collection_formats)
+
+    def update_cloud_resource_namespace_api_v2_clouds_cloud_id_update_resource_namespace_put(self, cloud_id, cloud_resource_name, namespace, **kwargs):  # noqa: E501
+        """Update Cloud Resource Namespace  # noqa: E501
+
+        Adds the namespace to the cloud resource's allowed namespaces, or removes it when `remove` is true. The connector's own namespace is always allowed and cannot be removed.  # noqa: E501
+        This method makes a synchronous HTTP request by default. To make an
+        asynchronous HTTP request, please pass async_req=True
+        >>> thread = api.update_cloud_resource_namespace_api_v2_clouds_cloud_id_update_resource_namespace_put(cloud_id, cloud_resource_name, namespace, async_req=True)
+        >>> result = thread.get()
+
+        :param async_req bool: execute request asynchronously
+        :param str cloud_id: (required)
+        :param str cloud_resource_name: (required)
+        :param str namespace: (required)
+        :param bool remove:
+        :param _preload_content: if False, the urllib3.HTTPResponse object will
+                                 be returned without reading/decoding response
+                                 data. Default is True.
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :return: None
+                 If the method is called asynchronously,
+                 returns the request thread.
+        """
+        kwargs['_return_http_data_only'] = True
+        return self.update_cloud_resource_namespace_api_v2_clouds_cloud_id_update_resource_namespace_put_with_http_info(cloud_id, cloud_resource_name, namespace, **kwargs)  # noqa: E501
+
+    def update_cloud_resource_namespace_api_v2_clouds_cloud_id_update_resource_namespace_put_with_http_info(self, cloud_id, cloud_resource_name, namespace, **kwargs):  # noqa: E501
+        """Update Cloud Resource Namespace  # noqa: E501
+
+        Adds the namespace to the cloud resource's allowed namespaces, or removes it when `remove` is true. The connector's own namespace is always allowed and cannot be removed.  # noqa: E501
+        This method makes a synchronous HTTP request by default. To make an
+        asynchronous HTTP request, please pass async_req=True
+        >>> thread = api.update_cloud_resource_namespace_api_v2_clouds_cloud_id_update_resource_namespace_put_with_http_info(cloud_id, cloud_resource_name, namespace, async_req=True)
+        >>> result = thread.get()
+
+        :param async_req bool: execute request asynchronously
+        :param str cloud_id: (required)
+        :param str cloud_resource_name: (required)
+        :param str namespace: (required)
+        :param bool remove:
+        :param _return_http_data_only: response data without head status code
+                                       and headers
+        :param _preload_content: if False, the urllib3.HTTPResponse object will
+                                 be returned without reading/decoding response
+                                 data. Default is True.
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :return: None
+                 If the method is called asynchronously,
+                 returns the request thread.
+        """
+
+        local_var_params = locals()
+
+        all_params = [
+            'cloud_id',
+            'cloud_resource_name',
+            'namespace',
+            'remove'
+        ]
+        all_params.extend(
+            [
+                'async_req',
+                '_return_http_data_only',
+                '_preload_content',
+                '_request_timeout'
+            ]
+        )
+
+        for key, val in six.iteritems(local_var_params['kwargs']):
+            if key not in all_params:
+                raise ApiTypeError(
+                    "Got an unexpected keyword argument '%s'"
+                    " to method update_cloud_resource_namespace_api_v2_clouds_cloud_id_update_resource_namespace_put" % key
+                )
+            local_var_params[key] = val
+        del local_var_params['kwargs']
+        # verify the required parameter 'cloud_id' is set
+        if self.api_client.client_side_validation and ('cloud_id' not in local_var_params or  # noqa: E501
+                                                        local_var_params['cloud_id'] is None):  # noqa: E501
+            raise ApiValueError("Missing the required parameter `cloud_id` when calling `update_cloud_resource_namespace_api_v2_clouds_cloud_id_update_resource_namespace_put`")  # noqa: E501
+        # verify the required parameter 'cloud_resource_name' is set
+        if self.api_client.client_side_validation and ('cloud_resource_name' not in local_var_params or  # noqa: E501
+                                                        local_var_params['cloud_resource_name'] is None):  # noqa: E501
+            raise ApiValueError("Missing the required parameter `cloud_resource_name` when calling `update_cloud_resource_namespace_api_v2_clouds_cloud_id_update_resource_namespace_put`")  # noqa: E501
+        # verify the required parameter 'namespace' is set
+        if self.api_client.client_side_validation and ('namespace' not in local_var_params or  # noqa: E501
+                                                        local_var_params['namespace'] is None):  # noqa: E501
+            raise ApiValueError("Missing the required parameter `namespace` when calling `update_cloud_resource_namespace_api_v2_clouds_cloud_id_update_resource_namespace_put`")  # noqa: E501
+
+        collection_formats = {}
+
+        path_params = {}
+        if 'cloud_id' in local_var_params:
+            path_params['cloud_id'] = local_var_params['cloud_id']  # noqa: E501
+
+        query_params = []
+        if 'cloud_resource_name' in local_var_params and local_var_params['cloud_resource_name'] is not None:  # noqa: E501
+            query_params.append(('cloud_resource_name', local_var_params['cloud_resource_name']))  # noqa: E501
+        if 'namespace' in local_var_params and local_var_params['namespace'] is not None:  # noqa: E501
+            query_params.append(('namespace', local_var_params['namespace']))  # noqa: E501
+        if 'remove' in local_var_params and local_var_params['remove'] is not None:  # noqa: E501
+            query_params.append(('remove', local_var_params['remove']))  # noqa: E501
+
+        header_params = {}
+
+        form_params = []
+        local_var_files = {}
+
+        body_params = None
+        # HTTP header `Accept`
+        header_params['Accept'] = self.api_client.select_header_accept(
+            ['application/json'])  # noqa: E501
+
+        # Authentication setting
+        auth_settings = []  # noqa: E501
+
+        return self.api_client.call_api(
+            '/api/v2/clouds/{cloud_id}/update_resource_namespace', 'PUT',
+            path_params,
+            query_params,
+            header_params,
+            body=body_params,
+            post_params=form_params,
+            files=local_var_files,
+            response_type=None,  # noqa: E501
             auth_settings=auth_settings,
             async_req=local_var_params.get('async_req'),
             _return_http_data_only=local_var_params.get('_return_http_data_only'),  # noqa: E501

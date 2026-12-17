@@ -283,11 +283,27 @@ class Request(webob.BaseRequest):
         if self.query_string:
             attributes["url.query"] = self._reportable_query_string
 
+        attributes["http.request.method"] = self.get_otel_method()
         # http.request.method_original is conditionally required if the method is not one of the known methods
         if self.method not in self._OTEL_KNOWN_METHODS:
-            attributes["http.request.method"] = "_OTHER"
             attributes["http.request.method_original"] = self.method
-        else:
-            attributes["http.request.method"] = self.method
 
         return attributes
+
+    def get_otel_method(self) -> str:
+        """
+        Returns the request method for the OpenTelemetry `http.request.method`
+        attribute. Methods not known to the instrumentation are reported as `_OTHER`.
+        """
+        return self.method if self.method in self._OTEL_KNOWN_METHODS else "_OTHER"
+
+    def get_network_protocol_version(self) -> str | None:
+        """
+        Returns the HTTP version for the OpenTelemetry `network.protocol.version`
+        attribute (e.g. "HTTP/1.1" -> "1.1"), or None if it isn't available.
+        """
+        server_protocol = self.environ.get("SERVER_PROTOCOL")
+        if not server_protocol:
+            return None
+        _, sep, version = server_protocol.partition("/")
+        return version if sep and version else None

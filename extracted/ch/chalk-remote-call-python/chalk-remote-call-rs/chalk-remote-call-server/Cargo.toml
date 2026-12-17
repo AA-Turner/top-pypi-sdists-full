@@ -1,54 +1,61 @@
 [package]
+edition = "2021"
 name = "chalk-remote-call-server"
 version = "0.1.0"
-edition = "2021"
 
 [lib]
-name = "_native"
 crate-type = ["cdylib"]
+name = "_native"
 
 [features]
 default = ["extension-module"]
 extension-module = ["pyo3/extension-module"]
 
 [build-dependencies]
-pyo3-build-config = { version = "0.29", features = ["resolve-config"] }
+pyo3-build-config = { version = "0.26", features = ["resolve-config"] }
 
 [dependencies]
+arrow = { version = "57", default-features = false, features = ["ipc"] }
+base64 = "0.22"
+bytes = "1"
 chalk-remote-call-proto = { path = "../chalk-remote-call-proto" }
-redis = { version = "1.0.2", features = ["aio", "tokio-comp", "streams", "connection-manager"] }
-pyo3 = { version = "0.29" }
-tonic = { version = "0.12", features = ["tls", "tls-native-roots"] }
-tonic-health = "0.12"
-tonic-reflection = "0.12"
+dashmap = "6"
+futures-util = "0.3"
 prost = "0.13"
 prost-types = "0.13"
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "signal", "time", "fs"] }
+pyo3 = { version = "0.26" }
+redis = { version = "1.0.2", features = [
+  "aio",
+  "connection-manager",
+  "streams",
+  "tokio-comp",
+] }
+serde_json = "1"
+tokio = { version = "1", features = [
+  "fs",
+  "macros",
+  "rt-multi-thread",
+  "signal",
+  "sync",
+  "time",
+] }
 tokio-stream = "0.1"
-arrow = { version = "54", default-features = false, features = ["ipc"] }
+tonic = { version = "0.12", features = ["tls", "tls-native-roots"] }
+tonic-health = "0.12"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
-bytes = "1"
-base64 = "0.22"
-serde_json = "1"
 uuid = { version = "1", features = ["v4"] }
-dashmap = "5"
-futures-util = "0.3"
 
-# Linux-only: the self-consumer (chalk-queue) and its metrics pipeline
-# (chalk_metrics / chalk_statsd) run only on the Linux scaling-group pods. These
-# chalk-private git deps don't build off-Linux — chalk_metrics pulls rdkafka
-# whose `sasl` feature requires cyrus-sasl (no Windows support), and chalk-protos
-# needs protoc — so gating them to Linux keeps the gRPC server/client wheel
-# installable on macOS/Windows (where chalkcompute consumes it). Pinned to a
-# chalk-private commit, mirroring how chalkcompute_remote_client depends on
-# chalk_remote_call_client. chalk-queue declares `redis = "1.0.2"`; with no
-# `[patch.crates-io]` here it builds against vanilla crates.io redis (it only
-# uses standard APIs). Metrics and StatsD share a revision so their client types agree.
+# Queue consumption and metrics run on Linux scaling-group pods. Their native
+# dependencies require SASL and protoc, so desktop builds keep them target-gated.
 [target.'cfg(target_os = "linux")'.dependencies]
-chalk-queue = { git = "https://github.com/chalk-ai/chalk-private.git", rev = "31fb37c162671d3a838a7c33e717a0a425466790" }
-chalk_metrics = { git = "https://github.com/chalk-ai/chalk-private.git", rev = "a0f8932ec10d3b8340af3e98cf63b800d60b4926" }
-chalk_statsd = { git = "https://github.com/chalk-ai/chalk-private.git", rev = "a0f8932ec10d3b8340af3e98cf63b800d60b4926" }
+chalk-queue = { git = "https://github.com/chalk-ai/chalk-private.git", rev = "7403513f18ae74f3124f5f0e9e1f306743f4e6f7" }
+chalk_metrics = { git = "https://github.com/chalk-ai/chalk-private.git", rev = "7403513f18ae74f3124f5f0e9e1f306743f4e6f7" }
+chalk_statsd = { git = "https://github.com/chalk-ai/chalk-private.git", rev = "7403513f18ae74f3124f5f0e9e1f306743f4e6f7" }
+hyper-util = { workspace = true, features = ["tokio"] }
+rustls-native-certs = "0.8.4"
+tokio-rustls = "0.26.6"
+tower = { workspace = true, features = ["util"] }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 async-trait = "0.1"

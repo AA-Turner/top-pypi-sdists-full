@@ -112,7 +112,6 @@ Watcher = Optional  # A Watcher is a type that will watch config changes.
 
 
 class module(Namespace):
-    server_environment: str | None = None
     init_lock: threading.Lock = threading.Lock()
     sampling_cfg: Watcher[SamplerConfig] = None
     exclusions: Watcher[Exclusions] = None
@@ -128,6 +127,7 @@ class module(Namespace):
     assess_enabled: bool = False
     assess_tags = ""
     observe_enabled: bool = False
+    profile_enabled: bool = False
     protect_enabled: bool = False
     shield_enabled: bool = False
     shield_permission_reporter: PermissionReporter | None = None
@@ -249,7 +249,7 @@ def add_config_watchers(config: AgentConfig) -> None:
     config.add_watcher(set_modes)
     config.add_watcher(set_exclusions)
     config.add_watcher(set_data_masking)
-    config.add_watcher(set_server_environment_and_sampler)
+    config.add_watcher(set_sampling)
     config.add_watcher(
         lambda cfg: agent_lib.initialize(cfg) if cfg["protect.enable"] else None
     )
@@ -261,6 +261,7 @@ def initialize_libraries(
     analyze_libraries: bool,
     enable_shields: bool,
     preinstrument: bool,
+    shield_definitions_file: str | None = None,
 ):
     """
     Read libraries from the application
@@ -273,6 +274,7 @@ def initialize_libraries(
             fireball_client,
             analyze_libraries=analyze_libraries,
             enable_shields=enable_shields,
+            shield_definitions_file=shield_definitions_file,
             path_finder=path_finder,
         ).start()
 
@@ -308,10 +310,6 @@ def is_initialized() -> bool:
 
 def get_settings():
     return module.settings
-
-
-def get_server_environment():
-    return module.server_environment
 
 
 def _get_app_name(config: Mapping, app_name):
@@ -364,6 +362,7 @@ def set_modes(config: Mapping):
     module.assess_enabled = config["assess.enable"]
     module.protect_enabled = config["protect.enable"]
     module.observe_enabled = config["observe.enable"]
+    module.profile_enabled = config["profile.enable"]
     module.shield_enabled = config["shield.enable"]
 
 
@@ -395,9 +394,7 @@ def set_application_name(name: str | None):
     module.app_name = name
 
 
-def set_server_environment_and_sampler(config):
-    module.server_environment = config.get("server.environment")
-
+def set_sampling(config):
     update_sampler_config(config)
 
 
@@ -550,6 +547,9 @@ def initialize():
             analyze_libraries=analyze_libraries,
             enable_shields=shield_enabled,
             preinstrument=preinstrument,
+            shield_definitions_file=module.settings.config[
+                "shield.test_definitions_file"
+            ],
         )
 
         if module.settings.config["reporting.contrast.enable"]:

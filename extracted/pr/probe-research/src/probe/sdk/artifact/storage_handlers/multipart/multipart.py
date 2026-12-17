@@ -19,6 +19,13 @@ from ....delivery.transport.deadlines import deadline_scope, fresh_deadline_scop
 from probe.sdk.artifact.storage_handlers.multipart.doors import _Busy, _abort, _create, _fields, _finish, _status
 from probe.sdk.artifact.storage_handlers.multipart import parts  # parts._send_parts: one binding for tests to patch
 from probe.sdk.artifact.storage_handlers.multipart.parts import _hash_in_background, _hash_staged
+from probe.sdk.artifact.storage_handlers.multipart.repoint import (
+    HOLDS_EVERY_BYTE,
+    HOME_COPY_KEY,
+    MUST_MATCH_KEY,
+    describe_unsendable,
+    get_server_state,
+)
 from probe.sdk.artifact.storage_handlers.multipart.queue import failed_dir, find_newer_version, pending, still_uploading
 from probe.sdk.artifact.storage_handlers.multipart.staging import (
     StagedChanged, _check_staged, _identity, _private, get_staged_identity, get_ttl_start, release_staged)
@@ -120,12 +127,17 @@ def over_threshold(path: str) -> bool:
 
 def on_dead_letter(journal: Any, client_for: Callable[[Any], Any], op: dict) -> None:
     """A multipart op that will never finish: abort the server's upload (parts go now,
-    not at its 24 h sweep) and delete the staged copy. Best-effort; never raises."""
+    not at its 24 h sweep) and delete the staged copy. Best-effort; never raises. A home copy's upload is aborted only
+    when the server says it lacks bytes: one verifying or verified holds the file, whatever the copy's own state says
+    (review of #7334); an unanswered read leaves it to the server's sweep."""
     state = op.get("multipart") or {}
     upload = op.get("upload") or {}
     if state.get("upload_id") and state.get("state") not in ("verified", "have"):
         try:
-            _abort(client_for(op.get("context")), upload, state["upload_id"])
+            client = client_for(op.get("context"))
+            is_whole = isinstance(state.get(HOME_COPY_KEY), dict) and get_server_state(client, op) in HOLDS_EVERY_BYTE
+            if not is_whole:
+                _abort(client, upload, state["upload_id"])
         except Exception:  # noqa: BLE001 -- the server sweeps an idle upload anyway
             pass
     release_staged(state)
@@ -237,16 +249,34 @@ def _finish_rebase(client: Any, op: dict, save: Callable[[], None], *, can_abort
     upload, state = _fields(op)
     old = state["rebase_from"]
     old_id = old.get("upload_id")
+    if old.get(MUST_MATCH_KEY) and old.get("blob") != upload["blob"]:
+        # A home copy's file on the machine that took it (`resume_from_source`): other bytes than were logged.
+        why = f"its bytes there are not the ones logged (sha256 {upload['blob']}, logged {old.get('blob')})"
+        # Its reference row names the bytes the run logged, as a node's changed file's does: never these, which it
+        # never logged (cluster repro rewrite1 on #7334).
+        upload["blob"] = old.get("blob")
+        save()
+        raise errors.ValidationError(describe_unsendable(op, why), status=422)
     is_refused_again = bool(old.get("server_reason")) and old.get("blob") == upload["blob"]
     if is_refused_again and not state.get(KEPT_ACROSS_CHANGE_KEY):
         # The bytes are the ones the server refused: not a local change, so it ends as it did before E3.
         raise errors.ValidationError(f"the server failed this upload ({old['server_reason']})", status=422)
     state.pop("changed_since", None)  # the newest bytes are hashed: a later change starts a fresh give-up clock
     if old_id and old.get("blob") == upload["blob"] and not is_refused_again:
-        kept = (_status(client, upload, old_id) or {}).get("state")
-        if kept in ("uploading", "verifying"):
-            # Not a restart after all (E4): `start_rebase`'s count is taken back.
-            state.update(state=kept, rebases=max(0, int(state.get("rebases") or 0) - 1))
+        found = _status(client, upload, old_id) or {}
+        kept = found.get("state")
+        if old.get(MUST_MATCH_KEY) and kept in ("failed", "aborted"):
+            # A home copy's upload the server ended: started again only as its node would (`_RESTARTABLE`, its cap),
+            # never past `artifact_deleted` (Devin on #7334).
+            reason, restarts = found.get("failure_reason"), int(state.get("restarts") or 0)
+            if reason not in _RESTARTABLE or restarts >= _MAX_RESTARTS:
+                raise errors.ValidationError(f"the server {kept} this upload ({reason or 'no reason'})", status=422)
+            state["restarts"] = restarts + 1
+        # A home copy's upload its node saw through before it died is done: these bytes, already stored.
+        if kept in ("uploading", "verifying") or (kept == "verified" and old.get(MUST_MATCH_KEY)):
+            # Not a restart after all (E4): `start_rebase`'s count is taken back (a home copy's took none).
+            rebases = int(state.get("rebases") or 0) - (0 if old.get(MUST_MATCH_KEY) else 1)
+            state.update(state=kept, rebases=max(0, rebases))
             state[KEPT_ACROSS_CHANGE_KEY] = True
             state.pop("rebase_from")
             save()

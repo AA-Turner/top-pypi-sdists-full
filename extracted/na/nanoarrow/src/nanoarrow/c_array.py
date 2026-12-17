@@ -15,8 +15,11 @@
 # specific language governing permissions and limitations
 # under the License.
 
-from typing import Any, Iterable, Literal, Tuple, Union
+from collections.abc import Iterable
+from itertools import repeat
+from typing import Any, Literal, Optional, Tuple
 
+from nanoarrow import _types
 from nanoarrow._array import CArray, CArrayBuilder, CArrayView, CDeviceArray
 from nanoarrow._buffer import CBuffer, CBufferBuilder, NoneAwareWrapperIterator
 from nanoarrow._device import DEVICE_CPU, Device
@@ -25,8 +28,6 @@ from nanoarrow._utils import obj_is_buffer, obj_is_capsule
 from nanoarrow.c_buffer import c_buffer
 from nanoarrow.c_schema import c_schema, c_schema_view
 from nanoarrow.extension import resolve_extension
-
-from nanoarrow import _types
 
 
 def c_array(obj, schema=None) -> CArray:
@@ -201,9 +202,9 @@ def c_array_from_buffers(
     null_count: int = -1,
     offset: int = 0,
     children: Iterable[Any] = (),
-    validation_level: Literal[None, "full", "default", "minimal", "none"] = None,
+    validation_level: Optional[Literal["full", "default", "minimal", "none"]] = None,
     move: bool = False,
-    device: Union[Device, None] = None,
+    device: Optional[Device] = None,
 ) -> CArray:
     """Create an ArrowArray wrapper from components
 
@@ -512,6 +513,15 @@ class ArrayFromIterableBuilder(ArrayBuilder):
 
         self._append_impl = getattr(self, method_name)
 
+        # Some types accept Python objects (e.g., datetime.date) that must be
+        # converted to their storage integer before being appended. Integers
+        # and None are passed through unchanged.
+        converter_name = _ARRAY_BUILDER_FROM_ITERABLE_CONVERTER.get(type_id)
+        if converter_name is not None:
+            convert = getattr(self, converter_name)
+            append = self._append_impl
+            self._append_impl = lambda obj: append(convert(obj))
+
     def start_building(self) -> None:
         self._c_builder.start_appending()
 
@@ -523,6 +533,45 @@ class ArrayFromIterableBuilder(ArrayBuilder):
 
     def _append_bytes(self, obj: Iterable) -> None:
         self._c_builder.append_bytes(obj)
+
+    def _append_fixed_size_lists(self, obj: Iterable) -> None:
+        size = self._schema_view.fixed_size
+        child_schema = self._schema.child(0)
+        child_nullable = c_schema_view(child_schema).nullable
+        validity = bytearray()
+
+        def child_values():
+            for row in obj:
+                validity.append(row is not None)
+                if row is None:
+                    if not self._schema_view.nullable:
+                        raise ValueError(
+                            "Unexpected null in non-nullable fixed-size list"
+                        )
+                    # A masked parent still occupies size slots in the child array.
+                    yield from repeat(None, size)
+                    continue
+
+                count = 0
+                for value in row:
+                    count += 1
+                    if count > size:
+                        raise ValueError(f"Expected {size} items in fixed-size list")
+                    if value is None and not child_nullable:
+                        raise ValueError("Unexpected null in non-nullable list item")
+                    yield value
+                if count != size:
+                    raise ValueError(f"Expected {size} items in fixed-size list")
+
+        child = c_array(child_values(), child_schema.modify(nullable=True))
+        self._c_builder.set_child(0, child, move=True)
+        self._c_builder.set_length(len(validity))
+        null_count = validity.count(0)
+        self._c_builder.set_null_count(null_count)
+        if null_count:
+            bitmap = CBufferBuilder().set_data_type(_types.BOOL)
+            bitmap.write_elements(validity)
+            self._c_builder.set_buffer(0, bitmap.finish(), move=True)
 
     def _build_nullable_array_using_array(self, obj: Iterable) -> None:
         wrapper = NoneAwareWrapperIterator(
@@ -558,6 +607,24 @@ class ArrayFromIterableBuilder(ArrayBuilder):
         self._c_builder.set_null_count(0)
         self._c_builder.set_offset(0)
 
+    def _convert_dates(self, obj: Iterable) -> Iterable:
+        from datetime import date, datetime
+
+        epoch_ordinal = date(1970, 1, 1).toordinal()
+        scale = 1 if self._schema_view.type_id == _types.DATE32 else 86_400_000
+
+        for item in obj:
+            if isinstance(item, datetime):
+                msg = (
+                    f"Can't convert datetime.datetime to {self._schema_view.type}; "
+                    "use .date() to convert it to a datetime.date first"
+                )
+                raise TypeError(msg)
+            elif isinstance(item, date):
+                yield (item.toordinal() - epoch_ordinal) * scale
+            else:
+                yield item
+
     def _append_using_buffer_builder(self, obj: Iterable) -> None:
         builder = CBufferBuilder()
         builder.set_data_type(self._schema_view.type_id)
@@ -580,6 +647,7 @@ _ARRAY_BUILDER_FROM_ITERABLE_METHOD = {
     _types.BINARY: "_append_bytes",
     _types.LARGE_BINARY: "_append_bytes",
     _types.FIXED_SIZE_BINARY: "_append_bytes",
+    _types.FIXED_SIZE_LIST: "_append_fixed_size_lists",
     _types.BINARY_VIEW: "_append_bytes",
     _types.STRING: "_append_strings",
     _types.LARGE_STRING: "_append_strings",
@@ -598,6 +666,11 @@ _ARRAY_BUILDER_FROM_ITERABLE_METHOD = {
     _types.DATE32: "_append_using_array",
     _types.DATE64: "_append_using_array",
     _types.DURATION: "_append_using_array",
+}
+
+_ARRAY_BUILDER_FROM_ITERABLE_CONVERTER = {
+    _types.DATE32: "_convert_dates",
+    _types.DATE64: "_convert_dates",
 }
 
 _ARRAY_BUILDER_FROM_NULLABLE_ITERABLE_METHOD = {

@@ -86,7 +86,7 @@ fn overlay_effort<'de, D: serde::Deserializer<'de>>(
     }
     Err(serde::de::Error::custom(format!(
         "`effort` has invalid value `{value}`; allowed: {}",
-        EffortRequest::ALLOWED
+        EffortRequest::VALUES.join(", ")
     )))
 }
 
@@ -98,7 +98,7 @@ fn overlay_approval<'de, D: serde::Deserializer<'de>>(
         deserializer,
         "approval",
         |value| ApprovalMode::parse(value).is_some(),
-        ApprovalMode::ALLOWED,
+        &ApprovalMode::VALUES.join(", "),
     )
 }
 
@@ -110,7 +110,7 @@ fn overlay_sandbox<'de, D: serde::Deserializer<'de>>(
         deserializer,
         "sandbox",
         |value| SandboxMode::parse(value).is_some(),
-        SandboxMode::ALLOWED,
+        &SandboxMode::VALUES.join(", "),
     )
 }
 
@@ -340,11 +340,14 @@ pub struct Settings {
     /// can resolve the provider.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub catalog_providers: Option<Vec<String>>,
-    /// Controls whether harness-bound agents are emitted to native harness dirs.
-    ///
-    /// `auto` (the default when unset) emits for standalone mars syncs and
-    /// suppresses native agent artifacts when Meridian invokes mars with
-    /// `MERIDIAN_MANAGED=1`.
+    /// Controls which harnesses receive native agent files and whether every agent is written.
+    #[serde(
+        default,
+        alias = "native-agents",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub native_agents: Option<NativeAgentsConfig>,
+    /// Deprecated in Mars 0.50 (removed in 0.51); replaced by `[settings.native_agents]`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_emission: Option<AgentEmission>,
     #[serde(default, skip_serializing_if = "MeridianSettings::is_empty")]
@@ -367,14 +370,20 @@ pub struct Settings {
     pub cross_family: Option<Vec<String>>,
 }
 
-/// Selective native agent emission under managed mode or `agent_emission = "never"`.
+/// Controls which harnesses receive native agent files and whether every agent is written.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct NativeAgentsConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub harnesses: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub every_agent: Option<bool>,
+}
+
+/// Deprecated in Mars 0.50 (removed in 0.51); replaced by `[settings.native_agents]`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct AgentCopyConfig {
     #[serde(default)]
     pub harnesses: Vec<String>,
-    /// Deprecated, read and ignored: a fan-out agent never gets a native copy.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub include_fanout: Option<bool>,
 }
 
 /// Agents launched by `meridian spawn` only: no native copy, and `mars agents` marks them.
@@ -792,7 +801,7 @@ fn cross_family_bool_notes(table: &toml::Table) -> Vec<SchemaDiagnostic> {
                     key_path(&path),
                     format!(
                         "`{dotted}.{key}` expects a category or list of categories (known: {}); treating as off",
-                        crate::agent::CrossFamilyCategory::KNOWN.join(", ")
+                        crate::agent::CrossFamilyCategory::VALUES.join(", ")
                     ),
                 ));
             }

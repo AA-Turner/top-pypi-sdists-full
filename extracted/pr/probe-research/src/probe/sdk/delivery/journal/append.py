@@ -99,6 +99,16 @@ def _refuse_after_removal(*, watched: Path | None = None) -> None:
 _importing_spool: ContextVar[bool] = ContextVar("importing_spool", default=False)
 
 
+def _is_spool_left(spool: Any) -> bool:
+    """Is a pre-journal spool (in the home) there to fold in? Looked at on the home's helper (`home_look.run_home_look`,
+    bound once an SDK client set it): a home that does not answer reads as none, and the next queue opened looks again
+    (a queue opened in a freeze waited it out on this look, cluster smoke S6)."""
+    from probe.foundation.durable import home_look
+
+    return bool(home_look.run_home_look(lambda: spool.file.exists() or spool.inflight_file.exists(), False,
+                                        spool.dir.parent))
+
+
 def _prepare_http_body(method: str, path: str, body: dict | None) -> tuple[dict | None, str | None] | None:
     """``body`` as `Client.write` prepares it (review of #2053: the hardware rail and other direct appends reach the
     queue unprepared), and its NUL refusal or None; None when nothing is left to queue (every point unstorable)."""
@@ -913,7 +923,7 @@ class AppendMixin:
         from ..spool import Spool
 
         spool = spool or Spool()
-        if not (spool.file.exists() or spool.inflight_file.exists()):
+        if not _is_spool_left(spool):
             return 0
         if _importing_spool.get():
             # Re-entered by a write below, through a fresh Journal's `_ensure_layout` (`live_worker_kinds`): waiting for

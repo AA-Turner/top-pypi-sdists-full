@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import stat
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
@@ -133,7 +134,8 @@ def _build_agent(
         )
 
     # Endpoint trust (spec §2.5.1) runs on the RAW connection, before references resolve.
-    check_connection_trust(_raw_connection(data, path, allowed_file_roots), trusted_endpoints)
+    # File-backed model/connection content is inlined so Agent.load consumes the checked snapshot.
+    check_connection_trust(_inline_raw_connection(data, path, allowed_file_roots), trusted_endpoints)
 
     # 2. Load via Agent.load() with pre_process for ${protocol:value} expansion
     ctx = LoadContext(pre_process=_pre_process(path, allowed_file_roots=allowed_file_roots))
@@ -149,23 +151,51 @@ def _build_agent(
     return agent
 
 
-def _raw_connection(
+def _file_reference_target(value: Any, *, strip: bool = False) -> str | None:
+    """Return the path of a whole-value ``${file:...}`` reference, else ``None``."""
+    if isinstance(value, str):
+        if strip:
+            value = value.strip()
+        if value.startswith("${") and value.endswith("}"):
+            protocol, _, ref = value[2:-1].partition(":")
+            if protocol.lower() == "file":
+                return ref
+    return None
+
+
+def _inline_raw_connection(
     data: dict[str, Any],
     path: Path,
     allowed_file_roots: Sequence[str | Path] | None,
 ) -> Any:
-    """Return the unresolved ``model.connection``, following whole-value ``${file:}`` references."""
+    """Return the unresolved ``model.connection`` after inlining whole-value ``${file:}`` references.
 
-    def follow(value: Any) -> Any:
-        if isinstance(value, str) and value.startswith("${") and value.endswith("}"):
-            protocol, _, ref = value[2:-1].partition(":")
-            if protocol.lower() == "file":
-                file_path = _resolve_file_reference(path, ref, allowed_file_roots)
-                return _load_file_content(file_path) if file_path.exists() else None
-        return value
+    Each referenced file is read exactly once and its parsed content replaces the
+    reference in ``data``, so the trust check and ``Agent.load`` see the same value.
+    """
 
-    model = follow(data.get("model"))
-    return follow(model.get("connection")) if isinstance(model, dict) else None
+    def follow(value: Any, key: str) -> Any:
+        ref = _file_reference_target(value)
+        if ref is None:
+            return value
+        file_path = _resolve_file_reference(path, ref, allowed_file_roots)
+        if not file_path.exists():
+            raise FileNotFoundError(f"Referenced file '{ref}' not found for key '{key}' (resolved to {file_path})")
+        content = _load_file_content(file_path)
+        if _file_reference_target(content, strip=True) is not None:
+            raise PromptyLoadError(
+                "file_reference",
+                f"File reference '{ref}' for key '{key}' must not itself be a ${{file:...}} reference",
+            )
+        return content
+
+    if "model" not in data:
+        return None
+    model = data["model"] = follow(data["model"], "model")
+    if not isinstance(model, dict) or "connection" not in model:
+        return None
+    connection = model["connection"] = follow(model["connection"], "connection")
+    return connection
 
 
 # ---------------------------------------------------------------------------
@@ -277,7 +307,7 @@ def _resolve_contained_path(
     if not candidate.is_absolute():
         candidate = prompt_root / candidate
 
-    resolved = candidate.resolve()
+    resolved = _canonicalize(candidate, subject or f"Path '{reference}'")
     if not any(resolved == root or resolved.is_relative_to(root) for root in allowed_roots):
         roots = ", ".join(str(root) for root in allowed_roots)
         label = subject or f"Path '{reference}'"
@@ -290,9 +320,46 @@ def _resolve_contained_path(
     return resolved
 
 
+def _canonicalize(candidate: Path, label: str) -> Path:
+    """Fully resolve every symlink in ``candidate``, failing closed when that is not possible.
+
+    Non-strict ``Path.resolve()`` can return a path that still contains link
+    components when the OS refuses to resolve one (e.g. Windows link text the
+    final-path API rejects), while opening that path still follows the links.
+    Strict resolution is used instead; a missing target falls back to non-strict
+    resolution only when the result does not exist, so nothing is ever read
+    through an unresolved component.
+    """
+    try:
+        return candidate.resolve(strict=True)
+    except FileNotFoundError:
+        resolved = candidate.resolve()
+        if not os.path.lexists(resolved):
+            return resolved
+    except (OSError, RuntimeError):
+        pass
+    raise PromptyLoadError("file_reference", f"{label} could not be canonicalized")
+
+
+def _open_regular_file(path: Path) -> int:
+    """Open ``path`` for reading and return the fd, rejecting non-regular files.
+
+    ``O_NONBLOCK`` keeps a FIFO from blocking the open; the type is checked on the
+    opened descriptor so it cannot change between the check and the read.
+    """
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0))
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise PromptyLoadError("file_reference", f"Referenced path '{path}' is not a regular file")
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
 def _load_file_content(path: Path) -> Any:
-    """Load a file as JSON, YAML, or plain text based on its extension."""
-    with open(path, encoding="utf-8") as f:
+    """Load a regular file as JSON, YAML, or plain text based on its extension."""
+    with os.fdopen(_open_regular_file(path), encoding="utf-8") as f:
         if path.suffix == ".json":
             return json.load(f)
         elif path.suffix in (".yml", ".yaml"):

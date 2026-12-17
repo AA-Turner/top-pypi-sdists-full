@@ -43,13 +43,13 @@ from typing import (
 from ..constants import FIXED_DELTA_SECONDS
 from ..debug_markers import DebugMarkers
 from ..coordinate.map_manager import run_carla_map
-from ..driver.base import BaseEgoDriverClient, DriverClientConfig, EgoObservation
-from ..driver.control import (
-    ControlConfig,
-    TrajectoryFollower,
-    steer_angle,
-    steer_command,
+from ..driver.base import (
+    T4_SCENE_ROW_S,
+    BaseEgoDriverClient,
+    DriverClientConfig,
+    EgoObservation,
 )
+from ..driver.control import ControlConfig, TrajectoryFollower
 from ..driver.egodriver_client import EgoDriverGrpcClient
 from ..driver.geometry import Pose, Trajectory
 from ..ego_plan import ego_plan_markers
@@ -280,6 +280,12 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         #: Whether this run already tried to draw the route line: a route the
         #: map cannot draw is not tried again each step.
         self._route_line_tried = False
+        #: Where on the route's last lanelet the road ahead ends (its s), when
+        #: the goal is a place the ego stops on its way (``route.ego_stops``,
+        #: :func:`~autoware_carla_scenario.route.active.is_ego_stop`): the
+        #: policy is shown the road ending there, and stops at its end, rather
+        #: than walked on past it.  ``None`` for a goal to drive on from.
+        self._route_stop_s: Optional[float] = None
         #: That route as the run records it (:meth:`mission_route`): made with
         #: its centre line, one object per route.
         self._mission_route: Optional[EgoRoute] = None
@@ -358,6 +364,9 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
 
             start = CarlaWorldPose.from_carla_transform(self.actor.get_transform())
         if start is not None:
+            from ..route.active import is_ego_stop  # noqa: PLC0415
+
+            self._route_stop_s = float(goal.s) if is_ego_stop(goal) else None
             lanelet_ids = _route_lanelets(start, [*waypoints, goal])
             self._route_roads = None if lanelet_ids is None else _roads_of(lanelet_ids)
             self._route_lanelet_ids = lanelet_ids
@@ -549,7 +558,11 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
             self._record_t4(world, elapsed, actor, observation)
 
         # The tire angle Autoware's chain reads, once a tick (two wheel queries).
-        steer = self._measured_steer(actor) if self._lateral is not None else 0.0
+        steer = (
+            self._measured_steer(actor, observation.speed_mps)
+            if self._lateral is not None
+            else 0.0
+        )
 
         if self._is_policy_step():
             self._run_policy_step(actor, observation, steer)
@@ -1001,7 +1014,9 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
             and not self._route_line_tried
             and self._route_lanelet_ids
         ):
-            self._route_line = _route_line(self._map, self._route_lanelet_ids)
+            self._route_line = _route_line(
+                self._map, self._route_lanelet_ids, stop_s=self._route_stop_s
+            )
             # Made once a run: a route the map cannot draw is not tried again
             # each step.  The lanelets are kept for the next run's map.
             self._route_line_tried = True
@@ -1157,7 +1172,9 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         observation: EgoObservation,
     ) -> None:
         """Add the tick to the run's T4Scenes, with what the policy is told of
-        the ego then."""
+        the ego then, and without the road users ``driver.actor_sensors``
+        have it not see then: ``renderer_data.actors`` leaves them out too
+        (#3534)."""
         from ..t4_scene.live import EgoExtras  # noqa: PLC0415
 
         assert self._t4 is not None  # noqa: S101 - checked by the caller
@@ -1166,6 +1183,13 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
             steering = _tire_steering_angle(actor)
         except Exception:  # noqa: BLE001 - the scene goes on without it
             steering = None
+        unseen = (
+            frozenset()
+            if self._renderer is None
+            else self._renderer.unseen_actor_ids(
+                observation.pose, reach_m=self._t4.max_distance_m
+            )
+        )
         self._t4.record(
             world,
             elapsed,
@@ -1175,6 +1199,7 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
                 tire_steering_angle=steering,
                 velocity_rig=observation.linear_velocity[:2],
             ),
+            unseen=unseen,
         )
 
     def _t4_scene(self, sweeps: Sequence[LidarSweep]) -> bytes:
@@ -1300,9 +1325,9 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         except Exception:  # noqa: BLE001 - a lost frame must not stop the run
             logger.exception("recording camera %s's frame failed", logical_id)
 
-    def _measured_steer(self, actor: "carla.Actor") -> float:
+    def _measured_steer(self, actor: "carla.Actor", speed_mps: float) -> float:
         """The ego's tire angle, rad, positive left: CARLA's front wheels', else
-        the angle the last command asked for."""
+        the angle the last command asked for at *speed_mps*."""
         try:
             angle = _tire_steering_angle(actor)
         except Exception:  # noqa: BLE001 - a carried or fake actor has no wheels
@@ -1311,7 +1336,7 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
             return angle
         steer = float(actor.get_control().steer)
         # CARLA steers positive right; the rig frame is positive left.
-        return -steer_angle(steer, self._follower.config)
+        return -self._follower.steer_angle(steer, speed_mps)
 
     def _apply_control(
         self, actor: "carla.Actor", observation: EgoObservation, steer: float
@@ -1343,6 +1368,7 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
                 velocities = published.velocities
                 accelerations = published.accelerations
         self._follower.follow_wheel_grip(actor)
+        self._follower.follow_steering(actor)
         command = self._follower.step(
             plan,
             observation.pose,
@@ -1359,7 +1385,8 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
             if angle is not None and math.isfinite(angle):
                 # Rig frame positive left; CARLA steers positive right.
                 command = dataclasses.replace(
-                    command, steer=-steer_command(angle, self._follower.config)
+                    command,
+                    steer=-self._follower.steer_command(angle, observation.speed_mps),
                 )
             elif angle is not None and not self._warned_steer:
                 self._warned_steer = True
@@ -1450,10 +1477,14 @@ def _roads_of(lanelet_ids: List[int]) -> Optional[Set[str]]:
 _ROUTE_END_BACK_M = 0.5
 
 
-def _route_line(carla_map: "carla.Map", lanelet_ids: List[int]) -> Optional[RouteLine]:
+def _route_line(
+    carla_map: "carla.Map", lanelet_ids: List[int], *, stop_s: Optional[float] = None
+) -> Optional[RouteLine]:
     """The centre line of *lanelet_ids*' lanes in the local frame, with the
     CARLA lane point to walk on from at its end; ``None``, said once, when the
-    map cannot draw it."""
+    map cannot draw it.  With *stop_s* the line ends there on the last
+    lanelet, and has no lane point to walk on from: the road ahead ends at a
+    place to stop (``route.ego_stops``)."""
     from ..coordinate import Lanelet2Pose, to_carla_location  # noqa: PLC0415
     from ..coordinate.transform import map_xy_to_carla  # noqa: PLC0415
     from ..coordinate.map_manager import MapManager  # noqa: PLC0415
@@ -1461,16 +1492,19 @@ def _route_line(carla_map: "carla.Map", lanelet_ids: List[int]) -> Optional[Rout
     try:
         mm = MapManager.get_instance()
         points: List[Tuple[float, float, float]] = []
-        for lanelet_id in lanelet_ids:
-            for point in mm.lanelet_map.laneletLayer[lanelet_id].centerline:
-                x, y = map_xy_to_carla(point.x, point.y, mm.mgrs_offset)
+        for group in _abreast_groups(lanelet_ids, mm.routing_graph, mm.lanelet_map):
+            for px, py, pz in _across(group, mm.lanelet_map):
+                x, y = map_xy_to_carla(px, py, mm.mgrs_offset)
                 # The local frame is CARLA's with y flipped (to_local_vector).
-                points.append((x, -y, point.z - mm.z_offset))
+                points.append((x, -y, pz - mm.z_offset))
         line = RouteLine(points)
         if len(line.points) < 2:
             return None
         last = lanelet_ids[-1]
         length = _lanelet_length(mm.lanelet_map.laneletLayer[last])
+        if stop_s is not None:
+            line.cut_at(line.length_m - max(length - stop_s, 0.0))
+            return line if len(line.points) >= 2 else None
         line.end = carla_map.get_waypoint(
             to_carla_location(Lanelet2Pose(last, max(length - _ROUTE_END_BACK_M, 0.0)))
         )
@@ -1482,6 +1516,89 @@ def _route_line(carla_map: "carla.Map", lanelet_ids: List[int]) -> Optional[Rout
             exc_info=True,
         )
         return None
+
+
+#: The share of a lane change's lanelets at either end driven straight on its
+#: own lane: the move across is made over the middle of them.
+_LANE_CHANGE_MARGIN = 0.15
+
+#: Points per lanelet where a route's line moves across onto a lane beside.
+_LANE_CHANGE_SAMPLES = 40
+
+
+def _abreast_groups(
+    lanelet_ids: Sequence[int], routing_graph: Any, lanelet_map: Any
+) -> List[List[int]]:
+    """*lanelet_ids* in runs of lanelets side by side: a lanelet that is not
+    one the one before leads on to is a lane change onto it (the lane route
+    is made with lane changes allowed), and joins that one's run."""
+    layer = lanelet_map.laneletLayer
+    groups: List[List[int]] = []
+    for lanelet_id in lanelet_ids:
+        if groups:
+            following = {
+                int(f.id) for f in routing_graph.following(layer[groups[-1][-1]])
+            }
+            if int(lanelet_id) not in following:
+                groups[-1].append(int(lanelet_id))
+                continue
+        groups.append([int(lanelet_id)])
+    return groups
+
+
+def _at_fraction(
+    points: Sequence[Tuple[float, float, float]], stations: Sequence[float], u: float
+) -> Tuple[float, float, float]:
+    """The point *u* (0 to 1) of the way along the line through *points*."""
+    target = u * stations[-1]
+    for i in range(len(points) - 1):
+        if target <= stations[i + 1] or i == len(points) - 2:
+            along = stations[i + 1] - stations[i]
+            f = (
+                0.0
+                if along <= 0
+                else min(max((target - stations[i]) / along, 0.0), 1.0)
+            )
+            (x0, y0, z0), (x1, y1, z1) = points[i], points[i + 1]
+            return (x0 + f * (x1 - x0), y0 + f * (y1 - y0), z0 + f * (z1 - z0))
+    return points[-1]
+
+
+def _across(group: Sequence[int], lanelet_map: Any) -> List[Tuple[float, float, float]]:
+    """The map-frame line of a run of lanelets: one lanelet's centreline, or,
+    across lanelets side by side, a line from the first's centreline onto the
+    last's, moving over between them along the middle of their length rather
+    than jumping back to where the next one starts (#3520)."""
+    layer = lanelet_map.laneletLayer
+    lines = []
+    for lanelet_id in group:
+        pts = [(p.x, p.y, p.z) for p in layer[lanelet_id].centerline]
+        stations = [0.0]
+        for a, b in zip(pts, pts[1:]):
+            stations.append(stations[-1] + math.hypot(b[0] - a[0], b[1] - a[1]))
+        lines.append((pts, stations))
+    if len(lines) == 1:
+        return list(lines[0][0])
+    out: List[Tuple[float, float, float]] = []
+    steps = _LANE_CHANGE_SAMPLES * (len(lines) - 1)
+    for k in range(steps + 1):
+        u = k / steps
+        w = min(
+            max((u - _LANE_CHANGE_MARGIN) / (1.0 - 2.0 * _LANE_CHANGE_MARGIN), 0.0), 1.0
+        )
+        f = (w * w * (3.0 - 2.0 * w)) * (len(lines) - 1)
+        j = min(int(f), len(lines) - 2)
+        t = f - j
+        a = _at_fraction(*lines[j], u)
+        b = _at_fraction(*lines[j + 1], u)
+        out.append(
+            (
+                a[0] + t * (b[0] - a[0]),
+                a[1] + t * (b[1] - a[1]),
+                a[2] + t * (b[2] - a[2]),
+            )
+        )
+    return out
 
 
 def _mission_route(lanelet_ids: Sequence[int], line: Optional[RouteLine]) -> EgoRoute:
@@ -1547,7 +1664,8 @@ def _live_t4_scene(
     from ..t4_scene.live import LiveT4Scene  # noqa: PLC0415
 
     return LiveT4Scene(
-        round(config.t4_scene_history_s / 0.1) + 1,
+        config.t4_scene_history_rows,
+        step_s=T4_SCENE_ROW_S,
         rear_axle_offset_m=rear_axle_offset_m,
         wheel_base_m=config.t4_scene_wheel_base_m,
     )

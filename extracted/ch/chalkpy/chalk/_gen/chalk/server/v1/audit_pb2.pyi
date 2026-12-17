@@ -207,6 +207,8 @@ class AuditedEndpoint(_message.Message):
         "response_type",
         "request_fields",
         "response_fields",
+        "log_only",
+        "condition",
     )
     ENDPOINT_FIELD_NUMBER: _ClassVar[int]
     DESCRIPTION_FIELD_NUMBER: _ClassVar[int]
@@ -215,6 +217,8 @@ class AuditedEndpoint(_message.Message):
     RESPONSE_TYPE_FIELD_NUMBER: _ClassVar[int]
     REQUEST_FIELDS_FIELD_NUMBER: _ClassVar[int]
     RESPONSE_FIELDS_FIELD_NUMBER: _ClassVar[int]
+    LOG_ONLY_FIELD_NUMBER: _ClassVar[int]
+    CONDITION_FIELD_NUMBER: _ClassVar[int]
     endpoint: str
     description: str
     level: _audit_pb2.AuditLevel
@@ -222,6 +226,8 @@ class AuditedEndpoint(_message.Message):
     response_type: str
     request_fields: _containers.RepeatedCompositeFieldContainer[AuditedEndpointField]
     response_fields: _containers.RepeatedCompositeFieldContainer[AuditedEndpointField]
+    log_only: bool
+    condition: str
     def __init__(
         self,
         endpoint: _Optional[str] = ...,
@@ -231,6 +237,8 @@ class AuditedEndpoint(_message.Message):
         response_type: _Optional[str] = ...,
         request_fields: _Optional[_Iterable[_Union[AuditedEndpointField, _Mapping]]] = ...,
         response_fields: _Optional[_Iterable[_Union[AuditedEndpointField, _Mapping]]] = ...,
+        log_only: bool = ...,
+        condition: _Optional[str] = ...,
     ) -> None: ...
 
 class GetAuditedEndpointsRequest(_message.Message):

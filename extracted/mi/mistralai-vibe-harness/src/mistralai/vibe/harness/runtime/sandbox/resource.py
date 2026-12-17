@@ -21,12 +21,13 @@ from ..task_ownership import wait_for_owned_task
 from ..tools.handler import BuiltinToolHandler
 from ..tools.processes import BackgroundProcessToolHandler, process_operation_changes_sandbox
 from ..tools.sandbox import BashCommandGuard, builtin_tool_changes_sandbox
+from . import drivers
 from .activity_errors import (
     is_activity_error,
     is_cancelled_exception,
-    is_non_retryable,
+    is_retryable,
 )
-from .checkpoints import SandboxDurability
+from .checkpoints import SandboxCheckpoints, SandboxDriverBinding, SandboxDurability
 from .definitions import (
     BashkitNetworkDefinition,
     BashkitSandboxDefinition,
@@ -40,6 +41,7 @@ from .definitions import (
     NoSandboxDefinition,
     ReadySandbox,
     SandboxCheckpointing,
+    SandboxCheckpointOwner,
     SandboxCommandCeiling,
     SandboxContinuation,
     SandboxDefinition,
@@ -56,7 +58,6 @@ from .definitions import (
     SandboxUnnamedSignalExit,
     UnprovisionedSandbox,
 )
-from .drivers.bashkit import build_bashkit_tool_handlers
 from .files import (
     SandboxWriteFilesRequest,
     SandboxWriteFilesResult,
@@ -520,22 +521,41 @@ class SandboxResource:
 
     @property
     def continuation(self) -> SandboxContinuation:
-        next_identity = self._next_identity()
+        """The whole carried state, the checkpoints' included: read it at export only. Per command,
+        read `continued_sandbox` or `provider_state`, which leave the checkpoints unread."""
+
         return SandboxContinuation(
-            sandbox=(
-                ReadySandbox(
-                    generation=self._state.identity.generation,
-                    attempt=self._state.identity.attempt,
-                    provider_state=self._driver.state,
-                )
-                if isinstance(self._state, _Ready)
-                else UnprovisionedSandbox(
-                    next_generation=next_identity.generation,
-                    next_attempt=next_identity.attempt,
-                )
-            ),
+            sandbox=self.continued_sandbox,
             session_started=self._session_started,
+            checkpoints=self.carried_checkpoints,
         ).model_copy(update=self._restored.model_extra if self._restored is not None else None)
+
+    @property
+    def continued_sandbox(self) -> ReadySandbox | UnprovisionedSandbox:
+        """The sandbox part of `continuation`: the ready sandbox, or the generation the next
+        provisioning creates."""
+
+        if isinstance(self._state, _Ready):
+            return ReadySandbox(
+                generation=self._state.identity.generation,
+                attempt=self._state.identity.attempt,
+                provider_state=self._driver.state,
+            )
+        next_identity = self._next_identity()
+        return UnprovisionedSandbox(
+            next_generation=next_identity.generation, next_attempt=next_identity.attempt
+        )
+
+    @property
+    def provider_state(self) -> JsonObject | None:
+        """The ready sandbox's provider state, ``None`` while no sandbox is ready."""
+
+        return self._driver.state if isinstance(self._state, _Ready) else None
+
+    @property
+    def carried_checkpoints(self) -> JsonObject | None:
+        # A run with no durability forgets the state: its commands went uncounted.
+        return self._durability.continuation() if self._durability is not None else None
 
     @property
     def current_generation(self) -> int | None:
@@ -831,7 +851,7 @@ class SandboxResource:
 
         restored = self._restored.sandbox if self._restored is not None else None
         restored_state = restored.provider_state if isinstance(restored, ReadySandbox) else None
-        self._driver = await self._build_driver(restored_state)
+        self._driver = await self._open_driver(restored_state)
         if isinstance(self._driver, _NoSandboxDriver):
             return
         _refuse_bash_max_above_ceiling(self._driver, self._bash_max_timeout)
@@ -928,7 +948,7 @@ class SandboxResource:
             if isinstance(self._state, _Unprovisioned | _Candidate) and self._state.stale_driver:
                 # A lost sandbox, or a candidate whose deletion failed, may still be
                 # described by the driver; it must never be reattached as restorable.
-                self._driver = await self._build_driver(None)
+                self._driver = await self._open_driver(None)
                 self._state = _Unprovisioned(next=self._next_identity())
             await enter("create")
             # A driver may run the setup script inside create; its non-zero exit is authored.
@@ -960,7 +980,7 @@ class SandboxResource:
             raise SandboxProvisioningError(
                 f"Sandbox provisioning failed during {stage}",
                 stage=stage,
-                retryable=_is_retryable(error),
+                retryable=is_retryable(error),
                 replacing=self._replaces_earlier_sandbox,
                 fresh_sandbox_attempts=fresh_sandbox_attempts,
                 authored=authored(error),
@@ -988,8 +1008,16 @@ class SandboxResource:
 
     async def _create(self, identity: SandboxProvisioningIdentity) -> None:
         driver = self._driver
-        checkpoint_id = self._durability.restore_from() if self._durability is not None else None
+        durability = self._durability
+        checkpoint_id = durability.restore_from() if durability is not None else None
         if checkpoint_id is not None and isinstance(driver, SandboxCheckpointing):
+            # Only the built-in durability records owners; a custom one restores as before.
+            owner = (
+                durability.restore_owner() if isinstance(durability, SandboxCheckpoints) else None
+            )
+            if owner is not None and isinstance(driver, SandboxCheckpointOwner):
+                await driver.create_from_owned_checkpoint(identity, checkpoint_id, owner)
+                return
             await driver.create_from_checkpoint(identity, checkpoint_id)
             return
         await driver.create(identity)
@@ -1075,6 +1103,15 @@ class SandboxResource:
     def _hooks(self) -> tuple[SandboxHookDefinition, ...]:
         return getattr(self._definition, "hooks", ())
 
+    async def _open_driver(self, restored_state: JsonObject | None) -> SandboxDriver:
+        driver = await self._build_driver(restored_state)
+        # The durability reads the driver before any sandbox exists, as for the notice it tells.
+        if not isinstance(driver, _NoSandboxDriver) and isinstance(
+            self._durability, SandboxDriverBinding
+        ):
+            self._durability.bind_driver(driver)
+        return driver
+
     async def _build_driver(self, restored_state: JsonObject | None) -> SandboxDriver:
         match self._definition:
             case NoSandboxDefinition():
@@ -1093,7 +1130,9 @@ class SandboxResource:
         if isinstance(self._definition, NoSandboxDefinition):
             return
         if isinstance(self._definition, BashkitSandboxDefinition):
-            self.handlers = build_bashkit_tool_handlers(
+            # Read through the lazy `drivers` package, whose import passes a Temporal workflow
+            # sandbox through: a plain import here would load a second copy in the sandbox.
+            self.handlers = drivers.build_bashkit_tool_handlers(
                 cast(SandboxPort, self), replaces_on_loss=self._replace_on_loss
             )
             self.command_environment = core_protocol.InMemoryBashCommandEnvironment()
@@ -1252,17 +1291,6 @@ def _hook_authored_failure(error: BaseException) -> bool:
     current: BaseException | None = error
     while current is not None:
         if is_activity_error(current) and not is_setup_script_failure(current):
-            return False
-        current = current.__cause__
-    return True
-
-
-def _is_retryable(error: BaseException) -> bool:
-    """Whether another attempt can succeed: false only when the provider said it cannot."""
-
-    current: BaseException | None = error
-    while current is not None:
-        if is_non_retryable(current):
             return False
         current = current.__cause__
     return True

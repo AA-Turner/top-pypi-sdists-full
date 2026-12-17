@@ -47,6 +47,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from . import (
+    _below_geometry,
     _below_interface,
     _crossing_fill,
     _features,
@@ -73,7 +74,6 @@ from . import (
 )
 from . import _mesh_walk
 from ._identity_memo import IdentityMemo, frozen_tuple
-from . import bspline as _bspline
 from . import _lapack
 from .bspline import SINGULAR_ENRICHMENT_NEVER
 from ._accel import acc as _acc
@@ -6551,7 +6551,7 @@ class SinusoidalSolver(
             medium.k_p,
             medium.k_m,
             crossing=False,
-            pair_extents=_bspline._pair_extents_below,
+            pair_extents=_below_geometry.pair_extents_below,
         )
         saved = (
             self.k,
@@ -6715,7 +6715,7 @@ class SinusoidalSolver(
             medium.k_p,
             medium.k_m,
             crossing=crossing,
-            pair_extents=_bspline._pair_extents_below,
+            pair_extents=_below_geometry.pair_extents_below,
             # momwire#2209 G1: a crossing deck's sub-floor below/below pairs
             # at the floor (`_below_interface.grazing_clamp_rule`); sg has no
             # raised orders to halve first. The fill's projections read it.
@@ -9182,22 +9182,6 @@ class SinusoidalSolver(
             port_currents=Y,  # the same object: the readout IS the Y matrix
             basis=_SegmentBasis(geom=geom, seg_view=seg_view, k=k_solve),
         )
-
-    def _port_solutions_swept(self, k_array):
-        """Per-k `PortSolution` generator behind `compute_y_matrix_swept` and
-        `compute_port_solution_swept` (#252).
-
-        A plain loop over `compute_port_solution` — there is no batched
-        assembly on this family, so the per-k core IS the single-k entry
-        point and the swept Y cannot drift from the stacked single-k Y by so
-        much as an ulp. The only work worth hoisting (the geometry build) is
-        already cached on the instance.
-        """
-        with self._k_restored():
-            for kk in np.asarray(k_array, dtype=float):
-                self._checkpoint()  # top of each frequency iteration
-                self._set_k(kk)
-                yield self.compute_port_solution()
 
     def compute_impedance_swept(self, k_array):
         """Loop over wavenumbers. Per-call work that doesn't depend on k

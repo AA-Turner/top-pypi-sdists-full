@@ -62,6 +62,7 @@ struct mjtEnableBit {
     std::make_pair("mjENBL_DIAGEXACT", ::mjtEnableBit::mjENBL_DIAGEXACT),
     std::make_pair("mjENBL_IPC", ::mjtEnableBit::mjENBL_IPC),
     std::make_pair("mjENBL_SPECULATIVE", ::mjtEnableBit::mjENBL_SPECULATIVE),
+    std::make_pair("mjENBL_PRIMALNOSLIP", ::mjtEnableBit::mjENBL_PRIMALNOSLIP),
     std::make_pair("mjNENABLE", ::mjtEnableBit::mjNENABLE)};
 };
 
@@ -224,6 +225,15 @@ struct mjtTendon {
   static constexpr auto values = std::array{
     std::make_pair("mjTENDON_FIXED", ::mjtTendon::mjTENDON_FIXED),
     std::make_pair("mjTENDON_SPATIAL", ::mjtTendon::mjTENDON_SPATIAL)};
+};
+
+struct mjtTendonRef {
+  static constexpr char name[] = "mjtTendonRef";
+  using type = ::mjtTendonRef;
+  static constexpr auto values = std::array{
+    std::make_pair("mjTENREF_MEAN", ::mjtTendonRef::mjTENREF_MEAN),
+    std::make_pair("mjTENREF_FIRST", ::mjtTendonRef::mjTENREF_FIRST),
+    std::make_pair("mjTENREF_LAST", ::mjtTendonRef::mjTENREF_LAST)};
 };
 
 struct mjtWrap {
@@ -572,7 +582,8 @@ struct mjtConstraint {
     std::make_pair("mjCNSTR_LIMIT_TENDON", ::mjtConstraint::mjCNSTR_LIMIT_TENDON),
     std::make_pair("mjCNSTR_CONTACT_FRICTIONLESS", ::mjtConstraint::mjCNSTR_CONTACT_FRICTIONLESS),
     std::make_pair("mjCNSTR_CONTACT_PYRAMIDAL", ::mjtConstraint::mjCNSTR_CONTACT_PYRAMIDAL),
-    std::make_pair("mjCNSTR_CONTACT_ELLIPTIC", ::mjtConstraint::mjCNSTR_CONTACT_ELLIPTIC)};
+    std::make_pair("mjCNSTR_CONTACT_ELLIPTIC", ::mjtConstraint::mjCNSTR_CONTACT_ELLIPTIC),
+    std::make_pair("mjCNSTR_FRICTION_CAPSTAN", ::mjtConstraint::mjCNSTR_FRICTION_CAPSTAN)};
 };
 
 struct mjtConstraintState {
@@ -1158,6 +1169,7 @@ static constexpr auto kAllEnums = std::make_tuple(
     mjtSolver{},
     mjtEq{},
     mjtTendon{},
+    mjtTendonRef{},
     mjtWrap{},
     mjtTrn{},
     mjtDyn{},

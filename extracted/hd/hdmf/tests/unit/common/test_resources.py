@@ -13,6 +13,8 @@ from tests.unit.build_tests.test_io_map import Bar
 from tests.unit.helpers.utils import create_test_type_map, CORE_NAMESPACE
 from hdmf.spec import GroupSpec, AttributeSpec, DatasetSpec
 from glob import glob
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import zipfile
 
 try:
@@ -131,9 +133,36 @@ class TestHERD(TestCase):
                                           'entities_idx': 'uint32'})
         pd.testing.assert_frame_equal(result_df, expected_df)
 
+    def populated_herd(self):
+        """Return a HERD holding a single reference."""
+        er = HERD()
+        file = HERDManagerContainer(name='file')
+        container = Container(name='Container')
+        container.parent = file
+        er.add_ref(container=container,
+                   key='Mus musculus',
+                   entity_id='NCBI:txid10090',
+                   entity_uri='https://www.ncbi.nlm.nih.gov/Taxonomy/Browser/wwwtax.cgi?id=10090')
+        return er
+
+    def test_to_dataframe_empty(self):
+        # An empty HERD yields an empty frame whose columns match those of a populated one
+        populated_df = self.populated_herd().to_dataframe()
+        result_df = HERD().to_dataframe()
+        self.assertEqual(len(result_df), 0)
+        self.assertListEqual(list(result_df.columns), list(populated_df.columns))
+        for col in ('keys_idx', 'objects_idx', 'files_idx', 'entities_idx'):
+            self.assertEqual(result_df[col].dtype, populated_df[col].dtype)
+
+    def test_to_dataframe_empty_use_categories(self):
+        populated_df = self.populated_herd().to_dataframe(use_categories=True)
+        result_df = HERD().to_dataframe(use_categories=True)
+        self.assertEqual(len(result_df), 0)
+        self.assertListEqual(list(result_df.columns), list(populated_df.columns))
+
     def test_repr_empty(self):
         er = HERD()
-        # repr and HTML repr must not raise on an empty HERD (to_dataframe raises when empty)
+        # repr and HTML repr must not raise on an empty HERD
         self.assertIn('0 key(s)', repr(er))
         html = er._repr_html_()
         self.assertIn('No external resource references', html)
@@ -526,6 +555,83 @@ class TestHERD(TestCase):
         ('NCBITaxon:10090',
          'https://www.ncbi.nlm.nih.gov/Taxonomy/Browser/wwwtax.cgi?mode=Info&id=10090')])
         self.assertEqual(er.objects.data, [(0, col1.object_id, 'VectorData', '', '')])
+
+    @unittest.skipIf(not LINKML_INSTALLED, "optional LinkML module is not installed")
+    def test_add_ref_termset_key_sequence(self):
+        terms = TermSet(term_schema_path='tests/unit/example_test_term_set.yaml')
+        er = HERD()
+        em = HERDManagerContainer()
+
+        col1 = VectorData(name='Species_Data',
+                          description='species from NCBI and Ensemble',
+                          data=['Homo sapiens', 'Mus musculus', 'Ursus arctos horribilis'])
+
+        species = DynamicTable(name='species', description='My species', columns=[col1],)
+        species.parent = em
+
+        er.add_ref_termset(
+                    container=species,
+                    attribute='Species_Data',
+                    key=['Homo sapiens', 'Mus musculus'],
+                    termset=terms
+                   )
+        # the third term of the column is not referenced, so the sequence selected a subset
+        self.assertEqual(er.keys.data, [('Homo sapiens',), ('Mus musculus',)])
+        self.assertEqual(er.entities.data, [('NCBITaxon:9606',
+        'https://www.ncbi.nlm.nih.gov/Taxonomy/Browser/wwwtax.cgi?mode=Info&id=9606'),
+        ('NCBITaxon:10090',
+         'https://www.ncbi.nlm.nih.gov/Taxonomy/Browser/wwwtax.cgi?mode=Info&id=10090')])
+        self.assertEqual(er.objects.data, [(0, col1.object_id, 'VectorData', '', '')])
+
+    @unittest.skipIf(not LINKML_INSTALLED, "optional LinkML module is not installed")
+    def test_add_ref_termset_wrapped_attribute(self):
+        terms = TermSet(term_schema_path='tests/unit/example_test_term_set.yaml')
+        er = HERD()
+        em = HERDManagerContainer()
+
+        col1 = VectorData(name='Species_Data',
+                          description='species from NCBI and Ensemble',
+                          data=TermSetWrapper(value=['Homo sapiens', 'Mus musculus'], termset=terms))
+        col1.parent = em
+
+        er.add_ref_termset(container=col1, attribute='data')
+        self.assertEqual(er.keys.data, [('Homo sapiens',), ('Mus musculus',)])
+        self.assertEqual(er.entities.data, [('NCBITaxon:9606',
+        'https://www.ncbi.nlm.nih.gov/Taxonomy/Browser/wwwtax.cgi?mode=Info&id=9606'),
+        ('NCBITaxon:10090',
+         'https://www.ncbi.nlm.nih.gov/Taxonomy/Browser/wwwtax.cgi?mode=Info&id=10090')])
+        self.assertEqual(er.objects.data, [(0, col1.object_id, 'VectorData', '', '')])
+
+    @unittest.skipIf(not LINKML_INSTALLED, "optional LinkML module is not installed")
+    def test_add_ref_termset_wrapped_scalar(self):
+        terms = TermSet(term_schema_path='tests/unit/example_test_term_set.yaml')
+        er = HERD()
+        em = HERDManagerContainer()
+
+        col1 = VectorData(name='Species_Data',
+                          description=TermSetWrapper(value='Mus musculus', termset=terms),
+                          data=['Homo sapiens'])
+        col1.parent = em
+
+        er.add_ref_termset(container=col1, attribute='description')
+        self.assertEqual(er.keys.data, [('Mus musculus',)])
+        self.assertEqual(er.entities.data, [('NCBITaxon:10090',
+        'https://www.ncbi.nlm.nih.gov/Taxonomy/Browser/wwwtax.cgi?mode=Info&id=10090')])
+
+    @unittest.skipIf(not LINKML_INSTALLED, "optional LinkML module is not installed")
+    def test_add_ref_termset_no_termset_error(self):
+        er = HERD()
+
+        col1 = VectorData(name='Species_Data',
+                          description='species from NCBI and Ensemble',
+                          data=['Homo sapiens'])
+
+        species = DynamicTable(name='species', description='My species', columns=[col1],)
+
+        with self.assertRaisesWith(ValueError,
+                                   "No TermSet was provided and the container/attribute is not wrapped in a "
+                                   "TermSetWrapper. Please provide a TermSet."):
+            er.add_ref_termset(container=species, attribute='Species_Data')
 
     @unittest.skipIf(not LINKML_INSTALLED, "optional LinkML module is not installed")
     def test_add_ref_termset_missing_terms(self):
@@ -954,6 +1060,69 @@ class TestHERD(TestCase):
 
         self.remove_er_files()
 
+    def test_to_and_from_zip_in_directory(self):
+        herd = self.setUpContainer()
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / 'HERD.zip'
+            herd.to_zip(path=str(path))
+
+            read = HERD.from_zip(path=str(path))
+            HERD.assert_external_resources_equal(read, herd, check_dtype=False)
+            with zipfile.ZipFile(path) as archive:
+                self.assertEqual(archive.namelist(), [f'{child.name}.tsv' for child in herd.children])
+            self.assertCountEqual(path.parent.iterdir(), [path])
+
+    def test_zip_operations_preserve_sibling_tables(self):
+        herd = self.setUpContainer()
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / 'HERD.zip'
+            sibling = path.with_name('keys.tsv')
+            sibling.write_text('existing data', encoding='utf-8')
+
+            herd.to_zip(path=str(path))
+            self.assertEqual(sibling.read_text(encoding='utf-8'), 'existing data')
+            with zipfile.ZipFile(path, 'a') as archive:
+                archive.writestr('backup/keys.tsv', 'unrelated nested table')
+            read = HERD.from_zip(path=str(path))
+            HERD.assert_external_resources_equal(read, herd, check_dtype=False)
+            self.assertEqual(sibling.read_text(encoding='utf-8'), 'existing data')
+            self.assertCountEqual(path.parent.iterdir(), [path, sibling])
+
+    def test_from_zip_with_legacy_member_paths(self):
+        herd = self.setUpContainer()
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / 'HERD.zip'
+            with zipfile.ZipFile(path, 'w') as archive:
+                for child in herd.children:
+                    data = child.to_dataframe().to_csv(sep='\t', index=False)
+                    archive.writestr(f'old/path/{child.name}.tsv', data)
+                archive.writestr('unrelated.txt', 'ignored')
+
+            read = HERD.from_zip(path=str(path))
+            HERD.assert_external_resources_equal(read, herd, check_dtype=False)
+            self.assertCountEqual(path.parent.iterdir(), [path])
+
+    def test_from_zip_rejects_ambiguous_legacy_table(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / 'HERD.zip'
+            with zipfile.ZipFile(path, 'w') as archive:
+                archive.writestr('first/keys.tsv', 'key\nfirst\n')
+                archive.writestr('second/keys.tsv', 'key\nsecond\n')
+
+            with self.assertRaisesRegex(ValueError, 'Multiple archive members match the HERD table'):
+                HERD.from_zip(path=str(path))
+
+    def test_from_zip_rejects_duplicate_root_table(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / 'HERD.zip'
+            with zipfile.ZipFile(path, 'w') as archive:
+                archive.writestr('keys.tsv', 'key\nfirst\n')
+                with self.assertWarnsRegex(UserWarning, 'Duplicate name'):
+                    archive.writestr('keys.tsv', 'key\nsecond\n')
+
+            with self.assertRaisesRegex(ValueError, 'Multiple archive members match the HERD table'):
+                HERD.from_zip(path=str(path))
+
     def test_from_zip_with_type_map(self):
         er = HERD()
         data = Data(name="species", data=['Homo sapiens', 'Mus musculus'])
@@ -1024,7 +1193,7 @@ class TestHERD(TestCase):
         self.child_tsv(external_resources=er)
 
         df = er.entities.to_dataframe()
-        df.at[0, ('keys_idx')] = 10  # Change key_ix 0 to 10
+        df.loc[0, 'keys_idx'] = 10  # Change key_ix 0 to 10
         df.to_csv('./entities.tsv', sep='\t', index=False)
 
         self.zip_child(zip_file='HERD.zip')
@@ -1294,6 +1463,26 @@ class TestHERD(TestCase):
                    entity_id='NCBI:txid10090')
 
         self.assertEqual(er.entity_keys.data, [(0, 0)])
+
+    def test_add_ref_same_call_twice(self):
+        # Repeating the same add_ref call is a no-op: the ObjectKeyTable
+        # should not gain a duplicate row
+        er = HERD()
+        data_1 = Data(name='data_name',
+                      data=np.array([('Mus musculus', 9, 81.0), ('Homo sapien', 3, 27.0)],
+                      dtype=[('species', 'U14'), ('age', 'i4'), ('weight', 'f4')]))
+        file = HERDManagerContainer(name='file')
+        data_1.parent = file
+
+        call = dict(container=data_1,
+                    key='Mus musculus',
+                    entity_id='NCBI:txid10090',
+                    entity_uri='https://www.ncbi.nlm.nih.gov/Taxonomy/Browser/wwwtax.cgi?id=10090')
+        er.add_ref(**call)
+        er.add_ref(**call)
+
+        self.assertEqual(er.object_keys.data, [(0, 0)])
+        self.assertEqual(len(er.to_dataframe()), 1)
 
     def test_resuse_entity_different_key(self):
         # The EntityKeyTable should have two rows: same entity_idx, but different key_idx

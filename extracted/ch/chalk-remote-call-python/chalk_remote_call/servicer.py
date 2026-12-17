@@ -18,6 +18,9 @@ from chalk_remote_call.tracing import (
     remote_function_invocation_span,
 )
 
+# Runtime-owned envelope keys; caller-defined keys belong inside "metadata".
+RESERVED_CONTEXT_KEYS = frozenset({"function_name", "peer", "metadata", "input_num_rows"})
+
 _Params = ParamSpec("_Params")
 _Result = TypeVar("_Result")
 
@@ -195,8 +198,11 @@ def process_batches(
             except Exception as e:
                 raise ValueError(f"Input transformation failed: {e}") from e
 
+            handler_context = context_metadata
+            if batch.num_columns == 0:
+                handler_context = {**context_metadata, "input_num_rows": batch.num_rows}
             with remote_function_invocation_span(context_metadata):
-                result = handler(event, context_metadata)
+                result = handler(event, handler_context)
                 # If the handler is async, await the coroutine.
                 if inspect.iscoroutine(result):
                     result = _run_async(result)
@@ -218,7 +224,9 @@ def _concat_batches(batches: list[pa.RecordBatch]) -> pa.RecordBatch:
     """Combine a caller's batches into a single RecordBatch (vertical concat)."""
     if len(batches) == 1:
         return batches[0]
-    return pa.Table.from_batches(batches).combine_chunks().to_batches()[0]
+    combined = pa.Table.from_batches(batches).combine_chunks().to_batches()
+    # Arrow emits no batches when every input has zero rows.
+    return combined[0] if combined else batches[0]
 
 
 @_isolated_context
@@ -283,8 +291,12 @@ def process_batches_coalesced(
 
     # Dispatch. Contexts are passed as a parallel list — handler can correlate
     # per-caller metadata with each event by index.
+    handler_contexts = [
+        {**context, "input_num_rows": batch.num_rows} if batch.num_columns == 0 else context
+        for context, batch in zip(context_metadatas, per_caller_batches, strict=True)
+    ]
     with remote_function_invocation_span(context_metadatas, coalesced_count=len(context_metadatas)):
-        result = handler(events, context_metadatas)
+        result = handler(events, handler_contexts)
         if inspect.iscoroutine(result):
             result = _run_async(result)
 
@@ -367,22 +379,15 @@ def process_batches_coalesced_combined(
     for rb in per_caller:
         offsets.append(offsets[-1] + rb.num_rows)
 
-    table = pa.Table.from_batches(per_caller)
-    combined_batches = table.combine_chunks().to_batches()
-    if combined_batches:
-        combined = combined_batches[0]
-    else:
-        combined = pa.RecordBatch.from_pydict(
-            {name: [] for name in reference_schema.names},
-            schema=reference_schema,
-        )
+    combined = _concat_batches(per_caller)
 
     if arg_names is not None:
         try:
             names = resolve_column_names(combined.schema.names, arg_names)
         except ValueError as e:
             raise ValueError(str(e).replace("RecordBatch has", "combined batch has")) from e
-        combined = combined.rename_columns(names)
+        if names != combined.schema.names:
+            combined = combined.rename_columns(names)
 
     with remote_function_invocation_span(context_metadatas, coalesced_count=len(context_metadatas)):
         result = handler(combined, offsets, context_metadatas)

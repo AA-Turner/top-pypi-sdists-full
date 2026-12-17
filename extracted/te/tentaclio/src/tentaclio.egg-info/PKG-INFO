@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: tentaclio
-Version: 1.6.1
+Version: 1.7.0
 Summary: Unification of data connectors for distributed data tasks
 Author-email: Octopus Energy <nerds@octopus.energy>
 License-Expression: MIT
@@ -22,7 +22,7 @@ License-File: LICENSE.txt
 Requires-Dist: urllib3>=1.24.2
 Requires-Dist: requests
 Requires-Dist: sqlalchemy<2.1,>=1.4
-Requires-Dist: paramiko<4.0.0,>=3.4.0
+Requires-Dist: paramiko>=5.0.0
 Requires-Dist: pandas
 Requires-Dist: click
 Requires-Dist: pyyaml

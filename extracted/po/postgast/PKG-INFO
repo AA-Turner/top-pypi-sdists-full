@@ -1,13 +1,13 @@
 Metadata-Version: 2.5
 Name: postgast
-Version: 0.2.0
+Version: 0.4.0
 Summary: Python bindings to libpg_query: parse, deparse, normalize, fingerprint, split, and scan PostgreSQL SQL
 Project-URL: Homepage, https://github.com/eddieland/postgast
 Project-URL: Repository, https://github.com/eddieland/postgast
 Project-URL: Issues, https://github.com/eddieland/postgast/issues
-Project-URL: Changelog, https://github.com/eddieland/postgast/releases
+Project-URL: Changelog, https://github.com/eddieland/postgast/blob/main/CHANGELOG.md
 Project-URL: Documentation, https://postgast.readthedocs.io
-Author-email: Edward Jones <edwardrjones97@gmail.com>
+Author-email: Edward Jones <e@eddie.land>
 License-Expression: BSD-2-Clause
 License-File: LICENSE
 License-File: THIRD-PARTY-LICENSES
@@ -38,12 +38,12 @@ Description-Content-Type: text/markdown
 
 # `postgast`
 
-[![PyPI](https://img.shields.io/pypi/v/postgast)](https://pypi.org/project/postgast/)
-[![Python](https://img.shields.io/pypi/pyversions/postgast)](https://pypi.org/project/postgast/)
-[![License](https://img.shields.io/pypi/l/postgast)](https://github.com/eddieland/postgast/blob/main/LICENSE)
-[![CI](https://img.shields.io/github/actions/workflow/status/eddieland/postgast/ci.yml?label=CI)](https://github.com/eddieland/postgast/actions/workflows/ci.yml)
+[![CI](https://github.com/eddieland/postgast/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/eddieland/postgast/actions/workflows/ci.yml)
 [![Coverage](https://codecov.io/gh/eddieland/postgast/graph/badge.svg)](https://codecov.io/gh/eddieland/postgast)
 [![Docs](https://readthedocs.org/projects/postgast/badge/?version=latest)](https://postgast.readthedocs.io)
+[![PyPI](https://img.shields.io/pypi/v/postgast)](https://pypi.org/project/postgast/)
+[![Python versions](https://img.shields.io/pypi/pyversions/postgast)](https://pypi.org/project/postgast/)
+[![License](https://img.shields.io/github/license/eddieland/postgast)](https://github.com/eddieland/postgast/blob/main/LICENSE)
 [![Downloads](https://img.shields.io/pypi/dm/postgast)](https://pypi.org/project/postgast/)
 
 BSD-licensed Python bindings to [libpg_query](https://github.com/pganalyze/libpg_query). `libpg_query` is the PostgreSQL
@@ -61,22 +61,6 @@ need `protoc`. `postgast` builds its message classes at import time from a descr
 <p align="center">
   <img src="https://raw.githubusercontent.com/eddieland/postgast/main/docs/logo.png" width="350" alt="postgast logo"/>
 </p>
-
-## Features
-
-| Feature          | Status                                      | Description                                                                |
-| ---------------- | ------------------------------------------- | -------------------------------------------------------------------------- |
-| **Parse**        | [Available](openspec/specs/operations/)     | SQL text to protobuf AST                                                   |
-| **Deparse**      | [Available](openspec/specs/operations/)     | AST back to SQL text                                                       |
-| **Normalize**    | [Available](openspec/specs/operations/)     | Replace constants with parameter placeholders                              |
-| **Fingerprint**  | [Available](openspec/specs/operations/)     | Identify structurally equivalent statements                                |
-| **Split**        | [Available](openspec/specs/operations/)     | Split multi-statement strings (respects strings, comments, dollar-quoting) |
-| **Scan**         | [Available](openspec/specs/operations/)     | Tokenize SQL with keyword classification                                   |
-| **Tree Walking** | [Available](openspec/specs/ast-navigation/) | Walk/visit AST nodes with depth-first traversal and visitor pattern        |
-| **AST Helpers**  | [Available](openspec/specs/ast-navigation/) | Extract tables, columns, functions; generate DROP from CREATE DDL          |
-| **Pretty Print** | [Available](openspec/specs/pretty-print/)   | Rudimentary SQL formatting via AST round-trip (strips comments)            |
-
-`postgast` uses `libpg_query` from the `18-latest` branch, the PostgreSQL 18 parser.
 
 ## Installation
 
@@ -107,6 +91,25 @@ stmts = postgast.split("SELECT 1; SELECT 2;")
 # => ["SELECT 1", "SELECT 2"]
 ```
 
+## Features
+
+| Feature          | Description                                                                |
+| ---------------- | -------------------------------------------------------------------------- |
+| **Parse**        | SQL text to protobuf AST                                                   |
+| **Deparse**      | AST back to SQL text                                                       |
+| **Normalize**    | Replace constants with parameter placeholders                              |
+| **Fingerprint**  | Identify structurally equivalent statements                                |
+| **Split**        | Split multi-statement strings (respects strings, comments, dollar-quoting) |
+| **Scan**         | Tokenize SQL with keyword classification                                   |
+| **Summary**      | Tables with context, functions, filter columns, and query truncation       |
+| **Tree Walking** | Walk/visit AST nodes with depth-first traversal and visitor pattern        |
+| **AST Helpers**  | Extract tables, columns, functions; generate DROP from CREATE DDL          |
+| **DDL Locks**    | Lock mode, table rewrite, and full scan for each DDL statement             |
+| **Dependencies** | Relations, functions, and types that each statement uses                   |
+| **Pretty Print** | Rudimentary SQL formatting via AST round-trip (strips comments)            |
+
+`postgast` uses `libpg_query` from the `18-latest` branch, the PostgreSQL 18 parser.
+
 ## Pretty Printing
 
 `format_sql` is a basic SQL pretty-printer. It parses the SQL into a protobuf AST. It then renders that AST as text with
@@ -126,6 +129,20 @@ print(formatted)
 **Caveats:** The formatter reads the parsed AST, so it removes comments. The PostgreSQL parser discards comments, so the
 tree never holds them. The formatter also discards the whitespace and the layout of the original SQL.
 
+To keep comments, use `deparse` with the `libpg_query` pretty printer. It reads the comments from the original text:
+
+```python
+sql = "select id, name from users -- active only\nwhere active = true"
+print(postgast.deparse(postgast.parse(sql), pretty_print=True, comments_from=sql))
+# SELECT id, name
+# FROM users
+# WHERE
+#     -- active only
+#     active = true
+```
+
+`format_sql` still removes comments.
+
 The formatter changes more often than the rest of the library. It handles the common cases today. Treat the formatting
 rules, the output style, and the supported syntax as unstable. Pin your `postgast` version if you depend on the exact
 output.
@@ -142,7 +159,8 @@ dependency list short.
 `postgast` vendors `libpg_query` as a Git submodule under `vendor/libpg_query`. A hatchling build hook compiles that
 submodule at build time. The hook produces a platform-specific shared library (`libpg_query.so`, `.dylib`, or `.dll`)
 and places it inside the wheel. PyPI carries pre-built wheels for the common platforms, so most users need no C
-compiler.
+compiler. Each platform has one wheel, tagged `py3-none-<platform>`. The wheel holds no Python extension module, so the
+same wheel installs on every Python version from 3.10.
 
 At runtime, `postgast` loads the vendored shared library. It calls the `libpg_query` C functions through Python's
 `ctypes` module. `libpg_query` returns each parse result as serialized protobuf. `postgast` deserializes that result

@@ -659,6 +659,15 @@ class RunCacheConfig:
 
         return to_bool(value)
 
+    def resolve_state_enabled(
+        self, node_config: t.Union[ModelConfig, SnapshotConfig, SeedConfig, TestConfig]
+    ) -> bool:
+        value = self._get_node_config_state_value(node_config, "enabled")
+        if value is None:
+            return True
+
+        return to_bool(value)
+
     @property
     def defer_logging_enabled(self) -> bool:
         return self.defer_log_level.lower() != "off"

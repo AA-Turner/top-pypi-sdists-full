@@ -44,7 +44,7 @@ def transform(batch: pa.RecordBatch, arg_names: list[str] | None) -> dict[str, p
     (ignoring the original column names), except for reserved columns, which keep
     their own name. If arg_names is None, the original column names are used.
     """
+    names = batch.schema.names
     if arg_names is not None:
-        names = resolve_column_names(batch.schema.names, arg_names)
-        return {name: batch.column(i) for i, name in enumerate(names)}
-    return {batch.schema.field(i).name: batch.column(i) for i in range(batch.num_columns)}
+        names = resolve_column_names(names, arg_names)
+    return {name: batch.column(i) for i, name in enumerate(names)}

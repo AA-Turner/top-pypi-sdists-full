@@ -1,8 +1,8 @@
 """Local client attachments, with explicit embedded execution ownership."""
 
 import asyncio
-from collections.abc import AsyncIterator, Callable, Mapping, Sequence
-from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Mapping, Sequence
+from contextlib import asynccontextmanager
 from datetime import timedelta
 from typing import cast
 
@@ -66,39 +66,31 @@ class _LocalAttachment(SessionTransport):
 
     def __init__(self) -> None:
         self._closed = False
+        self._closed_signal = asyncio.Event()
         self._readers: dict[object, LocalSessionRecord] = {}
 
     @property
     def closed(self) -> bool:
         return self._closed
 
-    def _following(self, session_id: str) -> AbstractAsyncContextManager[LocalSessionRecord]:
-        """The record whose events a reader follows, held for as long as it follows them."""
-        raise NotImplementedError
-
     async def _dispose(self) -> None:
         return None
 
-    async def read_events(
-        self, params: EventsReadParams
-    ) -> AsyncIterator[ClientTransportStreamItem]:
-        self._ensure_open()
-        async with self._following(params.session_id) as record:
-            reader = object()
-            self._readers[reader] = record
-            try:
-                async for item in record.read_events(
-                    params, attachment_closed=lambda: self._closed
-                ):
-                    yield item
-            finally:
-                self._readers.pop(reader, None)
+    @asynccontextmanager
+    async def _track_reader(self, record: LocalSessionRecord) -> AsyncIterator[None]:
+        reader = object()
+        self._readers[reader] = record
+        try:
+            yield
+        finally:
+            self._readers.pop(reader, None)
 
     async def close(self) -> None:
         try:
             await self._dispose()
         finally:
             self._closed = True
+            self._closed_signal.set()
             for worker in tuple(self._readers.values()):
                 await worker.notify_subscribers()
             self._notify_tree_watchers()
@@ -186,9 +178,19 @@ class LocalSessionTransport(_LocalAttachment):
         self._ensure_open()
         return await self._owned.request(method, params, result_type)
 
-    @asynccontextmanager
-    async def _following(self, session_id: str) -> AsyncIterator[LocalSessionRecord]:
-        yield self._owned.record
+    async def read_events(
+        self, params: EventsReadParams
+    ) -> AsyncIterator[ClientTransportStreamItem]:
+        self._ensure_open()
+        record = self._owned.record
+        async with self._track_reader(record):
+            stream = record.read_events(params, attachment_closed=lambda: self._closed)
+            try:
+                async for item in stream:
+                    yield item
+            finally:
+                if isinstance(stream, AsyncGenerator):
+                    await stream.aclose()
 
     def watch_callbacks_tree(
         self, params: CallbacksTreeParams
@@ -311,11 +313,22 @@ class LocalManagerAttachment(_LocalAttachment):
             self._start_key = params.idempotency_key
             return result
 
-    @asynccontextmanager
-    async def _following(self, session_id: str) -> AsyncIterator[LocalSessionRecord]:
-        # The manager reopens a saved Session first, and keeps a followed one in memory.
-        async with self._manager.following(session_id) as record:
-            yield record
+    async def read_events(
+        self, params: EventsReadParams
+    ) -> AsyncIterator[ClientTransportStreamItem]:
+        self._ensure_open()
+        stream = self._manager.read_events(
+            params,
+            attachment_closed=lambda: self._closed,
+            closed_signal=self._closed_signal,
+            track_record=self._track_reader,
+        )
+        try:
+            async for item in stream:
+                yield item
+        finally:
+            if isinstance(stream, AsyncGenerator):
+                await stream.aclose()
 
     def watch_callbacks_tree(
         self, params: CallbacksTreeParams

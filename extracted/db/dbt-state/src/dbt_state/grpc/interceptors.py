@@ -9,6 +9,8 @@ import uuid
 
 import grpc
 from query_cache_common.constants import (
+    CLIENT_TYPE_HEADER,
+    CLIENT_TYPE_V1,
     CLOUD_RUN_ID_HEADER,
     INVOCATION_ID_HEADER,
     ORG_ID_HEADER,
@@ -288,6 +290,14 @@ class SystemInfoInterceptor(_MetadataModifyingInterceptor):
     def _modify_metadata(self, metadata: t.List[t.Tuple[str, t.Any]]) -> None:
         metadata.append((SYSTEM_USER_ID_HEADER, self._system_user_id))
         metadata.append((OS_NAME_HEADER, self._os_name))
+
+
+class ClientTypeInterceptor(_MetadataModifyingInterceptor):
+    """Client interceptor that adds x-client-type (`v1`) to all gRPC calls."""
+
+    @override
+    def _modify_metadata(self, metadata: t.List[t.Tuple[str, t.Any]]) -> None:
+        metadata.append((CLIENT_TYPE_HEADER, CLIENT_TYPE_V1))
 
 
 class InvocationInfoInterceptor(_MetadataModifyingInterceptor):

@@ -309,6 +309,10 @@ class Manager:
     keep references to them, or the memory stays allocated during the next
     attempt.
 
+    Each attempt also makes `self.default_device` the process-wide default
+    device, so work on other threads avoids slices that are down. The previous
+    value is restored when the wrapped function exits.
+
     Often, the function will dispatch JAX operations and wait for them to
     complete while creating a log message. If using Python logging, it is
     recommended to set `logging.raiseExceptions=True` to ensure that the
@@ -348,17 +352,20 @@ class Manager:
         else minimum_slice_count
     )
 
-    if max_retries is not None and retry_policy is not None:
-      raise ValueError("Cannot specify both max_retries and retry_policy.")
-
-    if retry_policy is None:
-      if max_retries is None:
-        # Default to unlimited retries if neither parameter is supplied.
-        retry_policy = lambda attempt, error: True
-      else:
-        if max_retries <= 0:
-          raise ValueError("max_retries must be positive.")
-        retry_policy = ElasticRetryLimit(max_retries)
+    if max_retries is not None:
+      warnings.warn(
+          "`max_retries` is deprecated. Please use `retry_policy` instead.",
+          DeprecationWarning,
+          stacklevel=2,
+      )
+      if retry_policy is not None:
+        raise ValueError("Cannot specify both max_retries and retry_policy.")
+      if max_retries <= 0:
+        raise ValueError("max_retries must be positive.")
+      retry_policy = ElasticRetryLimit(max_retries)
+    elif retry_policy is None:
+      # Default to unlimited retries if neither parameter is supplied.
+      retry_policy = lambda attempt, error: True
 
     def decorator(func: _F) -> _F:
       @functools.wraps(func)
@@ -376,10 +383,15 @@ class Manager:
           # Reset available_inactive_slices at attempt start since
           # active_slice_indices has just been updated by wait_for_slices.
           self.available_inactive_slices = frozenset()
-          if pre_callback is not None:
-            pre_callback()
-
+          # Set both defaults to a device of an active slice. The process-wide
+          # default covers threads that libraries run work on, which do not see
+          # thread-local defaults. The thread-local default covers this thread,
+          # because a thread-local default set by the caller takes precedence
+          # over the process-wide default.
+          jax.config.update("jax_default_device", self.default_device)
           with jax.default_device(self.default_device):
+            if pre_callback is not None:
+              pre_callback()
             return func(*args, **kwargs)
 
         def handle_scale_up_error(attempt: int, error: ScaleUpSignalError) -> None:
@@ -419,6 +431,10 @@ class Manager:
                 f"Elastic attempt {attempt} failed."
             ) from error
 
+        # Restored when the elastic run ends. If the caller set a thread-local
+        # default device, this reads that instead of the process-wide default,
+        # so the restore overwrites the process-wide default with it.
+        previous_default_device = jax.config.jax_default_device
         try:
           attempt = 1
           while True:
@@ -430,6 +446,7 @@ class Manager:
               handle_slice_down_error(attempt, error)
             attempt += 1
         finally:
+          jax.config.update("jax_default_device", previous_default_device)
           self.close()
 
       return wrapper  # pyrefly: ignore[bad-return]
@@ -466,13 +483,15 @@ class Manager:
         DeprecationWarning,
         stacklevel=2,
     )
+    if max_retries <= 0:
+      raise ValueError("max_retries must be positive.")
     return self.elastic_retry(
-        max_retries=max_retries,
         minimum_slice_count=None,
         poll_interval=poll_interval,
         timeout=timeout,
         pre_callback=pre_callback,
         on_elastic_event_callback=on_elastic_event_callback,
+        retry_policy=ElasticRetryLimit(max_retries),
     )
 
   def replica_resize(
@@ -503,10 +522,12 @@ class Manager:
         DeprecationWarning,
         stacklevel=2,
     )
+    if max_resizes <= 0:
+      raise ValueError("max_resizes must be positive.")
     return self.elastic_retry(
-        max_retries=max_resizes,
         minimum_slice_count=1,
         poll_interval=poll_interval,
         pre_callback=pre_callback,
         on_elastic_event_callback=on_elastic_event_callback,
+        retry_policy=ElasticRetryLimit(max_resizes),
     )

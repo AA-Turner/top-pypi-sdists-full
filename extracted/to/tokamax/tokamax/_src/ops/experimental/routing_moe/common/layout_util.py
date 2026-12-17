@@ -12,7 +12,6 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 # ==============================================================================
-
 """Functions relevant to layouts. See https://openxla.org/xla/tiled_layout."""
 
 from collections.abc import Sequence
@@ -46,11 +45,12 @@ def to_compact_shape(
   assert len(large_shape) == 2
   rows, cols = large_shape
   packing = 4 // jnp.dtype(dtype).itemsize
-  assert cols % (packing * lanes) == 0, (
-      f"cols ({cols}) must be a positive multiple of packing * lanes"
-      f" ({packing * lanes})."
-  )
-  return (rows, cols // (packing * lanes), packing, lanes)
+  assert (
+      cols % lanes == 0
+  ), f"cols ({cols}) must be a multiple of lanes ({lanes})."
+  chunk_cols = packing * lanes
+  chunks = (cols + chunk_cols - 1) // chunk_cols
+  return (rows, chunks, packing, lanes)
 
 
 def to_large_shape(compact_shape: Sequence[int]) -> tuple[int, int]:
@@ -76,7 +76,7 @@ def to_bank_conflict_aware_stride(
   # If the last log(threshold) bits of the stride contains the threshold value,
   # it is guaranteed that there will not be any conflict for num_steps.
   threshold = bank_size // num_steps
-  # To check if last log(threshold) bits of the stride contains thereshold
+  # To check if last log(threshold) bits of the stride contains threshold
   # value, we create bitmask (1 << threshold) - 1 and check against stride. This
   # is equivalent to performing stride % (2 * threshold). If this value is zero,
   # we simply add 1 to ensure the condition is satisfied.
@@ -88,15 +88,15 @@ def load_compact_to_large(
     vmem: hijax.TransformedRef, real_cols: int
 ) -> jax.Array:
   """Strided load a compact layout VMEM into large layout VREG."""
-
   dtype = vmem.dtype
   itemsize = dtype.itemsize
   uint_dtype = get_uint_dtype(itemsize)
-  stride, packing, lanes = vmem.shape[1:]
+  stride, packing, lanes = map(int, vmem.shape[1:])
+  num_chunks = to_compact_shape((1, real_cols), dtype, lanes=lanes)[1]
   words = vmem.bitcast(jnp.uint32).reshape(-1, lanes)
 
   chunks = []
-  for c in range(real_cols // (packing * lanes)):
+  for c in range(num_chunks):
     packed = words[c::stride]
     if packing > 1:
       unpacked_list = []
@@ -111,20 +111,21 @@ def load_compact_to_large(
         unpacked_list.append(unpacked_shifted.astype(uint_dtype))
       packed = jnp.concat(unpacked_list, axis=-1)
     chunks.append(pltpu.bitcast(packed, dtype))
-  return jnp.concat(chunks, axis=-1)
+  return jnp.concat(chunks, axis=-1)[:, :real_cols]
 
 
 def store_large_to_compact(vmem: hijax.TransformedRef, vreg: jax.Array) -> None:
   """Strided store a large layout VREG into compact layout VMEM."""
-
   dtype = vmem.dtype
   # TODO: Support use case where VREG is in different bitwidth.
   assert vmem.dtype == vreg.dtype
   itemsize = dtype.itemsize
   uint_dtype = get_uint_dtype(itemsize)
-  stride, packing, lanes = vmem.shape[1:]
+  stride, packing, lanes = map(int, vmem.shape[1:])
+  blocks = to_compact_shape(vreg.shape, dtype, lanes=lanes)[1]
+  pad_cols = blocks * packing * lanes - vreg.shape[-1]
+  vreg = jnp.pad(vreg, ((0, 0), (0, pad_cols)))
   words = vmem.bitcast(jnp.uint32).reshape(-1, lanes)
-  blocks = vreg.shape[-1] // (lanes * packing)
 
   chunks = jnp.split(vreg, blocks, axis=-1)
   for i in range(blocks):
@@ -193,3 +194,74 @@ def store_compact_chunk(
   flat = vmem.bitcast(jnp.uint32).reshape(-1, lanes)
   start = first_row * stride + chunk
   flat[start : start + words.shape[0] * stride : stride] = words
+
+
+def concat_along_lane(vregs: list[jax.Array], lanesize: int = 128) -> jax.Array:
+  """Concat list of [rows, 1] along lane dimension."""
+  num_blocks = len(vregs)
+  rows, cols = vregs[0].shape
+  assert cols == 1
+
+  uint_dtype = get_uint_dtype(vregs[0].dtype.itemsize)
+  lane_iota = jax.lax.broadcasted_iota(uint_dtype, (rows, lanesize), 1)
+  new_chunks = []
+  for chunk_start in range(0, num_blocks, lanesize):
+    chunk_list = vregs[chunk_start : chunk_start + lanesize]
+    new_chunk = jnp.broadcast_to(chunk_list[0], lane_iota.shape)
+    for lane, chunk in enumerate(chunk_list[1:], start=1):
+      assert chunk.shape == (rows, 1)
+      bcast_chunk = jnp.broadcast_to(chunk, lane_iota.shape)
+      new_chunk = jnp.where(lane_iota == lane, bcast_chunk, new_chunk)
+    new_chunks.append(new_chunk)
+  return jnp.concat(new_chunks, axis=-1)
+
+
+def split_along_lane(
+    vreg: jax.Array,
+    num_split: int,
+    *,
+    is_replicated: bool,
+    broadcast_size: int,
+    lanesize: int,
+) -> list[jax.Array]:
+  """Splits a lane-packed array into `num_split` arrays along lanes.
+
+  Args:
+    vreg: Lane-packed array of shape `[rows, num_chunks * lanesize]`.
+    num_split: Number of elements to extract from `vreg`.
+    is_replicated: Whether `vreg`'s single scale is already replicated across
+      all lanes in its first chunk, skipping cross-lane reduction when
+      `broadcast_size >= lanesize`.
+    broadcast_size: Target width along axis 1 for each split output.
+    lanesize: Hardware lane width.
+
+  Returns:
+    List of `num_split` arrays each broadcast to `[rows, broadcast_size]`.
+  """
+  rows, cols = vreg.shape
+  assert cols % lanesize == 0
+  assert 0 < num_split <= cols
+  assert broadcast_size >= 1
+
+  if is_replicated and broadcast_size >= lanesize:
+    assert num_split == 1
+    chunk = vreg[:, :lanesize]
+    num_chunks = (broadcast_size + lanesize - 1) // lanesize
+    return [jnp.concatenate([chunk] * num_chunks, axis=1)[:, :broadcast_size]]
+
+  uint_dtype = get_uint_dtype(vreg.dtype.itemsize)
+  lane_iota = jax.lax.broadcasted_iota(uint_dtype, (rows, lanesize), 1)
+  zero = jnp.zeros((), dtype=vreg.dtype)
+  chunks = jnp.split(vreg, cols // lanesize, axis=-1)
+  splits = [
+      jnp.sum(
+          jnp.where(lane_iota == (b % lanesize), chunks[b // lanesize], zero),
+          axis=1,
+          keepdims=True,
+      )
+      for b in range(num_split)
+  ]
+  if broadcast_size == 1:
+    return splits
+  return [jnp.broadcast_to(s, (rows, broadcast_size)) for s in splits]
+

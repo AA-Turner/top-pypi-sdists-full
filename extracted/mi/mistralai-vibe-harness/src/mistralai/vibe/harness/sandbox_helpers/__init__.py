@@ -8,6 +8,7 @@ import argparse
 import base64
 import contextlib
 import errno
+import io
 import json
 import os
 import secrets
@@ -22,7 +23,7 @@ import time
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, BinaryIO, Literal, Required, TypedDict, cast
+from typing import TYPE_CHECKING, BinaryIO, Literal, Required, TextIO, TypedDict, cast
 
 from . import (
     filesystem,
@@ -67,7 +68,7 @@ from .workspace import (
 if TYPE_CHECKING:
     from .processes.windows import ProcessTreeJob
 
-BUNDLE_DIGEST = "sha256:095607bcde4393602e5187f1d214513c78800112b706fc334dbd5b77bc3dd331"
+BUNDLE_DIGEST = "sha256:08eb6f57fddcae5f58ee7ff9f6712052c5fee8113ab30e5d2d27e94f700afe68"
 FILE_DIFF_PREVIEW_BLOCKS_ANNOTATION_KEY = "mistralai.vibe.harness.file_diff_preview_blocks"
 # The exact text a write or an edit replaced, so a reader can restore the file.
 # Not exact on hosts that redact secrets from tool output: the mask replaces them.
@@ -86,9 +87,14 @@ DEFAULT_BASH_TIMEOUT_SECONDS = 120
 
 class SandboxHelperRequest(TypedDict, total=False):
     workspace: Required[str]
+    # Trusted host-supplied directories accepted alongside `workspace` by file tools.
+    extra_roots: list[str]
     # Set by a Host that runs the helper in a sandbox rather than on the
     # user's machine: a new file's line ending then comes from nearby files.
     sandbox: bool
+    # Trusted host-only authorization from one explicit local approval answer; never from the model.
+    allow_outside_default_scope: bool
+    authorized_path: str
 
 
 class ReadFileRequest(SandboxHelperRequest, total=False):
@@ -259,7 +265,11 @@ def main(argv: list[str] | None = None) -> int:
         response = execute_process(arguments.operation, request)
     else:
         if os.name != "nt":
-            signal.signal(signal.SIGTERM, _raise_terminated)
+            # Only `bash` waits for a command it can stop and still answer for; any other
+            # operation stops at once, so a cancelled write or edit does not go on.
+            signal.signal(
+                signal.SIGTERM, _request_stop if arguments.operation == "bash" else _stop_now
+            )
         started_at = time.monotonic()
         try:
             response = execute(arguments.operation, cast(SandboxToolRequest, request))
@@ -268,7 +278,9 @@ def main(argv: list[str] | None = None) -> int:
             return COMMAND_NOT_STARTED_EXIT_CODE
         response["duration_ms"] = round((time.monotonic() - started_at) * 1000)
     print(json.dumps(response, ensure_ascii=False, separators=(",", ":")))
-    return 0
+    # A helper told to stop still answers, and exits as on SIGTERM: only a host that stopped it at
+    # its own limit for the call reads that answer.
+    return 128 + signal.SIGTERM if _stop_requested else 0
 
 
 def _not_started_reason(error: OSError) -> str:
@@ -306,7 +318,13 @@ def _decode_request(encoded: str) -> dict[str, object]:
 def _read_file(request: Mapping[str, object]) -> tuple[JsonValue, list[JsonValue] | None]:
     workspace = get_trusted_workspace(request)
     requested_path = _required_str(request, "path")
-    resolved = path_policy.resolve_file_tool_path(workspace, requested_path)
+    resolved = path_policy.resolve_file_tool_path(
+        workspace,
+        requested_path,
+        extra_roots=path_policy.get_trusted_extra_roots(request),
+        allow_outside_default_scope=request.get("allow_outside_default_scope") is True,
+        authorized_path=path_policy.optional_authorized_path(request),
+    )
     target = resolved.path
     offset = _nonnegative_int(request, "offset", default=0)
     limit = _positive_optional_int(request, "limit")
@@ -406,7 +424,14 @@ def _write_file(
     """
     workspace = get_trusted_workspace(request)
     requested_path = _required_str(request, "path")
-    resolved = path_policy.resolve_file_tool_path(workspace, requested_path)
+    allow_outside = request.get("allow_outside_default_scope") is True
+    resolved = path_policy.resolve_file_tool_path(
+        workspace,
+        requested_path,
+        extra_roots=path_policy.get_trusted_extra_roots(request),
+        allow_outside_default_scope=allow_outside,
+        authorized_path=path_policy.optional_authorized_path(request),
+    )
     target = resolved.path
     try:
         content_text = _required_str(request, "content")
@@ -424,6 +449,12 @@ def _write_file(
             details={"limit_bytes": MAX_FILE_BYTES, "size_bytes": len(content)},
         )
 
+    if target == resolved.root:
+        raise SandboxToolError(
+            "invalid_path",
+            f"Path is not a file: {target}",
+            details={"path": str(target)},
+        )
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
     except (FileExistsError, NotADirectoryError) as error:
@@ -445,7 +476,9 @@ def _write_file(
     newline = (
         line_endings.file_newline(target) if file_existed else None
     ) or line_endings.new_file_newline(
-        target, sandbox=request.get("sandbox") is True, workspace=workspace
+        target,
+        sandbox=request.get("sandbox") is True,
+        workspace=workspace if resolved.is_temporary or allow_outside else resolved.root,
     )
     content_text = line_endings.from_lf(line_endings.to_lf(content_text), newline)
     content = content_text.encode("utf-8")
@@ -558,6 +591,7 @@ def _bash(request: Mapping[str, object]) -> SandboxToolResponse:
     )
     call_key = _optional_str(request, "call_key")
     timed_out = False
+    stopped = False
     output_limit_reached = False
     writers_left = False
     write_errors: set[str] = set()
@@ -566,6 +600,18 @@ def _bash(request: Mapping[str, object]) -> SandboxToolResponse:
 
     submitted_command = command
     command = _in_command_shell(command, windows_shell)
+    command_groups = os.environ.get(COMMAND_GROUPS_ENV) if os.name != "nt" else None
+    # A stop that came before the command starts keeps it from starting; the call still answers.
+    if _stop_requested:
+        return build_bash_tool_response(
+            command=submitted_command,
+            stdout="",
+            stderr="",
+            returncode=-1,
+            was_truncated=False,
+            timed_out=True,
+            timeout_seconds=timeout_seconds,
+        )
     with contextlib.ExitStack() as files:
         with _starting_command():
             stdout_file = files.enter_context(tempfile.TemporaryFile())
@@ -576,7 +622,7 @@ def _bash(request: Mapping[str, object]) -> SandboxToolResponse:
                 shell=isinstance(command, str),  # nosec B602 - the model's command, in its sandbox
                 cwd=workspace,
                 stdin=subprocess.DEVNULL,
-                env={**os.environ, COMMAND_MARKER_ENV: "1"},
+                env=_command_environment(),
                 stdout=stdout_file if pipes is None else pipes[0][1],
                 stderr=stderr_file if pipes is None else pipes[1][1],
                 start_new_session=os.name != "nt",
@@ -591,6 +637,8 @@ def _bash(request: Mapping[str, object]) -> SandboxToolResponse:
         # or a SIGTERM while it is written still stops the command.
         call_record = contextlib.ExitStack()
         try:
+            if command_groups is not None:
+                _record_command_group(command_groups, process.pid)
             call_record.enter_context(running_calls.recorded(call_key, process.pid))
             if pipes is not None:
                 for (read_end, write_end), output in zip(
@@ -602,7 +650,7 @@ def _bash(request: Mapping[str, object]) -> SandboxToolResponse:
             forwarder = (
                 partial_result_frames.OutputForwarder(
                     {"stdout": stdout_file, "stderr": stderr_file},
-                    sys.stderr,
+                    _PartialResultsToHost(sys.stderr),
                     limit=MAX_PROCESS_OUTPUT_BYTES,
                     known_fields={"command": submitted_command},
                 )
@@ -623,14 +671,11 @@ def _bash(request: Mapping[str, object]) -> SandboxToolResponse:
         except _OutputLimitError:
             output_limit_reached = True
             _stop_process_tree(process, job)
-        except _Terminated:
+        except _StopRequestedError:
             # The command runs in a session of its own: a host that stops only the helper's process
             # group would leave it running.
+            stopped = True
             _stop_process_tree(process, job)
-            # The command is stopped: a stop that waits for this helper may return now.
-            call_record.close()
-            _discard_leftover_output(readers, write_errors)
-            raise SystemExit(128 + signal.SIGTERM) from None
         except BaseException:
             # A helper that fails while it waits, for example one whose host stopped reading its
             # partial results, leaves no command running without a reader of its result.
@@ -669,7 +714,11 @@ def _bash(request: Mapping[str, object]) -> SandboxToolResponse:
         stderr=stderr,
         returncode=process.returncode if process.returncode is not None else -1,
         was_truncated=stdout_truncated or stderr_truncated,
-        timed_out=timed_out,
+        # A host's own limit for the call counts the helper's start too, so it can pass before
+        # `timeout_seconds` do: the host then stops the helper, and reads this answer as the
+        # call's timeout. `main` marks the answer with the stop's exit code, so a host that did not
+        # stop the call at its limit, as when a command killed its helper, does not read it.
+        timed_out=timed_out or stopped,
         timeout_seconds=timeout_seconds,
     )
 
@@ -706,6 +755,8 @@ def _wait(
     deadline = time.monotonic() + timeout_seconds
     next_frame = time.monotonic() + partial_result_frames.FRAME_INTERVAL_SECONDS
     while True:
+        if _stop_requested:
+            raise _StopRequestedError
         interval = min(_OUTPUT_CHECK_INTERVAL_SECONDS, max(deadline - time.monotonic(), 0))
         try:
             if pipes:
@@ -831,18 +882,57 @@ class _OutputLimitError(Exception):
     """A command's stdout or stderr grew past ``MAX_BASH_CAPTURED_OUTPUT_BYTES``."""
 
 
-class _Terminated(BaseException):
-    """The helper program was told to stop with SIGTERM.
+class _StopRequestedError(Exception):
+    """The helper program was told to stop with SIGTERM while it waited for a command."""
 
-    Only ``main`` turns SIGTERM into it: a process that calls the helpers as a library keeps its own
-    signal handling.
+
+# Whether the helper program was told to stop with SIGTERM while it ran `bash`. Only `main` turns
+# SIGTERM into a stop request, so a process that calls the helpers as a library keeps its own signal
+# handling. The request is only recorded: the wait for the command checks it and stops the command,
+# so the helper still writes its answer whole, whenever the signal came.
+_stop_requested = False
+
+
+def _request_stop(_signum: int, _frame: object) -> None:
+    global _stop_requested
+    _stop_requested = True
+
+
+class _PartialResultsToHost:
+    """Write partial results to the helper's stderr, and give up once the helper is told to stop.
+
+    A host that stopped the call may no longer read stderr, so a write could wait for ever, and a
+    signal does not end it: a write to a pipe that took part of its data goes on without running
+    the signal's handler. So each write waits until the pipe takes ``select.PIPE_BUF`` bytes, which
+    it then takes without waiting, and checks for a stop between two waits.
     """
 
+    def __init__(self, stream: TextIO) -> None:
+        self._stream = stream
 
-def _raise_terminated(_signum: int, _frame: object) -> None:
-    # Once: a second SIGTERM would interrupt the stop of the command that the first one started.
-    signal.signal(signal.SIGTERM, signal.SIG_IGN)
-    raise _Terminated
+    def write(self, text: str) -> int:
+        try:
+            descriptor = self._stream.fileno()
+        except (OSError, io.UnsupportedOperation):
+            # Not an OS file, such as a capture in memory: no reader can leave it full.
+            return self._stream.write(text)
+        # What the stream holds goes first.
+        self._stream.flush()
+        data = memoryview(text.encode())
+        while data:
+            if _stop_requested:
+                raise _StopRequestedError
+            _, writable, _ = select.select([], [descriptor], [], _OUTPUT_CHECK_INTERVAL_SECONDS)
+            if writable:
+                data = data[os.write(descriptor, data[: select.PIPE_BUF]) :]
+        return len(text)
+
+    def flush(self) -> None:
+        self._stream.flush()
+
+
+def _stop_now(_signum: int, _frame: object) -> None:
+    raise SystemExit(128 + signal.SIGTERM)
 
 
 def _discard_leftover_output(readers: dict[int, BinaryIO], write_errors: set[str]) -> bool:
@@ -912,6 +1002,22 @@ def _stop_process_tree(
             os.killpg(os.getpgid(process.pid), signal.SIGKILL)
     with contextlib.suppress(subprocess.TimeoutExpired):
         process.wait(timeout=5)
+
+
+COMMAND_GROUPS_ENV = "MISTRAL_VIBE_HARNESS_COMMAND_GROUPS"
+"""Names a folder where a bash command records its process group, as `<shell group>-<group>`,
+which a host that has no container to delete stops when its sandbox ends: what the command left
+running in the background. The helper's `bash` tool removes it from its command's environment."""
+
+
+def _command_environment() -> dict[str, str]:
+    environment = {name: value for name, value in os.environ.items() if name != COMMAND_GROUPS_ENV}
+    return {**environment, COMMAND_MARKER_ENV: "1"}
+
+
+def _record_command_group(command_groups: str, group: int) -> None:
+    with contextlib.suppress(OSError):
+        (Path(command_groups) / f"{os.getpgrp()}-{group}").touch()
 
 
 def _required_str(request: Mapping[str, object], name: str) -> str:

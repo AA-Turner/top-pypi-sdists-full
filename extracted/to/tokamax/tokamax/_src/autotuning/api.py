@@ -44,7 +44,9 @@ def _serialize_bound_args_autotuning_data(
     value: BoundArgsAutotuningData, info
 ) -> tuple[dict[str, Any], dict[str, Any]]:
   ba, data = value
-  ba = ba.replace(op=ba.op.replace(config=None, vjp=None))
+  ba = ba.replace(
+      op=ba.op.replace(config=None, vjp=None, residual_checkpoint_name=None)
+  )
   ba_data = _BOUND_ARGS_ADAPTER.dump_python(ba, info)
   del ba_data["op"]["config"]
   del ba_data["op"]["vjp"]
@@ -117,7 +119,7 @@ class AutotuningResult:
     # Convert to a dictionary and serialize out the op.
     device_autotuning_dict = {}
     for ba, data in self.data:
-      device_autotuning_dict.setdefault(ba.op, {})[
+      device_autotuning_dict.setdefault(ba.op._cache_key_op(), {})[  # pylint: disable=protected-access
           ba.arguments
       ] = data.prune_errors()
 
@@ -142,7 +144,9 @@ class AutotuningResult:
     overlay = {}
     for ba, data in self.data:
       key = ba.autotuning_cache_key
-      overlay.setdefault(ba.op, {}).setdefault(self.device_kind, {})[key] = data
+      overlay.setdefault(ba.op._cache_key_op(), {}).setdefault(  # pylint: disable=protected-access
+          self.device_kind, {}
+      )[key] = data
     stack = op_lib.AUTOTUNING_CACHE_OVERLAY_STACK
     object.__setattr__(self, "_token", stack.set(stack.get() + (overlay,)))
     result_stack = _AUTOTUNING_RESULT_OVERLAY_STACK
@@ -180,10 +184,13 @@ class AutotuningResult:
     """
     if self.device_kind != other.device_kind:
       raise ValueError("Device kinds do not match.")
-    data = {(ba.op, ba.autotuning_cache_key): (ba, d) for ba, d in self.data}
+    data = {
+        (ba.op._cache_key_op(), ba.autotuning_cache_key): (ba, d)  # pylint: disable=protected-access
+        for ba, d in self.data
+    }
 
     for new_ba, new_data in other.data:
-      key = (new_ba.op, new_ba.autotuning_cache_key)
+      key = (new_ba.op._cache_key_op(), new_ba.autotuning_cache_key)  # pylint: disable=protected-access
       ba, d = data.setdefault(key, (new_ba, new_data))
       if d is not new_data:
         data[key] = (ba, d | new_data)
@@ -209,7 +216,11 @@ def dump_bound_args_to_json(bound_args: Sequence[op_lib.BoundArguments]) -> str:
       bound_arg: op_lib.BoundArguments,
   ) -> op_lib.BoundArguments:
     """Strips the VJP and config from the BoundArguments."""
-    return bound_arg.replace(op=bound_arg.op.replace(vjp=None, config=None))
+    return bound_arg.replace(
+        op=bound_arg.op.replace(
+            vjp=None, config=None, residual_checkpoint_name=None
+        )
+    )
 
   json_list = [
       op_lib.BOUND_ARGS_ADAPTER.dump_python(bound_arg, mode="json")
@@ -332,12 +343,13 @@ def autotune(
 
   if prev_result is not None:
     existing_keys = {
-        (ba.op, ba.autotuning_cache_key) for ba, _ in prev_result.data
+        (ba.op._cache_key_op(), ba.autotuning_cache_key)  # pylint: disable=protected-access
+        for ba, _ in prev_result.data
     }
     bound_args = [
         ba
         for ba in bound_args
-        if (ba.op, ba.autotuning_cache_key) not in existing_keys
+        if (ba.op._cache_key_op(), ba.autotuning_cache_key) not in existing_keys  # pylint: disable=protected-access
     ]
 
   if not ignore_cache:

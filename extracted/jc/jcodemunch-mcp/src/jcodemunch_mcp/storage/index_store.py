@@ -22,6 +22,7 @@ from .sqlite_store import (
     _default_base_path,
     _meta_names_other_repo,
 )
+from ..exe_path import resolve_program
 
 logger = logging.getLogger(__name__)
 
@@ -753,7 +754,13 @@ INDEX_VERSION = 17
 # 43: A terminal top-level parameter separator and following slash-style trivia
 #   add no binding. Stored counts change on unchanged source, so indexes and
 #   parse caches refresh through the established generation.
-PARSER_GENERATION = 43
+# 44 (L-448): Java, Kotlin, PHP, Scala and Dart declarations record their
+#   annotations as decorators, read where each grammar puts them (Java and
+#   Kotlin `modifiers`, PHP `attribute_list`, Scala and Dart children); Java
+#   fields and constants too. Every Java symbol recorded none. Stored symbols
+#   change on unchanged source, so indexes and parse caches refresh through
+#   the generation.
+PARSER_GENERATION = 44
 
 
 @dataclass(frozen=True)
@@ -824,7 +831,7 @@ def _get_git_head(repo_path: Path) -> Optional[str]:
     """Get current HEAD commit hash for a git repo, or None."""
     try:
         result = subprocess.run(
-            ["git", "rev-parse", "HEAD"],
+            [resolve_program("git"), "rev-parse", "HEAD"],
             cwd=str(repo_path),
             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5,
             stdin=subprocess.DEVNULL,
@@ -845,7 +852,7 @@ def _get_git_branch(repo_path: Path) -> Optional[str]:
     """
     try:
         result = subprocess.run(
-            ["git", "rev-parse", "--abbrev-ref", "HEAD"],
+            [resolve_program("git"), "rev-parse", "--abbrev-ref", "HEAD"],
             cwd=str(repo_path),
             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5,
             stdin=subprocess.DEVNULL,

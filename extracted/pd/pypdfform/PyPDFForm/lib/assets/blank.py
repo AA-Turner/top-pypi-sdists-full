@@ -12,12 +12,10 @@ easily generate a PDF containing multiple identical blank pages.
 from __future__ import annotations
 
 from functools import cached_property
-from io import BytesIO
-
-from reportlab.pdfgen.canvas import Canvas
 
 from ..constants import BLANK_PAGE_DEFAULT_HEIGHT, BLANK_PAGE_DEFAULT_WIDTH
 from ..middleware.rules import Integer, Number
+from ..reportlab_drawing import field_page
 from ..utils import merge_pdfs
 
 
@@ -58,8 +56,7 @@ class BlankPage:
         Multiplication operator to merge multiple blank pages into one PDF.
 
         This allows syntax like `BlankPage() * 3` to create a 3-page PDF.
-        It merges copies of the current blank page asset using the efficient
-        pairwise merging strategy implemented in `merge_pdfs`.
+        It merges copies of the current blank page asset with `merge_pdfs`.
 
         Args:
             count (int): The number of blank pages to merge. Must be an integer >= 1.
@@ -101,11 +98,4 @@ class BlankPage:
         Returns:
             bytes: The byte stream of the generated blank PDF page.
         """
-        result = BytesIO()
-
-        canvas = Canvas(result, pagesize=(self.width, self.height))
-        canvas.showPage()
-        canvas.save()
-        result.seek(0)
-
-        return result.read()
+        return field_page((self.width, self.height))

@@ -8,6 +8,7 @@
 #
 
 import os
+from unittest import mock
 from unittest.case import expectedFailure
 from unittest.case import skipIf
 
@@ -20,7 +21,10 @@ from commoncode.system import on_windows
 
 from typecode.contenttype import get_filetype
 from typecode.contenttype import get_pygments_lexer
+from typecode.contenttype import get_text_file_start
+from typecode.contenttype import Type
 from typecode.contenttype import get_type
+from typecode.contenttype import LexerClassNotFound
 
 from filetype_test_utils import is_arm_architecture
 
@@ -86,6 +90,13 @@ class TestContentTypeComplex(FileBasedTesting):
             expected = "text/plain"
         assert get_mimetype_file(test_file) == expected
 
+    def test_directory_content_flags(self):
+        directory = get_type(self.get_temp_dir())
+        info = directory.to_dict()
+        assert info["is_dir"] is True
+        assert info["is_data"] is False
+        assert info["is_archive"] is False
+
     @skipIf(on_windows, "Windows does not have (well supported) links.")
     def test_symbolink_links(self):
         test_dir = self.extract_test_tar("contenttype/links/links.tar.gz", verbatim=True)
@@ -103,6 +114,9 @@ class TestContentTypeComplex(FileBasedTesting):
         test_file3 = os.path.join(test_dir, "prunedirs/targets/simlink_to_missing_file")
         assert is_link(test_file3)
         assert is_broken_link(test_file3)
+        info = get_type(test_file3).to_dict()
+        assert info["is_data"] is False
+        assert info["is_archive"] is False
         assert get_link_target(test_file3) == "../sources/temp.txt"
 
         test_file4 = os.path.join(test_dir, "prunedirs/targets/simlink_to_missing_dir")
@@ -259,6 +273,22 @@ class TestContentTypeComplex(FileBasedTesting):
         assert get_filetype(test_file) == "compiled java class data, version 46.0 (java 1.2)"
         assert get_filetype_pygment(test_file) == ""
 
+    def test_compiled_gettext_mo_filetype_file_excludes_translations(self):
+        expected = {
+            "one-message.mo": "GNU message catalog (little endian), revision 0.0, 1 message",
+            "content-type-header.mo": "GNU message catalog (little endian), revision 0.0, 2 messages",
+            "project-id-header.mo": "GNU message catalog (little endian), revision 0.0, 2 messages",
+            "string-table-offset.mo": (
+                "GNU message catalog (little endian), revision 0.0, 1 message, at 0x30 string table"
+            ),
+            "sysdep-messages.mo": (
+                "GNU message catalog (little endian), revision 0.1, 1 message, 0 sysdep message"
+            ),
+        }
+        test_dir = self.get_test_loc("contenttype/compiled/gettext")
+        results = {name: get_filetype_file(os.path.join(test_dir, name)) for name in expected}
+        assert results == expected
+
     def test_compiled_python_1(self):
         test_dir = self.extract_test_zip("contenttype/compiled/python/compiled.zip")
         test_file = os.path.join(test_dir, "command.pyc")
@@ -407,3 +437,71 @@ class TestContentTypeComplex(FileBasedTesting):
         test_dir = self.get_test_loc("contenttype/size")
         result = size(test_dir)
         assert result == 18
+
+    def test_is_binary_on_binary_data_without_a_known_format(self):
+        test_file = self.get_test_loc("filetest/data/mysql-arch")
+        assert is_binary(test_file)
+
+    def test_is_binary_on_pdf_starting_with_text(self):
+        assert is_binary(self.get_test_loc("filetest/doc/pdf/text-start.pdf"))
+        # A CSV file with a .pdf extension is not a PDF.
+        assert not is_binary(self.get_test_loc("filetest/doc/pdf/notpdf.pdf"))
+
+    def test_is_pdf_with_text_does_not_parse_other_files(self):
+        test_file = self.get_test_loc("contenttype/code/c/c_code.c")
+        with mock.patch("typecode.contenttype.PDFParser") as pdf_parser:
+            # A new Type, as get_type() caches the Type of a path.
+            assert not Type(test_file).is_pdf_with_text
+        pdf_parser.assert_not_called()
+        assert get_type(self.get_test_loc("filetest/doc/pdf/pdf.pdf")).is_pdf_with_text
+
+    def test_is_pdf_with_text_on_a_truncated_pdf(self):
+        test_type = get_type(self.get_test_loc("contenttype/doc/pdf/truncated.pdf"))
+        assert test_type.is_pdf
+        assert not test_type.is_pdf_with_text
+
+    def test_is_macho(self):
+        for name in ("macho-executable", "macho-universal.dylib"):
+            test_file = self.get_test_loc(f"filetest/compiled/mac/{name}")
+            assert get_type(test_file).is_macho, name
+        assert not get_type(self.get_test_loc("filetest/binary/windows.dll")).is_macho
+
+    def test_programming_language_of_a_license_without_extension(self):
+        test_type = get_type(self.get_test_loc("filetest/text/LICENSE3"))
+        assert not test_type.is_source
+        assert test_type.programming_language == ""
+
+    def test_get_pygments_lexer_retries_an_uppercase_file_name_in_lowercase(self):
+        test_file = os.path.join(self.get_temp_dir(), "Hello.JAVA")
+        with open(test_file, "w") as f:
+            f.write("class Hello {}\n")
+        assert get_pygments_lexer(test_file).name == "Java"
+
+    def test_get_pygments_lexer_looks_up_a_lowercase_file_name_once(self):
+        test_file = os.path.join(self.get_temp_dir(), "notes.unknown")
+        with open(test_file, "w") as f:
+            f.write("some notes\n")
+        with mock.patch(
+            "typecode.contenttype.get_lexer_for_filename", side_effect=LexerClassNotFound
+        ) as get_lexer:
+            assert get_pygments_lexer(test_file) is None
+        get_lexer.assert_called_once_with(test_file)
+
+    def test_get_text_file_start_falls_back_to_bytes(self):
+        test_file = self.get_temp_file()
+        with open(test_file, "wb") as f:
+            # Invalid in both UTF-8 and cp1252, the default encoding of Western Windows.
+            f.write(b"caf\x81 au lait")
+        content = get_text_file_start(test_file)
+        # The encoding of the non-UTF-8 byte is guessed, so only check the rest.
+        assert content.startswith("caf")
+        assert content.endswith(" au lait")
+
+    def test_get_text_file_start_returns_none_for_a_missing_file(self):
+        assert get_text_file_start(self.get_temp_file()) is None
+
+    def test_get_text_file_start_does_not_swallow_keyboard_interrupt(self):
+        test_file = self.get_test_loc("contenttype/code/c/c_code.c")
+        with mock.patch("typecode.contenttype.io.open", side_effect=KeyboardInterrupt):
+            with pytest.raises(KeyboardInterrupt):
+                get_text_file_start(test_file)

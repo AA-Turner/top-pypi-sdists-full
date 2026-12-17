@@ -16,6 +16,7 @@ from ...foundation.request_identity.request_identity import (
     CLIENT_VERSION_HEADER,
     client_headers_scope,
     client_version_headers)
+from ...foundation import key_limit
 from ...sdk.settings import workspace_limit
 from ..delivery import accounting
 from ...foundation.token_budget.token_budget import TokenizerUnavailable, count_tokens
@@ -177,7 +178,9 @@ def with_auth_and_health(inner: Any, *, mcp_path: str = "/mcp", token_rejected: 
                 return
             await _send_json(send, 200, b'{"status":"ok"}')
             return
-        headers = dict(scope.get("headers") or [])
+        # Read once: ASGI allows any iterable, and the key limit below reads the raw pairs again.
+        raw_headers = list(scope.get("headers") or [])
+        headers = dict(raw_headers)
         # The origin this request arrived at (mcp.prbe.ai or mcp.research...): the
         # metadata and the 401 challenge both name it, so a client checking that
         # `resource` matches the URL it connected to accepts either alias.
@@ -220,6 +223,9 @@ def with_auth_and_health(inner: Any, *, mcp_path: str = "/mcp", token_rejected: 
         # never lends a request a limit of its own. The token check below (`/v1/me`)
         # does not carry it: a limit is never a reason to refuse a key.
         forwarded_limit = workspace_limit.forward_from(headers)
+        # The CALLER's key limit (`X-Probe-Key-Limit: daemon|read`), forwarded the same way, from the raw
+        # pairs so two differing values are caught: dropping it would hand their machine key full power.
+        forwarded_key_limit = key_limit.forward_from(raw_headers)
         client_headers_reset = _client_headers_var.set(client_headers)
         # Per-request accounting holder. Bound for EVERY hosted request, but only
         # emitted for ones that actually ran a tool (see accounting.emit) -- so
@@ -238,7 +244,11 @@ def with_auth_and_health(inner: Any, *, mcp_path: str = "/mcp", token_rejected: 
         # version). Binding `{}` is deliberate and not the same as leaving it
         # unset: a caller that reported nothing must reach the backend with no
         # version, never with ours.
-        with client_headers_scope(client_headers), workspace_limit.forwarded_scope(forwarded_limit):
+        with (
+            client_headers_scope(client_headers),
+            workspace_limit.forwarded_scope(forwarded_limit),
+            key_limit.bind_forwarded(forwarded_key_limit),
+        ):
             try:
                 if path.startswith(mcp_path):
                     refused = None

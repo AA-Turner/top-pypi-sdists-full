@@ -533,18 +533,7 @@ class CapabilityActionExecutor(ActionExecutor):
                 refresh_capabilities_requested=result.refresh_capabilities_requested,
             )
         if isinstance(result, ProvidedToolInvocationFailed):
-            core_result = core_protocol.ToolFailureResult.model_validate(
-                {
-                    "content": result.content,
-                    "error": result.error,
-                    **({"_meta": result.metadata} if result.metadata else {}),
-                }
-            )
-            if "structured_content" in result.model_fields_set:
-                core_result = core_result.model_copy(
-                    update={"structured_content": result.structured_content}
-                )
-                core_result.model_fields_set.add("structured_content")
+            core_result = result.to_core_result()
             return ActionExecutionResult(
                 action_id=action.action_id,
                 command=core_protocol.ToolFailedEvent(

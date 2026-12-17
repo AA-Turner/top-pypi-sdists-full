@@ -14,6 +14,7 @@ Usage::
     from types_boto3_sesv2.paginator import (
         ListEmailIdentityCertificatesPaginator,
         ListMultiRegionEndpointsPaginator,
+        ListRecommendationEventsPaginator,
         ListReputationEntitiesPaginator,
         ListResourceTenantsPaginator,
         ListTenantResourcesPaginator,
@@ -25,6 +26,7 @@ Usage::
 
     list_email_identity_certificates_paginator: ListEmailIdentityCertificatesPaginator = client.get_paginator("list_email_identity_certificates")
     list_multi_region_endpoints_paginator: ListMultiRegionEndpointsPaginator = client.get_paginator("list_multi_region_endpoints")
+    list_recommendation_events_paginator: ListRecommendationEventsPaginator = client.get_paginator("list_recommendation_events")
     list_reputation_entities_paginator: ListReputationEntitiesPaginator = client.get_paginator("list_reputation_entities")
     list_resource_tenants_paginator: ListResourceTenantsPaginator = client.get_paginator("list_resource_tenants")
     list_tenant_resources_paginator: ListTenantResourcesPaginator = client.get_paginator("list_tenant_resources")
@@ -44,6 +46,8 @@ from .type_defs import (
     ListEmailIdentityCertificatesResponseTypeDef,
     ListMultiRegionEndpointsRequestPaginateTypeDef,
     ListMultiRegionEndpointsResponseTypeDef,
+    ListRecommendationEventsRequestPaginateTypeDef,
+    ListRecommendationEventsResponseTypeDef,
     ListReputationEntitiesRequestPaginateTypeDef,
     ListReputationEntitiesResponseTypeDef,
     ListResourceTenantsRequestPaginateTypeDef,
@@ -62,6 +66,7 @@ else:
 __all__ = (
     "ListEmailIdentityCertificatesPaginator",
     "ListMultiRegionEndpointsPaginator",
+    "ListRecommendationEventsPaginator",
     "ListReputationEntitiesPaginator",
     "ListResourceTenantsPaginator",
     "ListTenantResourcesPaginator",
@@ -104,6 +109,24 @@ class ListMultiRegionEndpointsPaginator(_ListMultiRegionEndpointsPaginatorBase):
         """
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sesv2/paginator/ListMultiRegionEndpoints.html#SESV2.Paginator.ListMultiRegionEndpoints.paginate)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_sesv2/paginators/#listmultiregionendpointspaginator)
+        """
+
+if TYPE_CHECKING:
+    _ListRecommendationEventsPaginatorBase = Paginator[ListRecommendationEventsResponseTypeDef]
+else:
+    _ListRecommendationEventsPaginatorBase = Paginator  # type: ignore[assignment]
+
+class ListRecommendationEventsPaginator(_ListRecommendationEventsPaginatorBase):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sesv2/paginator/ListRecommendationEvents.html#SESV2.Paginator.ListRecommendationEvents)
+    [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_sesv2/paginators/#listrecommendationeventspaginator)
+    """
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[ListRecommendationEventsRequestPaginateTypeDef]
+    ) -> PageIterator[ListRecommendationEventsResponseTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sesv2/paginator/ListRecommendationEvents.html#SESV2.Paginator.ListRecommendationEvents.paginate)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_sesv2/paginators/#listrecommendationeventspaginator)
         """
 
 if TYPE_CHECKING:

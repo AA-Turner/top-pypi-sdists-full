@@ -32,8 +32,12 @@ def enable() -> None:
     """
     Enable sys.monitoring events if possible. We currently use this as a workaround for
     string propagation loss that results from bytecode specialization introduced in
-    python 3.12. Enabling sys.monitoring prevents bytecode specialization from occurring
+    python 3.11. Enabling sys.monitoring prevents bytecode specialization from occurring
     for the monitored instructions. See the related pytest fixture for more detail.
+
+    sys.monitoring doesn't exist in python 3.11. There, the C extension hooks tp_str
+    instead, which specialized str() calls still go through; see apply_cast_patches in
+    src/contrast/extensions/common/cast.c.
 
     This is a fairly blunt solution to this problem, and in the future it may not be
     necessary.

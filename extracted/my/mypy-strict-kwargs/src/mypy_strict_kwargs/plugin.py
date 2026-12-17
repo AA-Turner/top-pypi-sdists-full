@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, time
 from functools import partial
 from pathlib import Path
-from typing import NoReturn, TypeGuard, assert_never
+from typing import NoReturn, TypeGuard, assert_never, override
 
 from mypy.errorcodes import CALL_ARG
 from mypy.errors import CompileError
@@ -69,6 +69,7 @@ from mypy.nodes import (
     SuperExpr,
     SymbolNode,
     TemplateStrExpr,
+    TempNode,
     TryStmt,
     TupleExpr,
     TypeAlias,
@@ -119,12 +120,11 @@ from mypy.types import (
     UnpackType,
     get_proper_type,
 )
-from typing_extensions import override
 
 _CallExprContainer = Expression | Statement
 
 
-@dataclass(kw_only=True)
+@dataclass(frozen=True, kw_only=True)
 class _Scope:
     """Names bound while collecting calls from one Python scope."""
 
@@ -254,7 +254,7 @@ class _CollectedCalls(list[CallExpr]):
         A ``nonlocal`` declaration binds nothing by itself; it says that
         assignments belong to an enclosing function scope.
         """
-        self._scopes[-1].nonlocal_names |= names
+        self._scopes[-1].nonlocal_names.update(names)
 
     def bind(self, names: set[str], /) -> None:
         """Record names bound by the scope being collected."""
@@ -268,8 +268,8 @@ class _CollectedCalls(list[CallExpr]):
         name resolving to an enclosing scope.
         """
         scope = self._scopes[-1]
-        scope.names |= names
-        scope.global_names |= names
+        scope.names.update(names)
+        scope.global_names.update(names)
 
     def bind_length(self, *, name: str, length: int | None) -> None:
         """Record the length a name is assigned in this scope.
@@ -688,11 +688,15 @@ def _overload_call_is_left_alone(
 
     # A decorator is applied by position: ``@deco`` has no syntax for
     # passing the decorated object by keyword.
-    # ``mypy`` reports such an application against the decorated
-    # function (a ``Decorator``) or class (a ``ClassDef``) rather than
-    # against a call expression, and it applies no signature hook to it,
-    # so a non-overloaded decorator is left alone as well.
-    if isinstance(ctx.context, Decorator | ClassDef):
+    # ``mypy`` 2.5 uses the decorator expression as the context and
+    # passes the decorated object as a synthetic argument.
+    if isinstance(ctx.context, Decorator | ClassDef) or (
+        len(ctx.args) > 0
+        and len(ctx.args[0]) == 1
+        and isinstance(ctx.args[0][0], TempNode)
+        and (ctx.args[0][0].line, ctx.args[0][0].column)
+        == (ctx.context.line, ctx.context.column)
+    ):
         return True
 
     # ``partial`` / ``partialmethod`` report against the wrapped callable
@@ -793,8 +797,9 @@ def _preserved_positional_argument_count_for_method(
 
 def _check_overload_function_call(
     ctx: FunctionContext,
-    fullname: str,
+    /,
     *,
+    fullname: str,
     ignore_names: list[str],
     star_formal_names: frozenset[str],
     default_hook: _FunctionHook | None,
@@ -815,8 +820,9 @@ def _check_overload_function_call(
 
 def _check_overload_method_call(
     ctx: MethodContext,
-    fullname: str,
+    /,
     *,
+    fullname: str,
     ignore_names: list[str],
     star_formal_names: frozenset[str],
     default_hook: _MethodHook | None,
@@ -836,9 +842,9 @@ def _check_overload_method_call(
 
 
 def _transform_signature(
+    *,
     ctx: FunctionSigContext | MethodSigContext,
     fullname: str,
-    *,
     ignore_names: list[str],
     debug: bool,
     default_signature: CallableType,
@@ -886,8 +892,9 @@ def _transform_signature(
 
 def _transform_function_signature(
     ctx: FunctionSigContext,
-    fullname: str,
+    /,
     *,
+    fullname: str,
     ignore_names: list[str],
     debug: bool,
     default_hook: _FunctionSigHook | None,
@@ -908,8 +915,9 @@ def _transform_function_signature(
 
 def _transform_method_signature(
     ctx: MethodSigContext,
-    fullname: str,
+    /,
     *,
+    fullname: str,
     ignore_names: list[str],
     debug: bool,
     default_hook: _MethodSigHook | None,
@@ -989,14 +997,10 @@ def _transform_callable_type(
         else:
             new_arg_kinds.append(kind)
 
-    return signature.copy_modified(
-        # Pyrefly does not yet model the checker library's FlexibleAlias here.
-        # See https://github.com/facebook/pyrefly/issues/1995.
-        arg_kinds=new_arg_kinds,  # pyrefly: ignore[bad-argument-type]
-    )
+    return signature.copy_modified(arg_kinds=new_arg_kinds)
 
 
-def _super_method_name(expr: CallExpr) -> str | None:
+def _super_method_name(*, expr: CallExpr) -> str | None:
     """Return the method name for a ``super().method(...)`` call."""
     match expr.callee:
         case SuperExpr(name=name):
@@ -3037,17 +3041,28 @@ class _PendingSuperCall:
     spread_lengths: dict[int, int]
 
 
-_PendingSuperCalls = dict[tuple[str, int, int], _PendingSuperCall]
+@dataclass(frozen=True, kw_only=True)
+class _PendingSuperCallKey:
+    """The source location that identifies a pending super call."""
+
+    path: str
+    line: int
+    column: int
+
+
+_PendingSuperCalls = dict[_PendingSuperCallKey, _PendingSuperCall]
 
 
 def _pending_super_call_key(
     *,
     path: str,
     expr: CallExpr,
-) -> tuple[str, int, int]:
+) -> _PendingSuperCallKey:
     """Return the key identifying a ``super()`` call expression."""
     callee = expr.callee
-    return (path, callee.line, callee.column)
+    return _PendingSuperCallKey(
+        path=path, line=callee.line, column=callee.column
+    )
 
 
 def _instance_call_signature(*, instance: Instance) -> FunctionLike | None:
@@ -3059,6 +3074,7 @@ def _instance_call_signature(*, instance: Instance) -> FunctionLike | None:
 
 def _check_pending_super_call(
     ctx: AttributeContext,
+    /,
     *,
     fullname: str,
     ignore_names: list[str],
@@ -3082,7 +3098,9 @@ def _check_pending_super_call(
         return attribute_type_from_hooks
 
     pending = pending_super_calls.get(
-        (ctx.api.path, context.line, context.column)
+        _PendingSuperCallKey(
+            path=ctx.api.path, line=context.line, column=context.column
+        )
     )
     if pending is None:
         return attribute_type_from_hooks
@@ -3213,6 +3231,7 @@ def _module_assigned_lengths(
 
 def _check_super_method_calls(
     ctx: ClassDefContext,
+    /,
     *,
     ignore_names: list[str],
     module_lengths: dict[str, dict[str, int]],
@@ -3447,7 +3466,7 @@ class KeywordOnlyPlugin(Plugin):
     arguments.
     """
 
-    def __init__(self, options: Options) -> None:
+    def __init__(self, options: Options, /) -> None:
         """Configure the plugin.
 
         This is not friendly to errors yet.
@@ -3589,7 +3608,7 @@ class KeywordOnlyPlugin(Plugin):
         )
 
 
-def plugin(version: str) -> type[KeywordOnlyPlugin]:
+def plugin(version: str, /) -> type[KeywordOnlyPlugin]:
     """Plugin entry point."""
     del version  # to satisfy vulture
     return KeywordOnlyPlugin

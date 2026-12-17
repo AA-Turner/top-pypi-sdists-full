@@ -32,6 +32,7 @@ from bitfab.error_chain import describe_error, serialize_error
 from bitfab.git_command import run_git
 from bitfab.github_sandbox import GITHUB_SANDBOX_NAME
 from bitfab.gmail_sandbox import GMAIL_SANDBOX_NAME
+from bitfab.google_calls import restore_replaced_tokens
 from bitfab.integration_fixture import extract_integration_fixtures
 from bitfab.jira_sandbox import JIRA_SANDBOX_NAME
 from bitfab.linear_sandbox import LINEAR_SANDBOX_NAME
@@ -3740,6 +3741,7 @@ async def _execute_item_async(
             replay_error = sandbox_failure
         _replay_context.reset(token)
         running.close()
+        restore_replaced_tokens()
 
     metrics = metrics or {}
     # Report kwargs alongside args: a kwargs-only call (e.g. a dict root

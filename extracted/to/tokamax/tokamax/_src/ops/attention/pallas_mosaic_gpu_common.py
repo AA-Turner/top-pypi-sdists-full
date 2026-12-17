@@ -14,6 +14,7 @@
 # ==============================================================================
 """Common utilities for Mosaic GPU attention implementations."""
 
+import functools
 from typing import Annotated, Any
 
 import jax
@@ -325,10 +326,27 @@ MASK_PACKED_BITS = mgpu_lib.num_bits(MASK_PACK_DTYPE)
 MIN_MASK_COLS = 128 // MASK_PACKED_BITS
 
 
-def pack_mask(mask: jax.Array) -> jax.Array:
-  """Packs a boolean mask into bits."""
+def pack_mask(mask: jax.Array, block_kv: int | None = None) -> jax.Array:
+  """Packs a boolean mask into bits.
+
+  Args:
+    mask: The boolean mask.
+    block_kv: If given, each block of `block_kv` columns narrower than
+      `MIN_MASK_COLS * MASK_PACKED_BITS` is padded to `MIN_MASK_COLS` bytes so
+      that TMA can load any block. Must be a positive multiple of
+      `MASK_PACKED_BITS`.
+
+  Returns:
+    The packed mask.
+  """
   mask = jnp.packbits(mask, axis=-1, bitorder="little").view(MASK_PACK_DTYPE)
-  return shape_lib.pad_to_next_multiple_of(mask, m=MIN_MASK_COLS, axis=-1)
+  if block_kv is None or block_kv >= MIN_MASK_COLS * MASK_PACKED_BITS:
+    return shape_lib.pad_to_next_multiple_of(mask, m=MIN_MASK_COLS, axis=-1)
+  block_cols = block_kv // MASK_PACKED_BITS
+  mask = shape_lib.pad_to_next_multiple_of(mask, m=block_cols, axis=-1)
+  mask = mask.reshape(*mask.shape[:-1], -1, block_cols)
+  mask = shape_lib.pad_to_next_multiple_of(mask, m=MIN_MASK_COLS, axis=-1)
+  return mask.reshape(*mask.shape[:-2], -1)
 
 
 def unpack_bool_bits_tmem_native(a):
@@ -384,6 +402,30 @@ def unpack_bool_bits_tmem_native(a):
 
   return unpack_booleans(a)
 
+
+def warp_any(x: jax.Array, layout: Any) -> jax.Array:
+  """Returns a per-warp boolean indicating if any element in `x` is True."""
+  per_warp_type = plgpu.ShapeDtypeStruct((), jnp.bool_, plgpu.Layout.WG_SPLAT)  # pyrefly: ignore[bad-argument-type]
+
+  @plgpu.inline_mgpu(arg_types=(layout,), return_type=per_warp_type)
+  def _warp_any(_, x_fa):
+    regs_flat = x_fa.registers.flat
+    thread_val = functools.reduce(arith.ori, regs_flat)
+    if isinstance(thread_val.type, ir.VectorType):
+      vec_len = ir.VectorType(thread_val.type).shape[0]
+      if vec_len == 1:
+        thread_val = vector.extract(thread_val, [], [0])
+      else:
+        elems = [vector.extract(thread_val, [], [i]) for i in range(vec_len)]
+        thread_val = functools.reduce(arith.ori, elems)
+    i32 = ir.IntegerType.get_signless(32)
+    mask = arith.constant(i32, 0xFFFFFFFF)
+    warp_val = nvvm.vote_sync(mask, thread_val, "any")
+    return mgpu.FragmentedArray.splat(warp_val, (), is_signed=False)
+
+  return _warp_any(x)
+
+
 def safe_downcast(
     arr: jax.Array, target_dtype: jax.typing.DTypeLike
 ) -> jax.Array:
@@ -392,6 +434,26 @@ def safe_downcast(
     return arr
   finfo = jnp.finfo(target_dtype)
   return jnp.clip(arr, finfo.min, finfo.max).astype(target_dtype)
+
+
+def ptxas_schedule_barrier():
+  """Prevents ptxas from reordering barriers or WGMMA waits across this point."""
+  per_wg_bool = plgpu.ShapeDtypeStruct((), jnp.bool_, plgpu.Layout.WG_SPLAT)  # pyrefly: ignore[bad-argument-type]
+
+  @plgpu.inline_mgpu(return_type=per_wg_bool)
+  def _never(_):
+    i32 = ir.IntegerType.get_signless(32)
+    ctaid = mgpu.utils.inline_ptx(
+        "mov.u32 $0, %ctaid.x;", result_types=i32, has_side_effects=True
+    )
+    pred = arith.cmpi(arith.CmpIPredicate.eq, ctaid, arith.constant(i32, -1))
+    return mgpu.FragmentedArray.splat(pred, (), is_signed=False)
+
+  @plgpu.inline_mgpu()
+  def _wg_sync(_):
+    mgpu.warpgroup_barrier()
+
+  jax.lax.while_loop(lambda _: _never(), lambda _: _wg_sync(), None)
 
 
 @plgpu.inline_mgpu()

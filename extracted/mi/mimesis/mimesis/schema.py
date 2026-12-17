@@ -90,7 +90,7 @@ class BaseField:
 
         :param name: The field name.
         :return: Callable object.
-        :raise FieldError: When field is invalid.
+        :raise FieldError: When a field is invalid.
         """
         provider_name, method_name = name.split(".", 1)
         try:
@@ -107,11 +107,11 @@ class BaseField:
 
         :param name: The field name.
         :return: Callable object.
-        :raise FieldError: When field is invalid.
+        :raise FieldError: When a field is invalid.
         """
         for provider_name in dir(self._generic):
             provider = getattr(self._generic, provider_name)
-            if isinstance(provider, BaseProvider) and name in dir(provider):
+            if isinstance(provider, BaseProvider) and hasattr(provider, name):
                 return getattr(provider, name)
 
         raise FieldError(name)
@@ -121,11 +121,8 @@ class BaseField:
 
         :param name: The field name.
         :return: Callable object.
-        :raise FieldError: When field is invalid.
+        :raise FieldError: When a field is invalid.
         """
-        # Check if the field is defined in aliases
-        name = self.aliases.get(name, name)
-
         # Support additional delimiters
         name = re.sub(r"[/:\s]", ".", name)
 
@@ -201,6 +198,10 @@ class BaseField:
             raise FieldError
 
         random = self.get_random_instance()
+
+        # Resolve the alias before the lookup, so that aliases
+        # can point at custom field handlers as well.
+        name = self.aliases.get(name, name)
 
         # First, try to find a custom field handler.
         if name in self._handlers:
@@ -331,7 +332,7 @@ class Field(BaseField):
 class Fieldset(BaseField):
     """Greedy fieldset (evaluates immediately).
 
-    Works like a field, but returns a list of values.
+    Works like a field but returns a list of values.
 
     Here is an example:
 
@@ -453,7 +454,8 @@ class Schema:
         """Initialize schema.
 
         :param schema: A schema (must be a callable object).
-        :param iterations: Number of iterations.
+        :param iterations: Number of calls to the schema. A return value of
+            ``None`` skips the row and still counts as an iteration.
         :param seed: Seed for random generator.
         """
         if iterations < 1:
@@ -515,6 +517,8 @@ class Schema:
         """
         data = self.create()
         with Path(file_path).open("w", encoding="utf-8", newline="") as fp:
+            if not data:
+                return
             fieldnames = list(data[0])
             dict_writer = csv.DictWriter(fp, fieldnames, **kwargs)
             dict_writer.writeheader()
@@ -567,17 +571,11 @@ class Schema:
 
         :return: List of filled schemas.
         """
-        index = 0
         results: list[JSON] = []
-
-        while len(results) < self.iterations:
+        for index in range(self.iterations):
             result = self._create_item(index)
-
             if result is not None:
                 results.append(result)
-
-            index += 1
-
         return results
 
     def iterator(self) -> Iterator[JSON]:

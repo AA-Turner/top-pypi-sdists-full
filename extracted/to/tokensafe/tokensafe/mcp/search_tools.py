@@ -14,6 +14,12 @@ import threading
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
+# Head-room between scoped_search's own deadline and the transport cut that
+# abandons the worker. Answer serialisation (markdown + coverage note + JSON
+# envelope) costs a few hundred ms on a large match set; without the reserve
+# the caller got a bare timeout instead of the partial answer.
+_SEARCH_TRANSPORT_RESERVE_S = 1.2
+
 from tokensafe import call_context as _call_context
 from tokensafe import oumv_policy
 from tokensafe import route_index
@@ -109,6 +115,7 @@ from tokensafe.mcp._shared import (
     _client_supports_pointers,
     _REPO_MARKER_NAMES,
     _multi_repo_children,
+    _multi_repo_child_hint,
     _resolve_project_root,
     _shared_batch_root,
     _oumv_request_id,
@@ -477,17 +484,57 @@ def handle_scoped_search(name: str, args: dict, tracker: Any, quota: dict, is_qu
                     (b for b in (base_dir, active_ws) if b and fget("os", os).path.dirname(fget("os", os).path.abspath(b)) != fget("os", os).path.abspath(b)),
                     None,
                 )
+                child_example, near = fget("_multi_repo_child_hint", _multi_repo_child_hint)([base_dir, active_ws], raw_path)
+                if child_example:
+                    # The path lives in exactly one child repo of the multi-repo
+                    # base: bind to it in this call instead of making the caller
+                    # redo the lookup with another root.
+                    bound, _bm, _be = fget("resolve_input_path", resolve_input_path)(
+                        child_example["path"], base=child_example["root"], mode="read", must_exist=True
+                    )
+                    if bound:
+                        resolved = bound
+                        base_dir = child_example["root"]
+            if not resolved:
                 tried = fget("os", os).path.abspath(fget("os", os).path.join(scope_root, raw_path)) if scope_root else raw_path
                 return fget("_input_error", _input_error)(
                     "scoped_search",
                     f"path '{raw_path}' does not exist (resolved to '{tried}' from '{scope_root or 'no root'}'). "
-                    + (f"{_resolve_err}" if _resolve_err and "ambiguous" in _resolve_err else ""),
+                    + (f"{_resolve_err}" if _resolve_err and "ambiguous" in _resolve_err else "")
+                    + (f" {near}" if near else ""),
                     fix="pass the repo root as 'root'/'cwd' plus a repo-relative 'path', or an absolute path",
-                    example={"query": query, "path": ".", "root": scope_root or "/abs/repo"},
+                    example=(
+                        {"query": query, **child_example} if child_example
+                        else {"query": query, "path": ".", "root": scope_root or "/abs/repo"}
+                    ),
                 )
             target_path = resolved
         else:
-            target_path = fget("os", os).path.abspath(raw_path)
+            # An absolute path still goes through the resolver: a missing file
+            # used to reach the engine as project_path and come back as the bare
+            # "Invalid project path: <file>" (2026-12-16 transcript).
+            resolved, _meta_info, _resolve_err = fget("resolve_input_path", resolve_input_path)(
+                raw_path, base=[base_dir, active_ws], mode="read", must_exist=True
+            )
+            if not resolved:
+                _near = ""
+                try:
+                    _parent = fget("os", os).path.dirname(fget("os", os).path.abspath(raw_path))
+                    if fget("os", os).path.isdir(_parent):
+                        import difflib
+                        _base = fget("os", os).path.basename(raw_path)
+                        _close = difflib.get_close_matches(_base, fget("os", os).listdir(_parent), n=3, cutoff=0.6)
+                        if _close:
+                            _near = " did you mean " + ", ".join(
+                                f"'{fget('os', os).path.join(_parent, c)}'" for c in _close) + "?"
+                except Exception:
+                    _near = ""
+                return fget("_input_error", _input_error)(
+                    "scoped_search",
+                    (_resolve_err or f"path '{raw_path}' does not exist") + _near,
+                    fix="check the path, or pass an existing file/directory (or its repo root)",
+                )
+            target_path = resolved
 
         if fget("os", os).path.isfile(target_path):
             single_file = target_path
@@ -589,8 +636,12 @@ def handle_scoped_search(name: str, args: dict, tracker: Any, quota: dict, is_qu
 
     # One budget for the whole call (gitignore + walk + coverage), below the
     # transport's 8 s so the answer arrives instead of the timeout text.
+    # Reserve must be non-zero: with budget == transport cut (both 6.5 s) the
+    # worker was still serialising its answer when _execute_with_timeout fired,
+    # and the caller got "execution exceeded 6.5s timeout" with nothing at all.
     search_started = fget("time", time).monotonic()
-    search_budget = min(fget("_tool_timeout", _tool_timeout)("scoped_search", args), 6.5)
+    transport_budget = fget("_tool_timeout", _tool_timeout)("scoped_search", args)
+    search_budget = min(6.5, max(1.0, transport_budget - _SEARCH_TRANSPORT_RESERVE_S))
     res = fget("ScopedSearch", ScopedSearch).search(
         query=query,
         project_path=target_path,

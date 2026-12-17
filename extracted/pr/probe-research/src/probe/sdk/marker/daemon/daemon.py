@@ -48,6 +48,12 @@ _RESTART_FIX = f"send its logs with `{PROBE_LAUNCHER} doctor --send`"
 #: With the Probe service up, `/probe on` records a chat whose recording ended again and asks for the worker of one
 #: it records (daemon-resume-false-outage B3, B6): `can_probe_on_restart`.
 PROBE_ON_RESTART_FIX = "type `/probe on` to restart it"
+#: The fix on Windows, for every reason: the Probe service, and so the Probe daemon, never runs there (service-only
+#: D16), so neither `/probe on` nor `doctor --send` brings it back; inline is the way (F4).
+DAEMON_WINDOWS_FIX = "none on Windows, where the Probe daemon doesn't run (it runs on macOS and Linux)"
+#: The way back the researcher's line and the banner promise, left off on Windows, where none comes.
+_PROBE_ON_HANDBACKS = ("; `/probe on` hands back once the Probe daemon is fixed",
+                       "; /probe on hands back once the Probe daemon is fixed")
 #: The outages a revive ends (B6); `gateway` keeps its own rule (R38).
 _REVIVED_REASONS = (DAEMON_NOT_STARTED, "expired", "error")
 #: How a recording ended that no revive undoes (`recorders.dormant.KEPT_DOWN`, R18): its file swapped, or dropped
@@ -134,7 +140,10 @@ def get_daemon_words(reason: "str | None") -> str:
 
 def get_daemon_down_fix(reason: "str | None", session_id: "str | None" = None) -> str:
     """The fix for `reason` (`DAEMON_FIXES`); an unknown reason gets the restart's. `/probe on` for chat `session_id`
-    when that brings it back (`can_probe_on_restart`). (`get_daemon_fix` is the status line's short hint.)"""
+    when that brings it back (`can_probe_on_restart`); `DAEMON_WINDOWS_FIX` on Windows. (`get_daemon_fix` is the status
+    line's short hint.)"""
+    if os.name == "nt":
+        return DAEMON_WINDOWS_FIX
     if session_id and can_probe_on_restart(session_id, reason):
         return PROBE_ON_RESTART_FIX
     return DAEMON_FIXES.get(reason or "", _RESTART_FIX)
@@ -149,8 +158,17 @@ def describe_waiting_runs(names: "list[str]") -> str:
 
 def make_daemon_down_line(reason: "str | None", names: "list[str]", session_id: "str | None" = None) -> str:
     """The researcher's line while the Probe daemon is down (`DAEMON_STOPPED_TEXT`)."""
-    return DAEMON_STOPPED_TEXT.format(reason=get_daemon_words(reason), waiting=describe_waiting_runs(names),
-                                      fix=get_daemon_down_fix(reason, session_id))
+    return _drop_handback(DAEMON_STOPPED_TEXT).format(reason=get_daemon_words(reason),
+                                                      waiting=describe_waiting_runs(names),
+                                                      fix=get_daemon_down_fix(reason, session_id))
+
+
+def _drop_handback(text: str) -> str:
+    """Template `text` without its `/probe on` way back on Windows, where the Probe daemon never runs (F4). Before
+    its values go in: a run's name is never cut."""
+    for handback in _PROBE_ON_HANDBACKS if os.name == "nt" else ():
+        text = text.replace(handback, "")
+    return text
 
 
 def make_daemon_down_footer(reason: "str | None", names: "list[str]", is_switched: bool,
@@ -160,7 +178,7 @@ def make_daemon_down_footer(reason: "str | None", names: "list[str]", is_switche
     words, waiting = get_daemon_words(reason), describe_waiting_runs(names)
     if not is_switched:
         return DAEMON_FOOTER_WAITING.format(reason=words, waiting=waiting, fix=fix)
-    if "`/probe on`" not in fix:  # `/probe on` after the fix, unless the fix is that already (B6)
+    if "`/probe on`" not in fix and os.name != "nt":  # `/probe on` after the fix, unless it is that or none comes (B6)
         fix += PROBE_ON_TAIL
     return (DAEMON_FOOTER_FILED if names else DAEMON_FOOTER_RECORDING).format(reason=words, fix=fix)
 
@@ -180,8 +198,8 @@ def make_daemon_down_agent_text(reason: "str | None", names: "list[str]", is_aut
 
 def make_daemon_down_banner(reason: "str | None", name: str, session_id: "str | None" = None) -> str:
     """The boxed stderr banner for run `name`, waiting while the Probe daemon is down."""
-    body = DAEMON_DOWN_BANNER_BODY.format(reason=get_daemon_words(reason), name=name,
-                                          fix=get_daemon_down_fix(reason, session_id))
+    body = _drop_handback(DAEMON_DOWN_BANNER_BODY).format(reason=get_daemon_words(reason), name=name,
+                                                          fix=get_daemon_down_fix(reason, session_id))
     return make_banner(DAEMON_DOWN_BANNER_TITLE, body)
 
 
@@ -274,14 +292,14 @@ def _is_hold_owner_alive(path: Path) -> "bool | None":
         return None
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-        pid, start = int(data["pid"]), str(data.get("start_time") or "")
+        pid, start = _to_pid(data["pid"]), str(data.get("start_time") or "")
     except FileNotFoundError:
         return False
     except OSError:
         return None
     except (ValueError, TypeError, KeyError, AttributeError):
         return False
-    if pid <= 1 or not start:
+    if pid is None or pid == 1 or not start:
         return False
     alive = _is_process_alive(pid, start)
     # The service writes the hold itself: its pid namespace, beside its lock, says whether this one's view is the truth.
@@ -655,16 +673,17 @@ SERVICE_PIDNS_NAME = "service.pidns"
 def _is_service_running(session_id: str) -> "bool | None":
     """Is something running that supervises this chat's Probe daemon: the Probe service (the process its `service.lock`
     names, `<pid> <start>`, in any machine folder of `service_root()`), or an older tap's own watcher of this chat
-    (`tap watch`, its pid file)? True when one is; False only when each is known gone; None when it can't tell (no pid
-    check on Windows, an unreadable service folder or lock, a start time it can't read, a pid namespace that hides
-    the process): no "the Probe service isn't running" on a guess."""
-    if os.name == "nt":
-        return None
+    (`tap watch`, its pid file)? True when one is; False only when each is known gone; None when it can't tell (a
+    watcher on Windows, where no pid check is safe; an unreadable service folder or lock, a start time it can't read,
+    a pid namespace that hides the process): no "the Probe service isn't running" on a guess. On Windows the Probe
+    service is known not to run: it never runs there (service-only D16)."""
+    folders: "list[Path]" = []  # on Windows: none
     try:
-        root = service_root()  # `_home()` raises RuntimeError with no HOME and no passwd entry
-        folders = [root, *(p for p in root.iterdir() if p.is_dir())]
+        if os.name != "nt":
+            root = service_root()  # `_home()` raises RuntimeError with no HOME and no passwd entry
+            folders = [root, *(p for p in root.iterdir() if p.is_dir())]
     except FileNotFoundError:
-        folders = []  # no service ever ran here as this user
+        pass  # no service ever ran here as this user
     except (OSError, RuntimeError):
         return None
     pid_files = [folder / SERVICE_LOCK_NAME for folder in folders]
@@ -677,30 +696,54 @@ def _is_service_running(session_id: str) -> "bool | None":
         pass  # no watcher folder: no watcher
     except OSError:
         answers.append(None)  # a watcher it can't list may run: can't tell
-    answers += [_is_pid_file_alive(path) for path in pid_files]
+    # On Windows `os.kill(pid, 0)` would end the process: a watcher there can't be told. The root's empty lock is
+    # LegacyDoor's flock-only placeholder (a service's door for older clients): it names no process.
+    root_lock = folders[0] / SERVICE_LOCK_NAME if folders else None
+    answers += [None if os.name == "nt" else _is_pid_file_alive(path, empty=False if path == root_lock else None)
+                for path in pid_files]
     return True if True in answers else (None if None in answers else False)
 
 
-def _is_pid_file_alive(path: Path) -> "bool | None":
+def _is_pid_file_alive(path: Path, empty: "bool | None" = None) -> "bool | None":
     """Does the process a pid file names (`<pid>` or `<pid> <start>`, `procid.alive`'s pair) still run? False when the
     file is gone or names no live process (a reused pid included: its start differs); None when that can't be told
-    (the file won't read, the start time won't read, a process this one's pid namespace may hide: `_is_gone_here`)."""
+    (the file won't read, is half-written or corrupt, the start time won't read, a process this one's pid
+    namespace may hide: `_is_gone_here`); `empty` for a zero-byte file (a lock never written to). Never raises:
+    every hook and the status line read it."""
     try:
-        parts = path.read_text(encoding="utf-8").split()
+        text = path.read_text(encoding="utf-8")
     except FileNotFoundError:
         return False
-    except OSError:
+    except (OSError, ValueError):  # ValueError: not UTF-8
         return None
-    try:
-        pid = int(parts[0])
-    except (ValueError, IndexError):
-        return False  # not a pid file: it names nothing
-    if pid <= 1:
+    if not text:
+        return empty
+    if "\ufffd" in text:
+        return None  # a stand-in for bytes that were not UTF-8 (pi reads those as this character): can't tell
+    parts = text.split()
+    pid = _to_pid(parts[0]) if parts else None
+    if pid is None:
+        return None  # no pid in it (blank, corrupt): neither alive nor gone on a guess
+    if pid == 1:
         return False
     alive = _is_process_alive(pid, parts[1] if len(parts) >= 2 else None)
     # Not this process (no such pid, a zombie, a reused pid) is gone only where this one's pids are the truth: a pid in
     # a sandbox's own namespace may name an unrelated local process while the service runs in another one.
     return _is_gone_here(path, parts) if alive is False else alive
+
+
+#: `pid_t` is 32-bit: no kernel hands out a pid this big, and `os.kill` raises OverflowError on one.
+_PID_LIMIT = 2 ** 31
+
+
+def _to_pid(value: object) -> "int | None":
+    """A pid file's word or a record's `pid` as a process id (1-10 ASCII digits, or a whole JSON number), or None:
+    anything else (a sign, a fraction, a bool, zero, past `pid_t`). pi's `toPid` reads one alike."""
+    if isinstance(value, str):
+        value = int(value) if value.isascii() and value.isdigit() and len(value) <= 10 else None  # int() raises past 4,300
+    elif isinstance(value, float) and value.is_integer():  # JSON's `5.0`: pi's numbers have no int/float split
+        value = int(value)
+    return value if type(value) is int and 0 < value < _PID_LIMIT else None
 
 
 def _is_process_alive(pid: int, start: "str | None") -> "bool | None":
@@ -751,7 +794,7 @@ def _read_service_pidns(path: Path, parts: "list[str]") -> "str | None":
         return None
     try:
         words = path.with_name(SERVICE_PIDNS_NAME).read_text(encoding="utf-8").split()
-    except OSError:
+    except (OSError, ValueError):  # ValueError: not UTF-8
         return None
     return words[2] if len(words) == 3 and words[:2] == parts[:2] else None
 

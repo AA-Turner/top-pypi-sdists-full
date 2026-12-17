@@ -76,7 +76,7 @@ def _summary_version_number(value: Any) -> int | None:
 
 
 #: What a panes row keeps beside its recipe summary: never `html` (up to 300k characters each).
-_PANE_FIELDS = ("slug", "title", "position", "updated_at")
+_PANE_FIELDS = ("slug", "title", "position", "width", "shows_on", "updated_at")
 #: What the panes view says of a project's canvas preview (read only; `probe pane preview show`).
 _PREVIEW_FIELDS = ("state", "set_via", "is_explicit", "updated_at")
 
@@ -168,10 +168,11 @@ class OverviewViewsMixin:
         return self._list_panes(EntityType.RUN, entity)
 
     def _list_panes(self, kind: str, entity: dict) -> _ViewData:
-        """The panes on a project's, experiment's or run's page, first to last: slug, title, place, what each
-        recipe reads and the page it is on; a project's canvas preview (`preview`: its state and who
-        chose it, and `is_preview` on the chosen row). No HTML: `probe pane get <scope> <slug> --out DIR`
-        writes it."""
+        """The panes on a project's, experiment's or run's page, first to last: slug, title, place, width, where it
+        shows, what each recipe reads and the page it is on; a project's canvas preview (`preview`: its state and who
+        chose it, and `is_preview` on the chosen row). A run's list ends with its experiment's and project's
+        `each_run` panes, each row naming that home (`saved_on`), where it is pushed. No HTML:
+        `probe pane get <scope> <slug> --out DIR` writes it."""
         page_url = links.entity_url(kind, str(entity["id"]), api_base_url=self._api_base_url)
         answer = self.source.fetch_panes(str(entity["id"]))
         preview = answer.get("preview") if isinstance(answer.get("preview"), dict) else None
@@ -181,6 +182,8 @@ class OverviewViewsMixin:
             if not isinstance(pane, dict):
                 continue
             row = {key: pane[key] for key in _PANE_FIELDS if pane.get(key) is not None}
+            if kind == EntityType.RUN and pane.get("anchor_id") not in (None, str(entity["id"])):
+                row["saved_on"] = {"kind": pane.get("anchor_kind"), "id": pane.get("anchor_id")}
             row["recipe"] = _summarize_recipe(pane.get("recipe"))
             url = pane.get("url") or page_url
             if url:

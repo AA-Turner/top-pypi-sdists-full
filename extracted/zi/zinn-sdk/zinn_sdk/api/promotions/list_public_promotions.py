@@ -66,8 +66,9 @@ def sync_detailed(
     """The promotions running now, for the public site.
 
      Live promotions inside their window that staff marked for the public site, translated into `locale`
-    (falling back to English). Never a draft, paused, ended or private (test-org) promotion. Anonymous;
-    cached for 60 seconds.
+    (falling back to English). Never a draft, paused, ended or private (test-org) promotion. After them,
+    the standing offers (`kind: standing`, `code: null`): the cloud starter credit and the hosting-
+    customer Pro plugin discount, derived from their own grant paths. Anonymous; cached for 60 seconds.
 
     Args:
         locale (str | Unset):  Example: ar.
@@ -99,8 +100,9 @@ def sync(
     """The promotions running now, for the public site.
 
      Live promotions inside their window that staff marked for the public site, translated into `locale`
-    (falling back to English). Never a draft, paused, ended or private (test-org) promotion. Anonymous;
-    cached for 60 seconds.
+    (falling back to English). Never a draft, paused, ended or private (test-org) promotion. After them,
+    the standing offers (`kind: standing`, `code: null`): the cloud starter credit and the hosting-
+    customer Pro plugin discount, derived from their own grant paths. Anonymous; cached for 60 seconds.
 
     Args:
         locale (str | Unset):  Example: ar.
@@ -127,8 +129,9 @@ async def asyncio_detailed(
     """The promotions running now, for the public site.
 
      Live promotions inside their window that staff marked for the public site, translated into `locale`
-    (falling back to English). Never a draft, paused, ended or private (test-org) promotion. Anonymous;
-    cached for 60 seconds.
+    (falling back to English). Never a draft, paused, ended or private (test-org) promotion. After them,
+    the standing offers (`kind: standing`, `code: null`): the cloud starter credit and the hosting-
+    customer Pro plugin discount, derived from their own grant paths. Anonymous; cached for 60 seconds.
 
     Args:
         locale (str | Unset):  Example: ar.
@@ -158,8 +161,9 @@ async def asyncio(
     """The promotions running now, for the public site.
 
      Live promotions inside their window that staff marked for the public site, translated into `locale`
-    (falling back to English). Never a draft, paused, ended or private (test-org) promotion. Anonymous;
-    cached for 60 seconds.
+    (falling back to English). Never a draft, paused, ended or private (test-org) promotion. After them,
+    the standing offers (`kind: standing`, `code: null`): the cloud starter credit and the hosting-
+    customer Pro plugin discount, derived from their own grant paths. Anonymous; cached for 60 seconds.
 
     Args:
         locale (str | Unset):  Example: ar.

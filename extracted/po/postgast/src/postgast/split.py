@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Final, Literal
 
 from postgast.errors import check_error
 from postgast.native import lib
 
-_SPLIT_METHODS = {
+_SPLIT_METHODS: Final = {
     "scanner": lib.pg_query_split_with_scanner,
     "parser": lib.pg_query_split_with_parser,
 }
@@ -35,6 +35,8 @@ def split(sql: str, *, method: Literal["scanner", "parser"] = "parser") -> list[
 
     Example:
         >>> split("SELECT 1; SELECT 2")
+        ['SELECT 1', 'SELECT 2']
+        >>> split("SELECT 1; SELECT 2", method="scanner")
         ['SELECT 1', ' SELECT 2']
         >>> split("SELECT 'hello;world'")
         ["SELECT 'hello;world'"]

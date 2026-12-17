@@ -16,7 +16,7 @@ import os
 import re
 import shlex
 import time
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 MODE_OFF = "off"
 MODE_ADVISE = "advise"
@@ -69,6 +69,8 @@ _READ_BOUND_KEYS = (
 )
 _READ_PATH_KEYS = ("file_path", "Path", "path", "FilePath", "TargetFile")
 _SHELL_READ_TOKENS = ("cat", "bat", "less", "more")
+_SHELL_BOUNDED_READ_TOKENS = ("head", "tail")
+_SHELL_SCRIPT_READ_TOKENS = ("sed", "awk")
 _NATIVE_SEARCH_NAMES = frozenset({"grep_search", "grep", "search_codebase", "codebase_search"})
 _MULTI_FILE_EDIT_NAMES = frozenset({"multi_replace_file_content", "multi_file_edit", "apply_patch", "applypatch"})
 _NATIVE_EDIT_NAMES = frozenset({"edit", "multiedit", "edit_file", "replace_file_content"})
@@ -295,8 +297,10 @@ def _first_event_epoch(tracker: Optional[Any], session_id: str) -> float:
         raw = tr.get_first_event_timestamp(session_id)
         if not raw:
             return 0.0
-        from datetime import datetime
-        return datetime.fromisoformat(str(raw)).timestamp()
+        from tokensafe.timeutil import stored_ts_epoch
+
+        epoch = stored_ts_epoch(raw)
+        return epoch if epoch is not None else 0.0
     except Exception:
         return 0.0
 
@@ -519,15 +523,25 @@ def read_verdict(tool_input: Dict[str, Any], cwd: str = "", workspace: str = "",
     if not _in_workspace(facts["path"], workspace or cwd):
         return _allow()
     name = os.path.basename(facts["path"])
-    lead = "Repeat Read" if facts.get("repeat") else "Unbounded Read"
-    reason = (
-        f"[TokenSafe MCP enforcement] Blocked unbounded read of "
-        f"'{name}' ({facts['lines']} lines, "
-        f"~{facts['tokens']:,} tokens). Use "
-        f"tokensafe:smart_read_file(path='{facts['path']}', symbol='<symbol>') "
-        f"to fetch just the slice you need (force_full=true only when the whole body is "
-        f"required). Bounded reads with start/end stay allowed."
-    )
+    repeat = bool(facts.get("repeat"))
+    lead = "Repeat Read" if repeat else "Unbounded Read"
+    if repeat:
+        reason = (
+            f"[TokenSafe MCP enforcement] Blocked repeat read of '{name}' "
+            f"({facts['lines']} lines, ~{facts['tokens']:,} tokens): this session already "
+            f"delivered this file. Request a different range or reuse the earlier copy "
+            f"(smart_read_file(path='{facts['path']}', force_full=true) only when the full "
+            f"body is needed again)."
+        )
+    else:
+        reason = (
+            f"[TokenSafe MCP enforcement] Blocked unbounded read of "
+            f"'{name}' ({facts['lines']} lines, "
+            f"~{facts['tokens']:,} tokens). Use "
+            f"tokensafe:smart_read_file(path='{facts['path']}', symbol='<symbol>') "
+            f"to fetch just the slice you need (force_full=true only when the whole body is "
+            f"required). Bounded reads with start/end stay allowed."
+        )
     advisory = (
         f"[TokenSafe MCP protocol] {lead} of '{name}' ({facts['lines']} lines, "
         f"~{facts['tokens']:,} tokens) bypassed tokensafe:smart_read_file. Use "
@@ -556,6 +570,90 @@ def search_verdict(tool_name: str, tool_input: Dict[str, Any] = None,
                            workspace, str(tool_name or ""))
 
 
+def _shell_read_requests(argv: List[str], max_bounded: int) -> List[Tuple[str, Optional[int]]]:
+    """(file_arg, line_span | None) for each shell read of a file in argv.
+
+    None means the stage prints the file without a known bound (cat, sed -n
+    with a wide range, awk). A span <= max_bounded is a bounded read and is
+    left alone, the same contract read_facts uses for start_line/end_line.
+    """
+    name = os.path.basename(argv[0])
+    args = argv[1:]
+    if name in _SHELL_READ_TOKENS:
+        return [(arg, None) for arg in args if not arg.startswith("-")]
+    if name in _SHELL_BOUNDED_READ_TOKENS:
+        count = 10
+        files: List[str] = []
+        i = 0
+        while i < len(args):
+            arg = args[i]
+            if arg == "-n" and i + 1 < len(args):
+                try:
+                    count = int(args[i + 1])
+                except (TypeError, ValueError):
+                    pass
+                i += 2
+                continue
+            if arg.startswith("-n") and len(arg) > 2:
+                try:
+                    count = int(arg[2:])
+                except (TypeError, ValueError):
+                    pass
+            elif re.fullmatch(r"-\d+", arg):
+                try:
+                    count = int(arg[1:])
+                except (TypeError, ValueError):
+                    pass
+            elif not arg.startswith("-"):
+                files.append(arg)
+            i += 1
+        return [(path, count) for path in files]
+    if name == "sed":
+        has_n = False
+        script = None
+        files = []
+        i = 0
+        while i < len(args):
+            arg = args[i]
+            if arg == "-e" and i + 1 < len(args):
+                script = args[i + 1]
+                i += 2
+                continue
+            if arg.startswith("-e") and len(arg) > 2:
+                script = arg[2:]
+                i += 1
+                continue
+            if arg.startswith("-") and not arg.startswith("--"):
+                if "n" in arg[1:]:
+                    has_n = True
+                i += 1
+                continue
+            if arg.startswith("--"):
+                i += 1
+                continue
+            if script is None:
+                script = arg
+            else:
+                files.append(arg)
+            i += 1
+        span = None
+        if has_n and script:
+            text = script.strip()
+            ranged = re.fullmatch(r"(\d+)\s*,\s*(\d+)\s*p", text)
+            single = re.fullmatch(r"(\d+)\s*p", text)
+            if ranged:
+                start, end = int(ranged.group(1)), int(ranged.group(2))
+                span = max(1, end - start + 1)
+            elif single:
+                span = 1
+        return [(path, span) for path in files]
+    if name == "awk":
+        positional = [arg for arg in args if not arg.startswith("-")]
+        # The first positional is the program; any later one is an input file.
+        return [(path, None) for path in positional[1:]]
+    return []
+
+
 def shell_read_verdict(command: str, cwd: str = "", workspace: str = "",
                        session_id: str = "", tracker: Optional[Any] = None) -> Dict[str, Any]:
     if not command or not _options()["deny_shell_read"]:
@@ -566,30 +664,41 @@ def shell_read_verdict(command: str, cwd: str = "", workspace: str = "",
     except Exception:
         return _allow()
     # A pipeline (cat big.py | head) is bounded by the downstream stage; only a
-    # lone cat/less/more dumps the whole file into the model's context.
+    # lone read stage dumps the whole file into the model's context.
     if not stages or len(stages) != 1:
         return _allow()
     try:
         argv = shlex.split(stages[0][1], posix=True)
     except Exception:
         return _allow()
-    if not argv or os.path.basename(argv[0]) not in _SHELL_READ_TOKENS:
+    if not argv:
         return _allow()
-    for arg in argv[1:]:
-        if arg.startswith("-"):
-            continue
+    tool_name = os.path.basename(argv[0])
+    if tool_name not in _SHELL_READ_TOKENS + _SHELL_BOUNDED_READ_TOKENS + _SHELL_SCRIPT_READ_TOKENS:
+        return _allow()
+    max_bounded = _max_bounded_lines()
+    for arg, span in _shell_read_requests(argv, max_bounded):
         path = os.path.abspath(os.path.join(cwd or os.getcwd(), arg))
         if not os.path.isfile(path):
             continue
         if os.path.splitext(path)[1].lower() not in CODE_EXTS:
             continue
-        facts = read_facts({"Path": path}, cwd)
+        if span is not None and span <= max_bounded:
+            continue
+        read_input: Dict[str, Any] = {"Path": path}
+        if span is not None:
+            read_input["limit"] = span
+        facts = read_facts(read_input, cwd)
         if not facts or not _in_workspace(path, workspace or cwd):
             continue
+        if span is not None:
+            hint = f"start_line=1, end_line={min(span, max_bounded)}"
+        else:
+            hint = "symbol='<symbol>'"
         reason = (
-            f"[TokenSafe MCP enforcement] Blocked '{os.path.basename(argv[0])} "
+            f"[TokenSafe MCP enforcement] Blocked '{tool_name} "
             f"{os.path.basename(path)}' ({facts['lines']} lines, ~{facts['tokens']:,} tokens). "
-            f"Use tokensafe:smart_read_file(path='{path}', symbol='<symbol>'); shell cat of a "
+            f"Use tokensafe:smart_read_file(path='{path}', {hint}); a shell read of a "
             f"large code file bypasses the context firewall."
         )
         return _deny_or_advise(tracker, session_id, "shell", reason, facts,
@@ -609,7 +718,7 @@ def multi_edit_verdict(tool_name: str, tool_input: Dict[str, Any] = None,
     reason = (
         "[TokenSafe MCP enforcement] Multi-file raw edit blocked. Use "
         "tokensafe:apply_edits(edits=[{path, hunks:[{target, replacement}]}]) — it applies "
-        "every file, reports relocations, and runs the project tests in the same call."
+        "every file in ONE call, reports relocations, and runs the project tests in the same call."
     )
     return _deny_or_advise(tracker, session_id, "edit", reason, None,
                            workspace, str(tool_name or ""))
@@ -650,9 +759,61 @@ def native_edit_verdict(tool_name: str, tool_input: Dict[str, Any] = None,
         "[TokenSafe MCP enforcement] Native edit blocked. Use "
         "tokensafe:apply_edits(edits=[{path, hunks:[{target, replacement}]}]) or "
         "tokensafe:edit_file — the same hunk applies there and the project's tests "
-        "run in the same call."
+        "run in the same call. Do not retry Edit file by file: collect every file of "
+        "this turn into ONE apply_edits call (a top-level `path` shorthand fills "
+        "edits[i].path)."
     )
     return _deny_or_advise(tracker, session_id, "edit", reason, None, workspace, raw)
+
+
+_NATIVE_WRITE_NAMES = frozenset({"write", "write_file", "write_to_file", "create_file"})
+
+
+def native_write_verdict(tool_name: str, tool_input: Dict[str, Any] = None,
+                         workspace: str = "", session_id: str = "",
+                         tracker: Optional[Any] = None) -> Dict[str, Any]:
+    """Whole-file native write over an existing code file redirected to apply_edits.
+
+    Antigravity built sessions call `write_file(Path, Content, Overwrite=true)`
+    5 485 times while every TokenSafe MCP tool together saw 1 241 calls: a
+    wholesale overwrite hides the diff, has no hunk anchor to verify and runs
+    no project tests. Creating a NEW file (no anchor to verify) and non-code
+    files (docs, data, configs) stay allowed. Strict-only, like the native
+    edit redirect: advising on every overwrite would spam default-mode sessions.
+    """
+    raw = str(tool_name or "").strip()
+    if not raw or is_tokensafe_mcp_tool(raw):
+        return _allow()
+    tail = re.split(r"[:/]+|__", raw.lower())[-1].strip()
+    if tail not in _NATIVE_WRITE_NAMES:
+        return _allow()
+    if not _options()["deny_native_edit"]:
+        return _allow()
+    payload = tool_input if isinstance(tool_input, dict) else {}
+    raw_path = ""
+    for key in ("file_path", "Path", "path", "FilePath", "TargetFile"):
+        val = payload.get(key)
+        if isinstance(val, str) and val.strip():
+            raw_path = val.strip()
+            break
+    if not raw_path:
+        return _allow()
+    path = os.path.abspath(os.path.join(workspace or os.getcwd(), raw_path))
+    if not _in_workspace(path, workspace):
+        return _allow()
+    if os.path.splitext(path)[1].lower() not in CODE_EXTS:
+        return _allow()
+    if not os.path.isfile(path):
+        return _allow()
+    if enforcement_mode() != MODE_DENY:
+        return _allow()
+    reason = (
+        "[TokenSafe MCP enforcement] Whole-file write to an existing code file blocked. Use "
+        "tokensafe:apply_edits(edits=[{path, hunks:[{target, replacement}]}]) — the same "
+        "change as hunks stays diffable, is verified and runs the project's tests in the "
+        "same call. A brand-new file is still allowed through write_file."
+    )
+    return _deny_or_advise(tracker, session_id, "write", reason, None, workspace, raw)
 
 
 def note_mcp_tool_used(tool_name: str, session_id: str = "",
@@ -696,9 +857,11 @@ _EVENT_FOOTER_PRINTED = "FOOTER_PRINTED"
 _EVENT_FOOTER_REMINDER = "FOOTER_REMINDER"
 
 FOOTER_REMINDER_TEXT = (
-    "[TokenSafe footer] The previous turn used {tools} TokenSafe MCP tool(s) but did not call "
-    "session_context(action='turn'). Append that tool's footer at the end of every tool-using "
-    "turn; never print 'MCP not attached' unless session_context is absent from your tool list."
+    "[TokenSafe footer] The previous turn used {tools} TokenSafe MCP tool(s) but printed no footer. "
+    "Every TokenSafe tool result already carries the ⚡ **TokenSafe** line at its end — quote the one "
+    "from the last result you saw (or call session_context(action='turn') for the JSON) at the end "
+    "of every tool-using turn; never print 'MCP not attached' unless session_context is absent from "
+    "your tool list."
 )
 
 # The two failures need different instructions: calling session_context does
@@ -706,9 +869,10 @@ FOOTER_REMINDER_TEXT = (
 # still ends the turn without a footer. The user only ever sees the printed line
 # (2026-12-13: the tool was called and the reminder still blamed the call).
 FOOTER_UNPRINTED_TEXT = (
-    "[TokenSafe footer] The previous turn called session_context(action='turn') after {tools} "
-    "TokenSafe MCP tool(s) but did not print the footer it returned, so the user saw no numbers. "
-    "End every tool-using turn by quoting that footer line verbatim; never print 'MCP not "
+    "[TokenSafe footer] The previous turn used {tools} TokenSafe MCP tool(s) but did not print "
+    "the footer it already had (it arrives with every TokenSafe tool result, and "
+    "session_context(action='turn') returns it too), so the user saw no numbers. End every "
+    "tool-using turn by quoting the latest ⚡ **TokenSafe** line verbatim; never print 'MCP not "
     "attached' unless session_context is absent from your tool list."
 )
 
@@ -844,6 +1008,56 @@ def audit_footer(tracker: Optional[Any], conversation_id: str,
         return details
     except Exception:
         return None
+
+
+_EVENT_TURN_STEP = "TURN_STEP"
+_EVENT_TURN_STEP_REMINDER = "TURN_STEP_REMINDER"
+TURN_STEP_REMINDER_EVERY = int(os.environ.get("TOKENSAFE_TURN_STEP_REMINDER_EVERY", "30") or 30)
+TURN_STEP_REMINDER_TEXT = (
+    "[TokenSafe footer] {steps} tool calls in this turn without a turn boundary: when the work is done, "
+    "call session_context(action='turn') and append its footer line verbatim; if a single prompt is "
+    "still growing, call session_context(action='compact', transcript_path='<transcript>') to fold "
+    "earlier steps first."
+)
+
+
+def turn_step_reminder(tracker: Optional[Any], session_id: str, tool: str = "", every: int = 0) -> str:
+    """Every N tool calls without a user turn, one in-band footer/compact reminder.
+
+    A single long prompt never fires UserPromptSubmit or Stop, so a ZCode/Claude
+    loop could run dozens of steps with no turn boundary: nothing told it to
+    print the savings footer afterwards or to compact. Each PreToolUse call
+    records a zero-value TURN_STEP row; every `every` steps since the turn start
+    (or the previous reminder) one compact note rides the next PreToolUse.
+    """
+    tr = _tracker(tracker)
+    if tr is None or not session_id:
+        return ""
+    every = int(every or TURN_STEP_REMINDER_EVERY or 30)
+    try:
+        tr.record_event(
+            session_id=session_id,
+            event_type=_EVENT_TURN_STEP,
+            original_tokens=0,
+            optimized_tokens=0,
+            details={"tool": str(tool or "")[:80]},
+        )
+        remind = tr.get_last_event(session_id, _EVENT_TURN_STEP_REMINDER) or {}
+        turn_start = tr.get_last_event(session_id, "TURN_START") or {}
+        since_id = max(int(remind.get("id") or 0), int(turn_start.get("id") or 0))
+        steps = tr.count_events_after(session_id, _EVENT_TURN_STEP, since_id)
+        if steps < every:
+            return ""
+        tr.record_event(
+            session_id=session_id,
+            event_type=_EVENT_TURN_STEP_REMINDER,
+            original_tokens=0,
+            optimized_tokens=0,
+            details={"steps": steps},
+        )
+        return TURN_STEP_REMINDER_TEXT.format(steps=steps)
+    except Exception:
+        return ""
 
 
 def footer_reminder(tracker: Optional[Any], session_id: str) -> str:

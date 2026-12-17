@@ -36,6 +36,11 @@ class Config:
   ragged_stride: int | None = None
   rhs_qb: int | None = None
   sharded_plan: bool = False
+  # How the routing glue around the kernel runs, one of
+  # host_lib.SLAB_SCATTER_MODES: "scatter" (TensorCore) or "sc" (SparseCore
+  # where supported, bit-identical output). None defers to the
+  # FUSED_EP_MOE_V2_SLAB_SCATTER environment variable, default "scatter".
+  slab_scatter: str | None = None
 
 
 class PallasMosaicTpuFusedMoe(base.FusedMoe):
@@ -59,7 +64,7 @@ class PallasMosaicTpuFusedMoe(base.FusedMoe):
       topk: int = 2,
       renormalize: bool = True,
       act_fn: str = "silu",
-      mesh: jax.sharding.Mesh,
+      mesh: jax.sharding.Mesh | jax.sharding.AbstractMesh,
       return_residuals: bool = False,
       config: Config | None = None,
   ) -> tuple[jax.Array, None]:
@@ -93,6 +98,7 @@ class PallasMosaicTpuFusedMoe(base.FusedMoe):
         rhs_qb=config.rhs_qb,
         act_fn=act_fn,
         sharded_plan=config.sharded_plan,
+        slab_scatter=config.slab_scatter,
     ), None
 
   @override

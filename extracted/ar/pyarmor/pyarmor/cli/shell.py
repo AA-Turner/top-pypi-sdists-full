@@ -21,28 +21,40 @@
 #
 import configparser
 import cmd
+import glob
+import json
 import shlex
 
 from .model import SECTIONS, GROUPS
 
 
+def load_configer(filenames, encoding, cfgpath):
+    cfg = configparser.ConfigParser(
+        empty_lines_in_values=False,
+        defaults={'cfgpath': cfgpath},
+        interpolation=configparser.ExtendedInterpolation(),
+    )
+    cfg.read(filenames, encoding=encoding)
+    if not (cfg.defaults().get('cfgpath', cfgpath) == cfgpath):
+        cfg.set(configparser.DEFAULTSECT, 'cfgpath', cfgpath)
+    return cfg
+
+
 class CfgEntity:
     """Store option to cfg file"""
 
-    def __init__(self, cfgfiles, encoding=None):
+    def __init__(self, cfgfiles, encoding=None, **kwargs):
         self._cfgfiles = cfgfiles
         self._reader = None
         self._writer = None
         self._index = -1
         self._encoding = encoding
+        self._cfgdefaults = kwargs
 
     def _load_cfg(self, filenames):
-        cfg = configparser.ConfigParser(
-            empty_lines_in_values=False,
-            interpolation=configparser.ExtendedInterpolation(),
-        )
-        cfg.read(filenames, encoding=self._encoding)
-        return cfg
+        encoding = self._encoding
+        cfgpath = self._cfgdefaults.get('cfgpath')
+        return load_configer(filenames, encoding, cfgpath)
 
     @property
     def cfgfile(self):
@@ -198,6 +210,11 @@ class Section:
     def children(self):
         return self._children
 
+    def find(self, name):
+        for opt in self.options:
+            if name == opt.name:
+                return opt
+
     @property
     def cfgentity(self):
         return self.parent.cfgentity
@@ -248,72 +265,116 @@ class Group(Section):
         ])
 
 
+def init_domains(ctx, filenames):
+    entity = CfgEntity(
+        filenames,
+        encoding=ctx.encoding,
+        cfgpath=ctx.project_cfgpath()
+    )
+
+    gs = Domain('global')
+    ls = Domain('local')
+    ps = Domain('project', default='project')
+
+    gs.link(entity)
+    ls.link(entity)
+    ps.link(entity)
+
+    sections = 'finder', 'builder', 'runtime', 'pack'
+    [(gs.add_section(x), ls.add_section(x)) for x in sections]
+
+    for domain in (gs, ls):
+        for name in ('filter', 'bcc'):
+            domain.add_group(name, GROUPS[name])
+
+    ps.add_section('rft')
+    ps.add_section('mini')
+    ps.add_section('vmc')
+    ps.add_section('ecc')
+    ps.add_section('pack')
+
+    return entity, {'global': gs, 'local': ls, 'project': ps}
+
+
+def load_project_domain(ctx, filenames):
+    entity, domains = init_domains(ctx, filenames)
+    return domains['project']
+
+
 class PyarmorShell(cmd.Cmd):
+    """Pyarmor shell with command completer.
+
+    The completer works since Python 3.13 on MacOS.
+    """
 
     intro = 'Type help or ? to list commands.\n'
     col = 60
 
-    def __init__(self, ctx, domain='local'):
+    pattern_alls = '-a', '*', ''
+
+    def __init__(self, ctx, domain='project'):
         super().__init__()
         self.ctx = ctx
-        self._entity = CfgEntity([
-            ctx.default_config,
-            ctx.global_config,
-            ctx.local_config
-        ], encoding=ctx.encoding)
-        self._domains = self._init_domains()
+        self._entity, self._domains = init_domains(
+            ctx,
+            [ctx.default_config,
+             ctx.global_config,
+             ctx.local_config]
+        )
         self._domain = self._section = self._domains[domain]
 
-    def _init_domains(self):
-        gs = Domain('global')
-        ls = Domain('local')
-        ps = Domain('project', default='project')
-
-        gs.link(self._entity)
-        ls.link(self._entity)
-        ps.link(self._entity)
-
-        sections = 'finder', 'builder', 'runtime', 'pack'
-        [(gs.add_section(x), ls.add_section(x)) for x in sections]
-
-        for domain in (gs, ls):
-            for name in ('filter', 'bcc'):
-                domain.add_group(name, GROUPS[name])
-
-        ps.add_section('rft')
-        ps.add_section('mini')
-        ps.add_section('vmc')
-        ps.add_section('ecc')
-
-        return {'global': gs, 'local': ls, 'project': ps}
-
-    @property
-    def section(self):
-        return self._section
+    def start(self):
+        # Refer to Python-3.14.0/Lib/pdb.py
+        while True:
+            try:
+                self.cmdloop()
+                break
+            except KeyboardInterrupt:
+                break
+            except Exception as e:
+                self.error(str(e))
+                self.intro = None
 
     @property
     def prompt(self):
         return self.section.title
 
-    def get_sections(self, name=''):
-        obj = self.section
-        sects = [x for x in getattr(obj, 'groups', [])]
-        sects.extend([x for x in getattr(obj, 'sections', [])])
-        return (sects if name in ('-a', '*', '') else
-                [x for x in sects if x.name.startswith(name)])
+    @property
+    def domain(self):
+        return self._domain
 
-    def get_options(self, name=''):
-        options = [x for x in self.section.options]
-        return (options if name in ('-a', '*', '') else
-                [x for x in options if x.name.startswith(name)])
+    @property
+    def section(self):
+        return self._section
 
     def printf(self, *args):
         print(*args)
 
-    def find(self, opt):
+    def error(self, msg):
+        print(f'Error: {msg}')
+
+    def default(self, line):
+        return (self.do_exit() if line == 'EOF' else
+                super().default(line))
+
+    def get_sections(self, name=''):
+        obj = self.section
+        sects = [x for x in getattr(obj, 'groups', [])]
+        sects.extend([x for x in getattr(obj, 'sections', [])])
+        return (sects if name in self.pattern_alls else
+                [x for x in sects if x.name.startswith(name)])
+
+    def get_options(self, name=''):
+        options = [x for x in self.section.options]
+        return (options if name in self.pattern_alls else
+                [x for x in options if x.name.startswith(name)])
+
+    def find(self, opt, silent=False):
         for item in self.section.options:
             if item.name == opt:
                 return item
+        if not silent:
+            raise ValueError(f'no found option "{opt}"')
 
     def save(self):
         self._domain.save()
@@ -324,10 +385,14 @@ class PyarmorShell(cmd.Cmd):
         self.printf('')
         self.printf('Thank you for using Pyarmor')
         return True
-    do_EOF = do_q = do_exit
+    do_q = do_exit
 
     def do_use(self, arg):
-        """Switch domain: global, local, project"""
+        """Switch domain by one of forms:
+            use global
+            use local
+            use project
+        """
         names = list(self._domains.keys())
         if arg not in names:
             self.printf('Invalid name: ', arg)
@@ -358,115 +423,206 @@ class PyarmorShell(cmd.Cmd):
             self.printf('')
 
     def do_cd(self, arg):
-        """Switch to section, .. to parent, blank to top"""
+        """Switch to section:
+            cd <name>
+            cd ..
+        """
         if arg == '..':
             if self._section is not self._domain:
                 self._section = self._section.parent
         elif arg:
             item = self.section.children.get(arg)
-            if item:
-                self._section = item
-            else:
-                self.printf('No item', repr(arg))
+            if not item:
+                raise ValueError(f'no this item "{arg}"')
+            self._section = item
         else:
             self._section = self._domain
 
+    def _check_arg(self, arg, err):
+        if not arg:
+            raise ValueError(err)
+
+    def _check_arg_2(self, arg, err):
+        if not arg or arg.find(' ') == -1:
+            raise ValueError(err)
+
     def do_get(self, arg):
-        """Show option value"""
-        options = self.get_options(arg)
-        if not options:
-            self.printf('No found any', repr(arg))
-            return
-        for opt in options:
-            value = opt.value
-            if value is not None:
-                self.printf('%-20s= %s' % (opt.name, value))
+        """Show option value:
+            get <name>
+        """
+        self._check_arg(arg, 'missing option')
+        opt = self.find(arg)
+        self._show_option(opt)
+
+    def _show_section(self, sect):
+        self.do_ls('')
+        self.printf('\n'.join(filter(None, [
+            x.info_value() for x in sect.options
+        ])))
+
+    def _show_option(self, opt):
+        info = opt.info_value(short=False)
+        self.printf(info if info else 'no value for this option')
 
     def do_info(self, arg):
-        """List sections, options, and all the values"""
+        """List all sections, options, and their values:
+            info
+            info <name>
+        """
         if arg == '':
-            self.do_ls('')
-            self.do_get('')
+            self._show_section(self.section)
             return
         item = self.section.children.get(arg)
         if item:
             self.do_cd(arg)
-            self.do_ls('')
-            self.do_get('')
+            self._show_section(self.section)
             self.do_cd('..')
         else:
-            item = self.find(arg)
-            if item:
-                self.printf(item.usage())
-                self.do_get(arg)
-            else:
-                self.printf('No found', arg)
+            opt = self.find(arg)
+            self.printf(opt.info())
 
     def do_set(self, arg):
-        """Set option value"""
-        if arg.find(' ') == -1:
-            self.printf('Missing value')
-            return
+        """Set option value:
+            set <name> <value>
+            set <name> -- <complex value>
+
+        For example
+            set auto_search 1
+            set pyi_options -- --clean --icon app.icon
+        """
+        self._check_arg_2(arg, 'missing value for option')
         name, value = arg.split(None, 1)
-        item = self.find(name)
-        if item:
-            c = value[:1]
-            if c in ('"', "'"):
-                value = value.strip(c)
-            try:
-                item.value = value
-                self._domain.dirty = True
-            except ValueError as e:
-                self.printf(str(e))
-        else:
-            self.printf('No found', name)
+        opt = self.find(name)
+        # c = value[:1]
+        # if c in ('"', "'"):
+        #     value = value.strip(c)
+        opt.value = value
+        self._domain.dirty = True
 
     def do_reset(self, arg):
-        """Reset option in the domain"""
-        if arg in ('', '*'):
-            self.printf('Please specify one option')
-            return
-        item = self.find(arg)
-        if item:
-            item.reset()
-            self._domain.dirty = True
-        else:
-            self.printf('No found', arg)
+        """Clear option value:
+            reset <name>
+        """
+        self._check_arg(arg, 'missing option')
+        opt = self.find(arg)
+        opt.reset()
+        self._domain.dirty = True
+        self.printf(f'clear option "{arg}"')
 
     def do_push(self, arg, silent=False):
-        """Append new value to option"""
-        if arg.find(' ') == -1:
-            self.printf('Missing value')
-            return
+        """Append item to list option:
+             push <name> <value> ...
+             push <name> -- <value> ...
+             push <name> "<value>"
+
+        For examples,
+            push excludes mytest1 mytest2
+            push pyi_options -- --hidden-import wiki
+            push rft_attr_rules "option value with blank"
+        """
+        self._check_arg_2(arg, 'missing value')
         name, value = arg.split(None, 1)
-        item = self.find(name)
-        if item:
-            for x in shlex.split(value):
-                try:
-                    item.push(x)
-                except ValueError as e:
-                    self.printf(str(e))
-                    break
-            else:
-                self._domain.dirty = True
-                self.do_get(name)
-        else:
-            self.printf('No found', name)
+        opt = self.find(name)
+        for x in shlex.split(value):
+            opt.push(x)
+        self._domain.dirty = True
+        self.do_get(name)
 
     def do_pop(self, arg):
-        """Remove one choice from option"""
-        if arg.find(' ') == -1:
-            self.printf('Missing value')
-            return
+        """Remove one item from list option:
+            pop <name> <value> ...
+            pop <name> -- <value> ...
+            pop <name> "<value>"
+        """
+        self._check_arg_2(arg, 'missing value')
         name, value = arg.split(None, 1)
-        item = self.find(name)
-        if item:
-            for x in shlex.split(value):
-                item.pop(x)
-            self._domain.dirty = True
-            self.do_get(name)
-        else:
-            self.printf('No found', name)
+        opt = self.find(name)
+        for x in shlex.split(value):
+            opt.pop(x)
+        self._domain.dirty = True
+        self.do_get(name)
+
+    def todo_build(self, arg):
+        """Build project: build target"""
+
+    def complete_use(self, text, line, begidx, endidx):
+        return [x for x in self._domains.keys() if x.startswith(text)]
+
+    def complete_cd(self, text, line, begidx, endidx):
+        return [x for x in self.section.children.keys() if x.startswith(text)]
+
+    def complete_info(self, text, line, begidx, endidx):
+        return ([x.name for x in self.get_options(text)] +
+                [x for x in self.section.children.keys()
+                 if x.startswith(text)])
+
+    def complete_get(self, text, line, begidx, endidx):
+        return [x.name for x in self.get_options(text)]
+    complete_reset = complete_get
+
+    def complete_set(self, text, line, begidx, endidx):
+        fields = line[:begidx].split()
+        n = len(fields)
+        if n == 1:
+            return [x.name for x in self.get_options(text)]
+        item = self.find(fields[1])
+        if item and hasattr(item, 'complete'):
+            return item.complete(text)
+    complete_push = complete_pop = complete_set
+
+    def complete_pop(self, text, line, begidx, endidx):
+        fields = line[:begidx].split()
+        n = len(fields)
+        if n == 1:
+            return [x.name for x in self.get_options(text)]
+        item = self.find(fields[1])
+        if item and hasattr(item, 'complete'):
+            return item.complete(text, remove=True)
+
+    def complete_load(self, text, line, begidx, endidx):
+        if len(line[:begidx].split()) == 1:
+            return glob.glob(f'{text}*')
+    complete_store = complete_load
+
+    def _do_load(self, arg):
+        """Load project settings from json file."""
+        self._check_arg(arg, 'missing filename')
+        self._load_json_config(arg)
+        self._domain.dirty = True
+
+    def _do_store(self, arg):
+        """Store project settings to json file."""
+        self._check_arg(arg, 'missing filename')
+        self._store_json_config(arg)
+
+    def _load_json_config(self, filename):
+        with open(filename, encoding='utf-8') as fp:
+            env = json.load(fp)
+
+        def set_raw(sect, name):
+            data = env.get(name)
+            for opt in sect.options:
+                value = data.get(opt.name, None)
+                if value:
+                    assert isinstance(value, str)
+                    opt.value = value
+
+        domain = self._domains['project']
+        set_raw(domain, 'project')
+        [set_raw(x, x.name) for x in domain.sections]
+
+    def _store_json_config(self, filename):
+        """Store each option raw data to json file."""
+        domain = self._domains['project']
+
+        def get_raw(sect):
+            return {opt.name: opt._value for opt in sect.options}
+
+        env = {x.name: get_raw(x) for x in domain.sections}
+        env['project'] = get_raw(domain)
+
+        with open(filename, 'w', encoding='utf-8') as fp:
+            json.dump(env, fp)
 
 
 if __name__ == '__main__':

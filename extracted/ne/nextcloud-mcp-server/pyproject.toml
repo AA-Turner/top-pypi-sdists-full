@@ -1,6 +1,6 @@
 [project]
 name = "nextcloud-mcp-server"
-version = "0.268.2"
+version = "0.269.0"
 description = "Model Context Protocol (MCP) server for Nextcloud integration - enables AI assistants to interact with Nextcloud data"
 readme = "README.md"
 requires-python = ">=3.11,<3.15"
@@ -16,7 +16,7 @@ keywords = [
     "carddav",
 ]
 dependencies = [
-    "nextcloud-client==0.268.2",
+    "nextcloud-client==0.269.0",
     "mcp[cli] (>=2.3,<2.4)",
     "httpx2>=2.5.0",
     "anyio>=4.0",
@@ -72,7 +72,7 @@ Repository = "https://github.com/cbcoutinho/nextcloud-mcp-server"
 Changelog = "https://github.com/cbcoutinho/nextcloud-mcp-server/blob/master/CHANGELOG.md"
 
 [project.scripts]
-nextcloud-mcp-server = "nextcloud_mcp_server.cli:cli"
+nextcloud-mcp-server = "nextcloud_mcp_server._entry:main"
 
 [project.optional-dependencies]
 semantic = [
@@ -231,6 +231,6 @@ dev = [
     "psycopg[binary,pool]>=3.2",
     "pact-python>=3.4.0",
     "pyroscope-io>=0.8.0",
-    "hypothesis>=6.173,<6.174",
+    "hypothesis>=6.176,<6.177",
 ]
 lint = ["actionlint-py>=1.7.12.25"]

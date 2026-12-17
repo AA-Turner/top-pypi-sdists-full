@@ -166,6 +166,8 @@ class _Log:
     rows: dict[int, tuple[npt.NDArray[np.float64], dict[int, str]]] = field(
         default_factory=dict
     )
+    #: What the rows' times count from: the first tick's frame; for a live
+    #: log, the run's clock's first frame, which may have no row.
     first_frame: int = -1
     last_frame: int = -1
     #: The frame an entity spawned hidden was put on its place, by actor id.
@@ -199,6 +201,11 @@ class _Log:
     #: ``PerceptionFaultInjectionAction`` had it differ, by frame and actor
     #: id: only a live scene's (:mod:`~autoware_carla_scenario.t4_scene.live`).
     faults: dict[int, dict[int, PerceptionFault]] = field(default_factory=dict)
+    #: The road users ``driver.actor_sensors`` (and ``driver.actor_occlusion``)
+    #: had the policy not see on a grid frame, by frame: their ids, left out
+    #: of the row as an invisible fault's are.  Only a live scene's, and only
+    #: with sensors (#3534).
+    unseen: dict[int, frozenset[int]] = field(default_factory=dict)
 
     def feed(self, record: Mapping[str, Any]) -> None:
         """Take one trajectory-log record, as the log holds it, in order."""
@@ -278,6 +285,7 @@ class _Log:
             del self.rows[old]
             self.angular_velocities.pop(old, None)
             self.faults.pop(old, None)
+            self.unseen.pop(old, None)
 
     def states(self, frame: int) -> npt.NDArray[np.float64]:
         """The (N, 10) actor states of the tick on *frame*; none without one."""
@@ -748,6 +756,10 @@ def _fill_annotations(
             keep &= np.array(
                 [faults.get(int(i), _SEEN).visible for i in ids], dtype=bool
             )
+        # One the sensors had the policy not see is out of it too.
+        unseen = log.unseen.get(carla_frame)
+        if unseen:
+            keep &= np.array([int(i) not in unseen for i in ids], dtype=bool)
         states, ids, origins = states[keep], ids[keep], origins[keep]
         actors = [others[int(i)] for i in ids]
         centres, headings, angles = box_poses(frame, states, actors)
@@ -1020,8 +1032,10 @@ def log_to_scene(
     ego = log.actors[ego_id]
     scene = pb.T4Scene(current_index=current_index)
     _fill_metadata(scene, log, stem)
-    # Nanoseconds since the log's first tick: one clock for every scene of a
-    # run, however late its rows start.
+    # Nanoseconds since the log's first frame: one clock for every scene of a
+    # run, however late its rows start.  A live log's scenes count from the
+    # run's clock's first frame too, once it has started; a run-up's scenes,
+    # before it, from their first tick (t4_scene.live).
     scene.timestamps_ns.CopyFrom(
         _array([(f - log.first_frame) * _TICK_NS for f in frames], "i8")
     )

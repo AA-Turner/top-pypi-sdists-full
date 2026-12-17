@@ -18,6 +18,7 @@ size by kind, the hub's shared folders and the disk, from the disk alone.
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import threading
@@ -27,7 +28,7 @@ from typing import TYPE_CHECKING, Any
 
 from . import auth, outputs, partitioned
 from .artifacts import (
-    ArtifactStoreError, artifact_key, artifact_store, cache_limit, direct_read_enabled, memory_cache,
+    CACHE_GRACE_S, ArtifactStoreError, artifact_key, artifact_store, direct_read_enabled, memory_cache,
     storage_uri_visibility,
 )
 from .db import SQLiteDatabase
@@ -168,6 +169,8 @@ def _state(
 
 
 def _kind(name: str) -> str:
+    if name.endswith(".manifest.json"):
+        return "multi"
     ext = name.rpartition(".")[2]
     return {"parquet": "parquet", "json": "json", "zip": "multi"}.get(ext, "other")
 
@@ -254,14 +257,19 @@ def report(ws: "Workspace", *, show_uris: bool | None = None, can_verify: bool =
     except OSError:
         node_dirs = []
     for d in node_dirs:
-        try:
-            entries = [f for f in os.scandir(d.path) if f.is_file(follow_symlinks=False)]
-        except OSError:
-            continue
-        for f in entries:
-            rel = f"{ws._rel(f.path)}"
-            size = f.stat(follow_symlinks=False).st_size
-            local_files[rel] = (size, d.name, Path(f.path))
+        scan_dirs = [d.path]
+        parts_dir = os.path.join(d.path, "parts")
+        if os.path.isdir(parts_dir) and not os.path.islink(parts_dir):
+            scan_dirs.append(parts_dir)
+        for cur in scan_dirs:
+            try:
+                entries = [f for f in os.scandir(cur) if f.is_file(follow_symlinks=False)]
+            except OSError:
+                continue
+            for f in entries:
+                rel = f"{ws._rel(f.path)}"
+                size = f.stat(follow_symlinks=False).st_size
+                local_files[rel] = (size, d.name, Path(f.path))
 
     # -- partitioned outputs & live chunks -----------------------------------
     outputs_partitioned: list[dict[str, Any]] = []
@@ -383,13 +391,41 @@ def report(ws: "Workspace", *, show_uris: bool | None = None, can_verify: bool =
         "files": 0, "bytes": 0, "uncompressed_bytes": 0, "compressed_bytes": 0, "rows": 0, "row_groups": 0, "codecs": {},
     }
 
+    # Map content-addressed local part files (.exuvia/artifacts/<node>/parts/<file>)
+    # back to their owning manifest output so they are tracked, evictable when uploaded,
+    # and included in local durable sizes.
+    manifest_parts_local: dict[str, list[str]] = {}
+    part_owners: dict[str, list[str]] = {}
+    for rel in recorded:
+        if not rel.endswith(".manifest.json"):
+            continue
+        srec = stored_recs.get(rel)
+        manifest = srec.get("manifest") if srec else None
+        if manifest is None and rel in local_files:
+            try:
+                manifest = json.loads(local_files[rel][2].read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                manifest = None
+        if not (isinstance(manifest, dict) and isinstance(manifest.get("parts"), list)):
+            continue
+        parent = Path(rel).parent.as_posix()
+        part_rels: list[str] = []
+        for entry in manifest["parts"]:
+            fname = entry.get("file") if isinstance(entry, dict) else None
+            if isinstance(fname, str) and fname and "/" not in fname:
+                prel = f"{parent}/parts/{fname}"
+                part_rels.append(prel)
+                part_owners.setdefault(prel, []).append(rel)
+        manifest_parts_local[rel] = part_rels
+
     # Measure files present locally on disk.
     evictable_files = evictable_bytes = 0
     pinned_files = pinned_bytes = 0
     untracked_local = 0
     for rel, (size, dir_name, full_path) in local_files.items():
         rec = recorded.get(rel)
-        name = rec["node"] if rec is not None else dir_name
+        owners = part_owners.get(rel) or []
+        name = rec["node"] if rec is not None else (recorded[owners[0]]["node"] if owners else dir_name)
         n = row(name)
         kind = _kind(full_path.name)
         n["files"] += 1
@@ -399,11 +435,12 @@ def report(ws: "Workspace", *, show_uris: bool | None = None, can_verify: bool =
         n["kinds"][kind] = n["kinds"].get(kind, 0) + 1
         totals[kind]["files"] += 1
         totals[kind]["bytes"] += size
-        is_current = rel in current
+        is_current = rel in current or any(o in current for o in owners)
         if is_current:
             n["current_files"] += 1
             n["current_bytes"] += size
-        if s3_on and rel in stored:
+        is_stored_local = rel in stored or (bool(owners) and all(o in stored for o in owners))
+        if s3_on and is_stored_local:
             evictable_files += 1
             evictable_bytes += size
             n["evictable_files"] += 1
@@ -411,7 +448,7 @@ def report(ws: "Workspace", *, show_uris: bool | None = None, can_verify: bool =
         else:
             pinned_files += 1
             pinned_bytes += size
-        if rec is None:
+        if rec is None and not owners:
             untracked_local += 1
         if kind != "parquet":
             continue
@@ -444,6 +481,12 @@ def report(ws: "Workspace", *, show_uris: bool | None = None, can_verify: bool =
         n = row(name)
         on_disk = rel in local_files
         local_sz = local_files[rel][0] if on_disk else 0
+        if on_disk and rel in manifest_parts_local:
+            seen_p: set[str] = set()
+            for prel in manifest_parts_local[rel]:
+                if prel not in seen_p and prel in local_files:
+                    seen_p.add(prel)
+                    local_sz += local_files[prel][0]
         is_current = rel in current
         srec = stored_recs.get(rel)
         is_uploaded = s3_on and rel in stored
@@ -514,24 +557,22 @@ def report(ws: "Workspace", *, show_uris: bool | None = None, can_verify: bool =
         part_uris: list[dict[str, Any]] | None = None
         if uris_ok and s3 is not None and is_uploaded:
             manifest = srec.get("manifest") if srec else None
+            key = artifact_key(project_id, rel)
             if manifest and isinstance(manifest.get("parts"), list):
-                key = artifact_key(project_id, rel)
-                if key and key.endswith(".zip"):
-                    uri = s3.s3_uri(key[:-4] + ".manifest.json")
+                if key:
+                    uri = s3.s3_uri(key[:-4] + ".manifest.json" if key.endswith(".zip") else key)
                 part_uris = [
                     {
                         "name": p["name"],
                         "kind": p["kind"],
                         "bytes": p.get("bytes"),
-                        "uri": s3.s3_uri(p["key"]),
+                        "uri": s3.s3_uri(p.get("key") or f"{project_id}/{name}/parts/{p['file']}"),
                     }
                     for p in manifest["parts"]
-                    if isinstance(p, dict) and p.get("key")
+                    if isinstance(p, dict) and (p.get("key") or p.get("file"))
                 ]
-            else:
-                key = artifact_key(project_id, rel)
-                if key:
-                    uri = s3.s3_uri(key)
+            elif key:
+                uri = s3.s3_uri(key)
 
         node_objects.setdefault(name, []).append({
             "path": rel,
@@ -625,7 +666,8 @@ def report(ws: "Workspace", *, show_uris: bool | None = None, can_verify: bool =
     s3_old_bytes, s3_old_ok, _ = _sum_optional(dur_uploaded_old)
 
     s3_prefix = s3.project_uri(project_id) if s3 is not None else None
-    duckdb_cache = outputs.project_cache_stats(project_id, project_root=str(root), s3_prefix=s3_prefix)
+    read_prefix = s3.project_read_prefix(project_id) if s3 is not None else None
+    duckdb_cache = outputs.project_cache_stats(project_id, project_root=str(root), s3_prefix=read_prefix)
     obj_cache = memory_cache().project_stats(project_id)
 
     sort_key = (
@@ -648,7 +690,7 @@ def report(ws: "Workspace", *, show_uris: bool | None = None, can_verify: bool =
             "evictable_bytes": evictable_bytes,
             "pinned_files": pinned_files,
             "pinned_bytes": pinned_bytes,
-            "limit_bytes": cache_limit(),
+            "grace_seconds": CACHE_GRACE_S if s3_on else None,
         },
         "uploads": {
             "uploaded": up_uploaded,
@@ -680,8 +722,6 @@ def report(ws: "Workspace", *, show_uris: bool | None = None, can_verify: bool =
         "compact_after": partitioned.COMPACT_AFTER,
         "remote": {
             "configured": s3_on,
-            # Bytes of outputs the local folder keeps (EXUVIA_ARTIFACT_CACHE_MB), or None: all of them.
-            "cache_limit": cache_limit(),
             "uploaded": len(stored),
             "missing": len(missing),
             "show_uris": uris_ok,
@@ -753,10 +793,13 @@ def verify_s3(ws: "Workspace", *, show_uris: bool | None = None) -> dict[str, An
             continue
         node = rel.removeprefix(".exuvia/artifacts/").split("/", 1)[0]
         manifest = rec.get("manifest")
-        if manifest and isinstance(manifest.get("parts"), list) and key.endswith(".zip"):
-            expected.append((rel, node, key[:-4] + ".manifest.json", None, True))
+        if manifest and isinstance(manifest.get("parts"), list) and (key.endswith(".manifest.json") or key.endswith(".zip")):
+            mkey = key[:-4] + ".manifest.json" if key.endswith(".zip") else key
+            expected.append((rel, node, mkey, None, True))
             for part in manifest["parts"]:
-                pkey = part.get("key") if isinstance(part, dict) else None
+                if not isinstance(part, dict):
+                    continue
+                pkey = part.get("key") or (f"{project_id}/{node}/parts/{part['file']}" if part.get("file") else None)
                 if isinstance(pkey, str) and pkey.startswith(f"{project_id}/"):
                     expected.append((rel, node, pkey, part.get("bytes"), True))
         else:

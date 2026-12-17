@@ -6,6 +6,7 @@ from torch.utils.data import DataLoader
 
 from tracebloc.upload.torch_handler import TorchUploadHandler
 from tracebloc.utils.device import light_validation_setup
+from tracebloc.validation.pytorch_checks import smoke_batch_size
 from tracebloc.utils.data_probes import (
     dummy_dataset_pytorch,
     detect_input_channels,
@@ -137,7 +138,7 @@ class TorchSemanticSegmentation(TorchUploadHandler):
         ))
 
         train_loader = DataLoader(
-            train_dataset, batch_size=self.batch_size, shuffle=True
+            train_dataset, batch_size=smoke_batch_size(self.batch_size), shuffle=True
         )
 
         self.loss = self.configure_loss(

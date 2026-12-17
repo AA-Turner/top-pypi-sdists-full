@@ -8,6 +8,7 @@ unchanged, then records; a Probe failure never reaches Miles.
 | `backends/training_utils/weight_update/updater.py:140` `WeightUpdater.update_weights` | each weight sync, every rank | weight versions |
 | `dashboard/hooks.py:423` `push_sandbox_reports` | each `report_sandbox` | attempt starts, heartbeats |
 | `ray/rollout/debug_data.py:86` `save_debug_trajectory_data` | each rollout dump, before the log hook | (before Miles runs) each sample's messages, which Miles then pops (`messages.py`) |
+| `rollout/data_source.py:104` `RolloutDataSource.get_samples` | each prompt draw, in the rollout executor | each sample's training pass (`data_epoch.py`) |
 | `loss/objective.py` `loss_function`, `data/rollout.py` `DataIterator.get_next`, `torch_native/actor.py` `log_train_step`, `megatron_utils/model.py` `train_one_step` | each micro-batch / optimizer update, every train rank | per-sample training metrics (`../training/`) |
 
 The rollout process's live samples (rl-next W36, `../live/`) wrap four more as they load: `utils/http_utils.py` `post`
@@ -35,6 +36,7 @@ HTTP_MODULE = "miles.utils.http_utils"
 ROLLOUT_COMMON_MODULE = "miles.rollout.inference_rollout.inference_rollout_common"
 ENDPOINT_MODULE = "miles.rollout.generate_utils.openai_endpoint_utils"
 BASE_TYPES_MODULE = "miles.rollout.base_types"
+DATA_SOURCE_MODULE = "miles.rollout.data_source"
 #: The Ray actor that launches SGLang engines and the session server (`../serving/launch.py`).
 COMMAND_ACTOR_MODULE = "miles.utils.workers.command_actor"
 #: Per-sample training metrics (`../training/`): the loss, the micro-batches' rows, each backend's update end.
@@ -108,6 +110,31 @@ def wrap_debug_data(module: Any) -> None:
     module.save_debug_trajectory_data = save_debug_trajectory_data
 
 
+def wrap_data_source(module: Any) -> None:
+    """Each prompt's pass, stamped on its samples as `RolloutDataSource` draws them; its buffered subclass draws
+    through it (`super().get_samples`), and a sample put back in the buffer keeps the pass it was drawn in."""
+    source = getattr(module, "RolloutDataSource", None)
+    original, made = getattr(source, "get_samples", None), getattr(source, "__init__", None)
+    if not callable(original) or not callable(made) or getattr(original, _MARK, False):
+        return
+    from probe.integrations.miles.samples.data_epoch import read_draw_start, save_data_source, stamp_data_epochs
+
+    @functools.wraps(made)
+    def __init__(self, *args, **kwargs):  # noqa: N807 -- the wrapped constructor
+        made(self, *args, **kwargs)
+        _record("data epoch", lambda: save_data_source(self))  # an eval reads its pass (`read_current_epoch`)
+
+    @functools.wraps(original)
+    def get_samples(self, *args, **kwargs):
+        start = read_draw_start(self)  # before the draw moves it
+        groups = original(self, *args, **kwargs)
+        _record("data epoch", lambda: stamp_data_epochs(groups, start))
+        return groups
+
+    setattr(get_samples, _MARK, True)
+    source.__init__, source.get_samples = __init__, get_samples
+
+
 def wrap_http(module: Any) -> None:
     from probe.integrations.miles.live import install_rid_stamp
 
@@ -171,6 +198,7 @@ WRAPS: dict[str, Callable[[Any], None]] = {
     ROLLOUT_COMMON_MODULE: wrap_rollout_common,
     ENDPOINT_MODULE: wrap_endpoint,
     BASE_TYPES_MODULE: wrap_base_types,
+    DATA_SOURCE_MODULE: wrap_data_source,
     COMMAND_ACTOR_MODULE: wrap_command_actor,
     # The loss module first: the actor modules bind `loss_function` by name when they load (`from ... import`).
     OBJECTIVE_MODULE: wrap_objective,

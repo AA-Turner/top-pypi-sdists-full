@@ -62,6 +62,21 @@ class WorkflowOrchestratorServiceStub(object):
             request_serializer=chalk_dot_server_dot_v1_dot_workflow__orchestrator__pb2.ListWorkflowMessagesRequest.SerializeToString,
             response_deserializer=chalk_dot_server_dot_v1_dot_workflow__orchestrator__pb2.ListWorkflowMessagesResponse.FromString,
         )
+        self.CancelWorkflowRun = channel.unary_unary(
+            "/chalk.server.v1.WorkflowOrchestratorService/CancelWorkflowRun",
+            request_serializer=chalk_dot_server_dot_v1_dot_workflow__orchestrator__pb2.CancelWorkflowRunRequest.SerializeToString,
+            response_deserializer=chalk_dot_server_dot_v1_dot_workflow__orchestrator__pb2.CancelWorkflowRunResponse.FromString,
+        )
+        self.GetWorkflowRunResult = channel.unary_unary(
+            "/chalk.server.v1.WorkflowOrchestratorService/GetWorkflowRunResult",
+            request_serializer=chalk_dot_server_dot_v1_dot_workflow__orchestrator__pb2.GetWorkflowRunResultRequest.SerializeToString,
+            response_deserializer=chalk_dot_server_dot_v1_dot_workflow__orchestrator__pb2.GetWorkflowRunResultResponse.FromString,
+        )
+        self.TerminateWorkflowRun = channel.unary_unary(
+            "/chalk.server.v1.WorkflowOrchestratorService/TerminateWorkflowRun",
+            request_serializer=chalk_dot_server_dot_v1_dot_workflow__orchestrator__pb2.TerminateWorkflowRunRequest.SerializeToString,
+            response_deserializer=chalk_dot_server_dot_v1_dot_workflow__orchestrator__pb2.TerminateWorkflowRunResponse.FromString,
+        )
 
 
 class WorkflowOrchestratorServiceServicer(object):
@@ -70,6 +85,8 @@ class WorkflowOrchestratorServiceServicer(object):
     def GetWorkflowOrchestratorConnectionDetails(self, request, context):
         """Returns how a client (e.g. chalkpy's chalk.workflows) should reach this
         environment's Temporal frontend directly to start and await workflows.
+
+        Deprecated: clients start and read runs through the RPCs below instead.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details("Method not implemented!")
@@ -134,6 +151,39 @@ class WorkflowOrchestratorServiceServicer(object):
         context.set_details("Method not implemented!")
         raise NotImplementedError("Method not implemented!")
 
+    def CancelWorkflowRun(self, request, context):
+        """Requests cancellation of a running workflow in the caller's environment. The request returns
+        once it is recorded; the workflow then receives the cancellation at the step it is waiting
+        on, its running tasks are cancelled at their next heartbeat (a task that doesn't heartbeat
+        runs until it finishes or times out), and its children are cancelled when it closes. A
+        workflow may handle the cancellation, for example to release resources, before it closes as
+        cancelled. Fails with NOT_FOUND when the workflow is not running.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details("Method not implemented!")
+        raise NotImplementedError("Method not implemented!")
+
+    def GetWorkflowRunResult(self, request, context):
+        """Returns a workflow run's status and, once the run has closed, its result or why it failed.
+        With wait_seconds, holds the call until the run closes or the wait ends, whichever is
+        first; a caller waiting for a result calls it again until the status is no longer RUNNING.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details("Method not implemented!")
+        raise NotImplementedError("Method not implemented!")
+
+    def TerminateWorkflowRun(self, request, context):
+        """Terminates a running workflow in the caller's environment immediately. Unlike
+        CancelWorkflowRun, no workflow code runs again, so the workflow gets no chance to clean up.
+        Tasks on the environment's own hardware (chalk.task:* children) are terminated with it;
+        user child workflows receive a cancellation request; in-process tasks keep running until
+        they finish or reach their next heartbeat. Fails with NOT_FOUND when the workflow is not
+        running.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details("Method not implemented!")
+        raise NotImplementedError("Method not implemented!")
+
 
 def add_WorkflowOrchestratorServiceServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -181,6 +231,21 @@ def add_WorkflowOrchestratorServiceServicer_to_server(servicer, server):
             servicer.ListWorkflowMessages,
             request_deserializer=chalk_dot_server_dot_v1_dot_workflow__orchestrator__pb2.ListWorkflowMessagesRequest.FromString,
             response_serializer=chalk_dot_server_dot_v1_dot_workflow__orchestrator__pb2.ListWorkflowMessagesResponse.SerializeToString,
+        ),
+        "CancelWorkflowRun": grpc.unary_unary_rpc_method_handler(
+            servicer.CancelWorkflowRun,
+            request_deserializer=chalk_dot_server_dot_v1_dot_workflow__orchestrator__pb2.CancelWorkflowRunRequest.FromString,
+            response_serializer=chalk_dot_server_dot_v1_dot_workflow__orchestrator__pb2.CancelWorkflowRunResponse.SerializeToString,
+        ),
+        "GetWorkflowRunResult": grpc.unary_unary_rpc_method_handler(
+            servicer.GetWorkflowRunResult,
+            request_deserializer=chalk_dot_server_dot_v1_dot_workflow__orchestrator__pb2.GetWorkflowRunResultRequest.FromString,
+            response_serializer=chalk_dot_server_dot_v1_dot_workflow__orchestrator__pb2.GetWorkflowRunResultResponse.SerializeToString,
+        ),
+        "TerminateWorkflowRun": grpc.unary_unary_rpc_method_handler(
+            servicer.TerminateWorkflowRun,
+            request_deserializer=chalk_dot_server_dot_v1_dot_workflow__orchestrator__pb2.TerminateWorkflowRunRequest.FromString,
+            response_serializer=chalk_dot_server_dot_v1_dot_workflow__orchestrator__pb2.TerminateWorkflowRunResponse.SerializeToString,
         ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -444,6 +509,93 @@ class WorkflowOrchestratorService(object):
             "/chalk.server.v1.WorkflowOrchestratorService/ListWorkflowMessages",
             chalk_dot_server_dot_v1_dot_workflow__orchestrator__pb2.ListWorkflowMessagesRequest.SerializeToString,
             chalk_dot_server_dot_v1_dot_workflow__orchestrator__pb2.ListWorkflowMessagesResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+        )
+
+    @staticmethod
+    def CancelWorkflowRun(
+        request,
+        target,
+        options=(),
+        channel_credentials=None,
+        call_credentials=None,
+        insecure=False,
+        compression=None,
+        wait_for_ready=None,
+        timeout=None,
+        metadata=None,
+    ):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            "/chalk.server.v1.WorkflowOrchestratorService/CancelWorkflowRun",
+            chalk_dot_server_dot_v1_dot_workflow__orchestrator__pb2.CancelWorkflowRunRequest.SerializeToString,
+            chalk_dot_server_dot_v1_dot_workflow__orchestrator__pb2.CancelWorkflowRunResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+        )
+
+    @staticmethod
+    def GetWorkflowRunResult(
+        request,
+        target,
+        options=(),
+        channel_credentials=None,
+        call_credentials=None,
+        insecure=False,
+        compression=None,
+        wait_for_ready=None,
+        timeout=None,
+        metadata=None,
+    ):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            "/chalk.server.v1.WorkflowOrchestratorService/GetWorkflowRunResult",
+            chalk_dot_server_dot_v1_dot_workflow__orchestrator__pb2.GetWorkflowRunResultRequest.SerializeToString,
+            chalk_dot_server_dot_v1_dot_workflow__orchestrator__pb2.GetWorkflowRunResultResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+        )
+
+    @staticmethod
+    def TerminateWorkflowRun(
+        request,
+        target,
+        options=(),
+        channel_credentials=None,
+        call_credentials=None,
+        insecure=False,
+        compression=None,
+        wait_for_ready=None,
+        timeout=None,
+        metadata=None,
+    ):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            "/chalk.server.v1.WorkflowOrchestratorService/TerminateWorkflowRun",
+            chalk_dot_server_dot_v1_dot_workflow__orchestrator__pb2.TerminateWorkflowRunRequest.SerializeToString,
+            chalk_dot_server_dot_v1_dot_workflow__orchestrator__pb2.TerminateWorkflowRunResponse.FromString,
             options,
             channel_credentials,
             insecure,

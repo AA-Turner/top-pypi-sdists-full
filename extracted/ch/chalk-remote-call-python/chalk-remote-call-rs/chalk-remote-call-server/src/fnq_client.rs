@@ -3,6 +3,7 @@
 //! Kubernetes Secret-volume rotation.
 use std::collections::HashSet;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use chalk_remote_call_proto::chalk::runtime::v1::fnq_consumer_service_client::FnqConsumerServiceClient;
@@ -10,7 +11,8 @@ use chalk_remote_call_proto::chalk::runtime::v1::{
     AcquireWorkRequest, FnqWork, RenewWorkRequest, ReportResultsRequest,
 };
 use tokio::sync::watch;
-use tonic::transport::{Channel, ClientTlsConfig, Endpoint};
+use tokio_rustls::rustls::{crypto::aws_lc_rs, pki_types::ServerName, ClientConfig, RootCertStore};
+use tonic::transport::{Channel, Endpoint};
 use tonic::{Request, Status};
 
 pub const MESSAGE_LIMIT: usize = 64 * 1024 * 1024;
@@ -26,15 +28,56 @@ pub struct FnqClient {
     reason = "Keep the native tonic status type at the RPC boundary"
 )]
 impl FnqClient {
-    pub fn new(endpoint: &str, token_file: PathBuf) -> Result<Self, tonic::transport::Error> {
-        let mut endpoint = Endpoint::from_shared(endpoint.to_owned())?
+    pub fn new(
+        endpoint: &str,
+        token_file: PathBuf,
+    ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
+        let endpoint = Endpoint::from_shared(endpoint.to_owned())?
             .connect_timeout(Duration::from_secs(5))
             .timeout(Duration::from_secs(5));
-        if endpoint.uri().scheme_str() == Some("https") {
-            endpoint = endpoint.tls_config(ClientTlsConfig::new().with_native_roots())?;
-        }
+        let channel = if endpoint.uri().scheme_str() == Some("https") {
+            let mut roots = RootCertStore::empty();
+            roots.add_parsable_certificates(rustls_native_certs::load_native_certs().certs);
+            // Bazel unifies both TLS providers across the workspace. Select this
+            // connection's provider explicitly without changing process-wide state.
+            let mut config =
+                ClientConfig::builder_with_provider(Arc::new(aws_lc_rs::default_provider()))
+                    .with_safe_default_protocol_versions()?
+                    .with_root_certificates(roots)
+                    .with_no_client_auth();
+            config.alpn_protocols = vec![b"h2".to_vec()];
+            let connector = tokio_rustls::TlsConnector::from(Arc::new(config));
+            let origin = endpoint.uri().clone();
+            let mut transport_uri = origin.clone().into_parts();
+            // The custom connector performs TLS. Tonic's built-in TLS layer must
+            // stay disabled, while the RPC origin retains its HTTPS scheme.
+            transport_uri.scheme = Some(tonic::codegen::http::uri::Scheme::HTTP);
+            let transport = Endpoint::from(tonic::codegen::http::Uri::from_parts(transport_uri)?)
+                .origin(origin)
+                .connect_timeout(Duration::from_secs(5))
+                .timeout(Duration::from_secs(5));
+            transport.connect_with_connector_lazy(tower::service_fn(
+                move |uri: tonic::codegen::http::Uri| {
+                    let connector = connector.clone();
+                    async move {
+                        let host = uri
+                            .host()
+                            .ok_or_else(|| std::io::Error::other("missing Fnq host"))?;
+                        let name =
+                            ServerName::try_from(host.to_owned()).map_err(std::io::Error::other)?;
+                        let stream =
+                            tokio::net::TcpStream::connect((host, uri.port_u16().unwrap_or(443)))
+                                .await?;
+                        let stream = connector.connect(name, stream).await?;
+                        Ok::<_, std::io::Error>(hyper_util::rt::TokioIo::new(stream))
+                    }
+                },
+            ))
+        } else {
+            endpoint.connect_lazy()
+        };
         Ok(Self {
-            client: FnqConsumerServiceClient::new(endpoint.connect_lazy())
+            client: FnqConsumerServiceClient::new(channel)
                 .max_decoding_message_size(MESSAGE_LIMIT)
                 .max_encoding_message_size(MESSAGE_LIMIT),
             token_file,

@@ -34,6 +34,10 @@ from .literals import (
     AIRecommendationJobStatusType,
     AIRecommendationMetricType,
     AIRecommendationOptimizationTypeType,
+    AIRecommendationRoutingStrategyType,
+    AIRecommendationStatType,
+    AIRecommendationTargetEvaluationMetricType,
+    AIRecommendationTargetResultType,
     AlgorithmSortByType,
     AlgorithmStatusType,
     AppImageConfigSortKeyType,
@@ -438,6 +442,7 @@ __all__ = (
     "AIMlflowConfigTypeDef",
     "AIModelSourceS3TypeDef",
     "AIModelSourceTypeDef",
+    "AIRecommendationAcceleratorLimitTypeDef",
     "AIRecommendationAdapterDetailsTypeDef",
     "AIRecommendationComputeSpecOutputTypeDef",
     "AIRecommendationComputeSpecTypeDef",
@@ -445,10 +450,12 @@ __all__ = (
     "AIRecommendationConstraintTypeDef",
     "AIRecommendationDeploymentConfigurationTypeDef",
     "AIRecommendationDeploymentS3ChannelTypeDef",
+    "AIRecommendationEstimatedCostTypeDef",
     "AIRecommendationInferenceSpecificationTypeDef",
     "AIRecommendationInstanceDetailTypeDef",
     "AIRecommendationJobSummaryTypeDef",
     "AIRecommendationModelDetailsTypeDef",
+    "AIRecommendationNodeSelectorTypeDef",
     "AIRecommendationOptimizationDetailTypeDef",
     "AIRecommendationOutputConfigTypeDef",
     "AIRecommendationOutputResultTypeDef",
@@ -456,6 +463,12 @@ __all__ = (
     "AIRecommendationPerformanceTargetOutputTypeDef",
     "AIRecommendationPerformanceTargetTypeDef",
     "AIRecommendationPerformanceTargetUnionTypeDef",
+    "AIRecommendationPriceFilterTypeDef",
+    "AIRecommendationPriceSourceTypeDef",
+    "AIRecommendationResourceLimitsOutputTypeDef",
+    "AIRecommendationResourceLimitsTypeDef",
+    "AIRecommendationRoutingConfigTypeDef",
+    "AIRecommendationTargetEvaluationTypeDef",
     "AIRecommendationTypeDef",
     "AIWorkloadConfigSummaryTypeDef",
     "AIWorkloadConfigsTypeDef",
@@ -2557,12 +2570,20 @@ class AICapacityReservationConfigTypeDef(TypedDict):
 class AIModelSourceS3TypeDef(TypedDict):
     S3Uri: NotRequired[str]
 
+class AIRecommendationNodeSelectorTypeDef(TypedDict):
+    InstanceType: AIRecommendationInstanceTypeType
+
 class AIRecommendationConstraintTypeDef(TypedDict):
     Metric: AIRecommendationMetricType
+    Stat: NotRequired[AIRecommendationStatType]
+    Target: NotRequired[float]
 
 class AIRecommendationDeploymentS3ChannelTypeDef(TypedDict):
     ChannelName: NotRequired[str]
     Uri: NotRequired[str]
+
+class AIRecommendationRoutingConfigTypeDef(TypedDict):
+    RoutingStrategy: AIRecommendationRoutingStrategyType
 
 class AIRecommendationInferenceSpecificationTypeDef(TypedDict):
     Framework: NotRequired[AIRecommendationInferenceFrameworkType]
@@ -2588,6 +2609,17 @@ class AIRecommendationPerformanceMetricTypeDef(TypedDict):
     Value: str
     Stat: NotRequired[str]
     Unit: NotRequired[str]
+
+class AIRecommendationPriceFilterTypeDef(TypedDict):
+    Field: str
+    Value: str
+
+class AIRecommendationTargetEvaluationTypeDef(TypedDict):
+    Metric: AIRecommendationTargetEvaluationMetricType
+    Target: float
+    Value: float
+    Result: AIRecommendationTargetResultType
+    Stat: NotRequired[AIRecommendationStatType]
 
 class AIWorkloadConfigSummaryTypeDef(TypedDict):
     AIWorkloadConfigName: str
@@ -6554,16 +6586,12 @@ class AIBenchmarkOutputResultTypeDef(TypedDict):
     CloudWatchLogs: NotRequired[list[AICloudWatchLogsTypeDef]]
     MlflowConfig: NotRequired[AIMlflowConfigTypeDef]
 
-class AIRecommendationComputeSpecOutputTypeDef(TypedDict):
-    InstanceTypes: NotRequired[list[AIRecommendationInstanceTypeType]]
-    CapacityReservationConfig: NotRequired[AICapacityReservationConfigOutputTypeDef]
-
-class AIRecommendationComputeSpecTypeDef(TypedDict):
-    InstanceTypes: NotRequired[Sequence[AIRecommendationInstanceTypeType]]
-    CapacityReservationConfig: NotRequired[AICapacityReservationConfigTypeDef]
-
 class AIModelSourceTypeDef(TypedDict):
     S3: NotRequired[AIModelSourceS3TypeDef]
+
+class AIRecommendationAcceleratorLimitTypeDef(TypedDict):
+    Selector: AIRecommendationNodeSelectorTypeDef
+    MaxAcceleratorDevices: int
 
 class AIRecommendationPerformanceTargetOutputTypeDef(TypedDict):
     Constraints: list[AIRecommendationConstraintTypeDef]
@@ -6579,11 +6607,16 @@ class AIRecommendationDeploymentConfigurationTypeDef(TypedDict):
     CopyCountPerInstance: NotRequired[int]
     EnvironmentVariables: NotRequired[dict[str, str]]
     MinCpuMemoryRequiredInMb: NotRequired[int]
+    RoutingConfig: NotRequired[AIRecommendationRoutingConfigTypeDef]
 
 class AIRecommendationModelDetailsTypeDef(TypedDict):
     ModelPackageArn: NotRequired[str]
     InferenceSpecificationName: NotRequired[str]
     InstanceDetails: NotRequired[list[AIRecommendationInstanceDetailTypeDef]]
+
+class AIRecommendationPriceSourceTypeDef(TypedDict):
+    ServiceCode: str
+    Filters: list[AIRecommendationPriceFilterTypeDef]
 
 class AIWorkloadConfigsTypeDef(TypedDict):
     WorkloadSpec: WorkloadSpecTypeDef
@@ -11464,21 +11497,22 @@ MonitoringNetworkConfigUnionTypeDef = Union[
     MonitoringNetworkConfigTypeDef, MonitoringNetworkConfigOutputTypeDef
 ]
 NetworkConfigUnionTypeDef = Union[NetworkConfigTypeDef, NetworkConfigOutputTypeDef]
-AIRecommendationComputeSpecUnionTypeDef = Union[
-    AIRecommendationComputeSpecTypeDef, AIRecommendationComputeSpecOutputTypeDef
-]
+
+class AIRecommendationResourceLimitsOutputTypeDef(TypedDict):
+    AcceleratorLimits: NotRequired[list[AIRecommendationAcceleratorLimitTypeDef]]
+
+class AIRecommendationResourceLimitsTypeDef(TypedDict):
+    AcceleratorLimits: NotRequired[Sequence[AIRecommendationAcceleratorLimitTypeDef]]
+
 AIRecommendationPerformanceTargetUnionTypeDef = Union[
     AIRecommendationPerformanceTargetTypeDef, AIRecommendationPerformanceTargetOutputTypeDef
 ]
 
-class AIRecommendationTypeDef(TypedDict):
-    RecommendationDescription: NotRequired[str]
-    OptimizationDetails: NotRequired[list[AIRecommendationOptimizationDetailTypeDef]]
-    ModelDetails: NotRequired[AIRecommendationModelDetailsTypeDef]
-    DeploymentConfiguration: NotRequired[AIRecommendationDeploymentConfigurationTypeDef]
-    AIBenchmarkJobArn: NotRequired[str]
-    ExpectedPerformance: NotRequired[list[AIRecommendationPerformanceMetricTypeDef]]
-    AdapterDetails: NotRequired[AIRecommendationAdapterDetailsTypeDef]
+class AIRecommendationEstimatedCostTypeDef(TypedDict):
+    HourlyPrice: float
+    CostPerMillionTokens: float
+    Currency: Literal["USD"]
+    PriceSource: AIRecommendationPriceSourceTypeDef
 
 class AIWorkloadInputDataConfigTypeDef(TypedDict):
     ChannelName: str
@@ -13122,39 +13156,26 @@ LabelingJobAlgorithmsConfigUnionTypeDef = Union[
     LabelingJobAlgorithmsConfigTypeDef, LabelingJobAlgorithmsConfigOutputTypeDef
 ]
 
-class CreateAIRecommendationJobRequestTypeDef(TypedDict):
-    AIRecommendationJobName: str
-    ModelSource: AIModelSourceTypeDef
-    OutputConfig: AIRecommendationOutputConfigTypeDef
-    AIWorkloadConfigIdentifier: str
-    PerformanceTarget: AIRecommendationPerformanceTargetUnionTypeDef
-    RoleArn: str
-    InferenceSpecification: NotRequired[AIRecommendationInferenceSpecificationTypeDef]
-    OptimizeModel: NotRequired[bool]
-    ComputeSpec: NotRequired[AIRecommendationComputeSpecUnionTypeDef]
-    AdapterSource: NotRequired[AIAdapterSourceUnionTypeDef]
-    Tags: NotRequired[Sequence[TagTypeDef]]
+class AIRecommendationComputeSpecOutputTypeDef(TypedDict):
+    InstanceTypes: NotRequired[list[AIRecommendationInstanceTypeType]]
+    CapacityReservationConfig: NotRequired[AICapacityReservationConfigOutputTypeDef]
+    ResourceLimits: NotRequired[AIRecommendationResourceLimitsOutputTypeDef]
 
-class DescribeAIRecommendationJobResponseTypeDef(TypedDict):
-    AIRecommendationJobName: str
-    AIRecommendationJobArn: str
-    AIRecommendationJobStatus: AIRecommendationJobStatusType
-    FailureReason: str
-    ModelSource: AIModelSourceTypeDef
-    OutputConfig: AIRecommendationOutputResultTypeDef
-    InferenceSpecification: AIRecommendationInferenceSpecificationTypeDef
-    AIWorkloadConfigIdentifier: str
-    OptimizeModel: bool
-    PerformanceTarget: AIRecommendationPerformanceTargetOutputTypeDef
-    Recommendations: list[AIRecommendationTypeDef]
-    RoleArn: str
-    ComputeSpec: AIRecommendationComputeSpecOutputTypeDef
-    AdapterSource: AIAdapterSourceOutputTypeDef
-    CreationTime: datetime
-    StartTime: datetime
-    EndTime: datetime
-    Tags: list[TagTypeDef]
-    ResponseMetadata: ResponseMetadataTypeDef
+class AIRecommendationComputeSpecTypeDef(TypedDict):
+    InstanceTypes: NotRequired[Sequence[AIRecommendationInstanceTypeType]]
+    CapacityReservationConfig: NotRequired[AICapacityReservationConfigTypeDef]
+    ResourceLimits: NotRequired[AIRecommendationResourceLimitsTypeDef]
+
+class AIRecommendationTypeDef(TypedDict):
+    RecommendationDescription: NotRequired[str]
+    OptimizationDetails: NotRequired[list[AIRecommendationOptimizationDetailTypeDef]]
+    ModelDetails: NotRequired[AIRecommendationModelDetailsTypeDef]
+    DeploymentConfiguration: NotRequired[AIRecommendationDeploymentConfigurationTypeDef]
+    AIBenchmarkJobArn: NotRequired[str]
+    ExpectedPerformance: NotRequired[list[AIRecommendationPerformanceMetricTypeDef]]
+    AdapterDetails: NotRequired[AIRecommendationAdapterDetailsTypeDef]
+    TargetEvaluations: NotRequired[list[AIRecommendationTargetEvaluationTypeDef]]
+    EstimatedCost: NotRequired[AIRecommendationEstimatedCostTypeDef]
 
 class AIDatasetConfigOutputTypeDef(TypedDict):
     InputDataConfig: NotRequired[list[AIWorkloadInputDataConfigTypeDef]]
@@ -14242,6 +14263,31 @@ class CreateAIBenchmarkJobRequestTypeDef(TypedDict):
     NetworkConfig: NotRequired[AIBenchmarkNetworkConfigUnionTypeDef]
     Tags: NotRequired[Sequence[TagTypeDef]]
 
+AIRecommendationComputeSpecUnionTypeDef = Union[
+    AIRecommendationComputeSpecTypeDef, AIRecommendationComputeSpecOutputTypeDef
+]
+
+class DescribeAIRecommendationJobResponseTypeDef(TypedDict):
+    AIRecommendationJobName: str
+    AIRecommendationJobArn: str
+    AIRecommendationJobStatus: AIRecommendationJobStatusType
+    FailureReason: str
+    ModelSource: AIModelSourceTypeDef
+    OutputConfig: AIRecommendationOutputResultTypeDef
+    InferenceSpecification: AIRecommendationInferenceSpecificationTypeDef
+    AIWorkloadConfigIdentifier: str
+    OptimizeModel: bool
+    PerformanceTarget: AIRecommendationPerformanceTargetOutputTypeDef
+    Recommendations: list[AIRecommendationTypeDef]
+    RoleArn: str
+    ComputeSpec: AIRecommendationComputeSpecOutputTypeDef
+    AdapterSource: AIAdapterSourceOutputTypeDef
+    CreationTime: datetime
+    StartTime: datetime
+    EndTime: datetime
+    Tags: list[TagTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+
 class DescribeAIWorkloadConfigResponseTypeDef(TypedDict):
     AIWorkloadConfigName: str
     AIWorkloadConfigArn: str
@@ -14998,6 +15044,19 @@ class ModelPackageValidationProfileOutputTypeDef(TypedDict):
 class ModelPackageValidationProfileTypeDef(TypedDict):
     ProfileName: str
     TransformJobDefinition: TransformJobDefinitionTypeDef
+
+class CreateAIRecommendationJobRequestTypeDef(TypedDict):
+    AIRecommendationJobName: str
+    ModelSource: AIModelSourceTypeDef
+    OutputConfig: AIRecommendationOutputConfigTypeDef
+    AIWorkloadConfigIdentifier: str
+    PerformanceTarget: AIRecommendationPerformanceTargetUnionTypeDef
+    RoleArn: str
+    InferenceSpecification: NotRequired[AIRecommendationInferenceSpecificationTypeDef]
+    OptimizeModel: NotRequired[bool]
+    ComputeSpec: NotRequired[AIRecommendationComputeSpecUnionTypeDef]
+    AdapterSource: NotRequired[AIAdapterSourceUnionTypeDef]
+    Tags: NotRequired[Sequence[TagTypeDef]]
 
 class CreateAIWorkloadConfigRequestTypeDef(TypedDict):
     AIWorkloadConfigName: str

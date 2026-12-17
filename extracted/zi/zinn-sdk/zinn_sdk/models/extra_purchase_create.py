@@ -52,6 +52,10 @@ class ExtraPurchaseCreate:
             (needs `ref`), `v1` for one started in the PBN.LTD app. Stored on the purchase; an unknown value, or `ref`
             without `source`, is a `400` before any money moves.
         ref (str | Unset): The partner's own order reference, returned in its order feed.
+        consent_site_changes (bool | Unset): AIFIX: the buyer's ticked consent to let our AI change the site's files
+            (backup first, health probe after each change, automatic undo). REQUIRED (`true`) for `seo_fix_pack_small`,
+            `seo_fix_pack_full` and `ai_site_speedup`; without it the purchase is a 422 on this field before any order or
+            charge. Recorded on the run. Default: False.
         seo_budget_minor (int | None | Unset): DAY-1105: the monthly amount, USD minor units, for the custom SEO
             Autopilot budget (`seo_autopilot_custom`) and for no other code. It must be at least the row's price, in whole
             $10 steps, at most $20,000; anything else is a `422` before any money moves. The amount is quoted in the
@@ -96,6 +100,7 @@ class ExtraPurchaseCreate:
     mail_service_id: None | Unset | UUID = UNSET
     source: ExtraPurchaseCreateSource | Unset = UNSET
     ref: str | Unset = UNSET
+    consent_site_changes: bool | Unset = False
     seo_budget_minor: int | None | Unset = UNSET
     currency: None | str | Unset = UNSET
     gateway: None | str | Unset = UNSET
@@ -150,6 +155,8 @@ class ExtraPurchaseCreate:
 
         ref = self.ref
 
+        consent_site_changes = self.consent_site_changes
+
         seo_budget_minor: int | None | Unset
         if isinstance(self.seo_budget_minor, Unset):
             seo_budget_minor = UNSET
@@ -195,6 +202,8 @@ class ExtraPurchaseCreate:
             field_dict["source"] = source
         if ref is not UNSET:
             field_dict["ref"] = ref
+        if consent_site_changes is not UNSET:
+            field_dict["consent_site_changes"] = consent_site_changes
         if seo_budget_minor is not UNSET:
             field_dict["seo_budget_minor"] = seo_budget_minor
         if currency is not UNSET:
@@ -302,6 +311,8 @@ class ExtraPurchaseCreate:
 
         ref = d.pop("ref", UNSET)
 
+        consent_site_changes = d.pop("consent_site_changes", UNSET)
+
         def _parse_seo_budget_minor(data: object) -> int | None | Unset:
             if data is None:
                 return data
@@ -352,6 +363,7 @@ class ExtraPurchaseCreate:
             mail_service_id=mail_service_id,
             source=source,
             ref=ref,
+            consent_site_changes=consent_site_changes,
             seo_budget_minor=seo_budget_minor,
             currency=currency,
             gateway=gateway,

@@ -70,7 +70,15 @@ from sqlbuild.executor.run._helpers.validation.cursor_bounds import (
     resolve_runtime_cursor_bounds,
     substitute_cursor_sentinels,
 )
-from sqlbuild.executor.run._helpers.validation.type_enforcement import enforce_types_staged
+from sqlbuild.executor.run._helpers.validation.declared_nullability import (
+    match_target_nullability,
+    not_null_names,
+    refuse_declared_nulls,
+)
+from sqlbuild.executor.run._helpers.validation.type_enforcement import (
+    enforce_types_staged,
+    stored_declared_columns,
+)
 from sqlbuild.executor.run.constants import (
     RUN_NULL_MERGE_KEY_CODE,
     RUN_ROWS_OUTSIDE_WINDOW_CODE,
@@ -238,7 +246,11 @@ def execute_incremental_entry(
                 ),
                 incoming_columns=_widenable_columns(
                     on_schema_change=entry.on_schema_change or _DEFAULT_ON_SCHEMA_CHANGE,
-                    incoming_columns=initial_delta_columns,
+                    incoming_columns=tuple(
+                        column
+                        for column in initial_delta_columns
+                        if column_name_key(column.name) not in not_null_names(entry)
+                    ),
                 ),
                 statement_recorder=statement_recorder,
             )
@@ -316,6 +328,7 @@ def execute_incremental_entry(
                 entry=entry,
                 actual_columns=delta_columns,
                 dialect=adapter.sql_analysis_dialect_name,
+                bare_text_type=adapter.stored_bare_text_type,
             )
     except Exception as exc:
         return build_failed_result(
@@ -675,7 +688,13 @@ def _prepare_incremental_delta_types(
     """Apply declared types and preserve undeclared target types before schema comparison."""
 
     authoritative_columns: tuple[ColumnInfo, ...] = (
-        inputs.declared_columns if entry.type_enforcement else ()
+        stored_declared_columns(
+            adapter=adapter,
+            declared_columns=inputs.declared_columns,
+            stored_columns=inputs.target_columns,
+        )
+        if entry.type_enforcement
+        else ()
     )
     authoritative_names: frozenset[str] = frozenset(
         column_name_key(column.name) for column in authoritative_columns
@@ -684,6 +703,9 @@ def _prepare_incremental_delta_types(
         column_name_key(column.name): column for column in inputs.delta_columns
     }
     effective_policy: OnSchemaChange = entry.on_schema_change or _DEFAULT_ON_SCHEMA_CHANGE
+    declared_names: frozenset[str] = frozenset(
+        column_name_key(column.name) for column in entry.contract_columns
+    )
     preserved_columns: list[tuple[ColumnInfo, ColumnInfo]] = []
     desired_columns: list[ColumnInfo] = list(authoritative_columns)
     if effective_policy in (OnSchemaChange.APPEND_NEW_COLUMNS, OnSchemaChange.IGNORE):
@@ -697,6 +719,12 @@ def _prepare_incremental_delta_types(
                     left=target_column.type,
                     right=incoming_column.type,
                     dialect=adapter.sql_analysis_dialect_name,
+                )
+                and not (
+                    column_name_key(target_column.name) in declared_names
+                    and adapter.types_equal_apart_from_nullability(
+                        left=target_column.type, right=incoming_column.type
+                    )
                 )
             ):
                 desired_columns.append(target_column)
@@ -715,12 +743,23 @@ def _prepare_incremental_delta_types(
             statement_recorder=statement_recorder,
         )
 
-    prepared_columns: tuple[ColumnInfo, ...] = inspect_runtime_relation_schema(
+    refuse_declared_nulls(
+        adapter=adapter, connection=connection, entry=entry, qualified=inputs.delta_qualified
+    )
+    prepared_columns: tuple[ColumnInfo, ...] = match_target_nullability(
         adapter=adapter,
         connection=connection,
-        database=inputs.target_database,
-        schema=inputs.target_schema,
-        name=inputs.delta_table,
+        entry=entry,
+        delta_qualified=inputs.delta_qualified,
+        delta_columns=inspect_runtime_relation_schema(
+            adapter=adapter,
+            connection=connection,
+            database=inputs.target_database,
+            schema=inputs.target_schema,
+            name=inputs.delta_table,
+        ),
+        target_columns=inputs.target_columns,
+        statement_recorder=statement_recorder,
     )
     warnings: tuple[str, ...] = tuple(
         f"model '{entry.name}' preserved existing target type for "

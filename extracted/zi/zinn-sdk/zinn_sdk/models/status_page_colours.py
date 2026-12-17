@@ -13,7 +13,7 @@ T = TypeVar("T", bound="StatusPageColours")
 
 @_attrs_define
 class StatusPageColours:
-    """Hex colours (#rrggbb). Text and background pairs need 4.5:1 contrast; brand needs 3:1 on the background.
+    """Hex colours (#rrggbb; a short
 
     Attributes:
         brand (str | Unset):

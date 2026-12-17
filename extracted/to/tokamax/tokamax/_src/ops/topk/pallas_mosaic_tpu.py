@@ -42,11 +42,13 @@ class PallasTpuTopK(base.TopK[Config]):
   @jaxtyping.jaxtyped
   def _fwd(
       self,
-      scores: Float[Array, "b n"] | Int[Array, "b n"],
+      scores: Float[Array, "..."] | Int[Array, "..."],
       k: int,
       row_lengths: Int[Array, "b"] | None = None,
       *,
       return_scores: bool = False,
+      ordered: bool = False,
+      shape: tuple[int, int] | None = None,
       return_residuals: bool = False,
       config: Config | None = None,
   ) -> tuple[jax.Array | tuple[jax.Array, jax.Array], None]:
@@ -62,6 +64,8 @@ class PallasTpuTopK(base.TopK[Config]):
             scheduling_group_id=config.scheduling_group_id,
             stage2_scheduling_group_id=config.stage2_scheduling_group_id,
             return_scores=return_scores,
+            ordered=ordered,
+            shape=shape,
         ),
         None,
     )
@@ -78,5 +82,9 @@ class PallasTpuTopK(base.TopK[Config]):
     return {Config()}
 
   @override
-  def supported_on(self, device) -> bool:
-    return device.platform == "tpu" and pltpu.get_tpu_info().generation >= 7
+  def supported_on(self, device: jax.Device) -> bool:
+    if device.platform != "tpu":
+      return False
+    with jax.default_device(device):
+      tpu_info = pltpu.get_tpu_info()
+    return tpu_info.generation >= 7 and tpu_info.sparse_core is not None

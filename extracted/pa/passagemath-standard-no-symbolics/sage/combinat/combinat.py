@@ -513,7 +513,7 @@ def euler_number(n, algorithm='flint') -> Integer:
 
     TESTS::
 
-        sage: euler_number(6, 'maxima')                                                 # needs sage.symbolic
+        sage: euler_number(6, 'maxima')                                                 # needs sage.symbolic sage.libs.maxima
         -61
 
     REFERENCES:
@@ -964,7 +964,7 @@ def stirling_number2(n, k, algorithm=None) -> Integer:
         ....:         if not (s_sage == s_flint and s_sage == s_gap):
         ....:             print("Error with n<200")
 
-        sage: stirling_number2(20, 3, algorithm='maxima')                               # needs sage.symbolic
+        sage: stirling_number2(20, 3, algorithm='maxima')                               # needs sage.symbolic sage.libs.maxima
         580606446
 
         sage: s_sage = stirling_number2(5, 3, algorithm='namba')
@@ -1986,7 +1986,7 @@ def bell_polynomial(n: Integer, k=None, ordinary=False):
 
     The ordinary variants are::
 
-        sage: # needs sage.combinat sage.arith
+        sage: # needs sage.arith sage.combinat
         sage: bell_polynomial(3, ordinary=True)
         x0^3 + 2*x0*x1 + x2
         sage: bell_polynomial(4, ordinary=True)
@@ -1999,7 +1999,7 @@ def bell_polynomial(n: Integer, k=None, ordinary=False):
     We verify the alternative definition of the different Bell polynomials
     using the functions `f` and `g` given above::
 
-        sage: # needs sage.combinat sage.arith
+        sage: # needs sage.arith sage.combinat
         sage: n = 6 # positive integer
         sage: k = 4 # positive integer
         sage: R.<x> = InfinitePolynomialRing(QQ)
@@ -2021,10 +2021,10 @@ def bell_polynomial(n: Integer, k=None, ordinary=False):
 
     Check that :issue:`18338` is fixed::
 
-        sage: bell_polynomial(0, 0).parent()                                            # needs sage.combinat
+        sage: bell_polynomial(0, 0).parent()
         Univariate Polynomial Ring in x0 over Integer Ring
 
-        sage: for n in (0..4):                                                          # needs sage.combinat
+        sage: for n in (0..4):
         ....:     print([bell_polynomial(n,k).coefficients() for k in (0..n)])
         [[1]]
         [[], [1]]
@@ -2034,7 +2034,7 @@ def bell_polynomial(n: Integer, k=None, ordinary=False):
 
     Further checks for :issue:`37727`::
 
-        sage: # needs sage.combinat sage.arith
+        sage: # needs sage.arith sage.combinat
         sage: bell_polynomial(0, 0)
         1
         sage: bell_polynomial(0, 0, True)

@@ -209,7 +209,7 @@ class Element(BaseModel):
     workflow: Workflow | None = None
     image_url: str | None = None
     alt_text: str | None = None
-    fallback: str | None = None
+    fallback: str | Dict[str, Any] | None = None
     image_width: int | None = None
     image_height: int | None = None
     image_bytes: int | None = None
@@ -359,7 +359,7 @@ class Element1(BaseModel):
     workflow: Workflow1 | None = None
     image_url: str | None = None
     alt_text: str | None = None
-    fallback: str | None = None
+    fallback: str | Dict[str, Any] | None = None
     image_width: int | None = None
     image_height: int | None = None
     image_bytes: int | None = None
@@ -731,7 +731,7 @@ class Element4(BaseModel):
     workflow: Workflow3 | None = None
     image_url: str | None = None
     alt_text: str | None = None
-    fallback: str | None = None
+    fallback: str | Dict[str, Any] | None = None
     image_width: int | None = None
     image_height: int | None = None
     image_bytes: int | None = None
@@ -828,7 +828,7 @@ class Element5(BaseModel):
     workflow: Workflow4 | None = None
     image_url: str | None = None
     alt_text: str | None = None
-    fallback: str | None = None
+    fallback: str | Dict[str, Any] | None = None
     image_width: int | None = None
     image_height: int | None = None
     image_bytes: int | None = None
@@ -889,7 +889,7 @@ class Element6(BaseModel):
     workflow: Workflow5 | None = None
     image_url: str | None = None
     alt_text: str | None = None
-    fallback: str | None = None
+    fallback: str | Dict[str, Any] | None = None
     image_width: int | None = None
     image_height: int | None = None
     image_bytes: int | None = None
@@ -1182,7 +1182,7 @@ class Accessory(BaseModel):
     min_query_length: int | None = None
     image_url: str | None = None
     alt_text: str | None = None
-    fallback: str | None = None
+    fallback: str | Dict[str, Any] | None = None
     image_width: int | None = None
     image_height: int | None = None
     image_bytes: int | None = None
@@ -1278,7 +1278,7 @@ class Element7(BaseModel):
     min_query_length: int | None = None
     image_url: str | None = None
     alt_text: str | None = None
-    fallback: str | None = None
+    fallback: str | Dict[str, Any] | None = None
     image_width: int | None = None
     image_height: int | None = None
     image_bytes: int | None = None
@@ -1306,7 +1306,7 @@ class Block(BaseModel):
     file_id: str | None = None
     file: File1 | None = None
     text: str | Text | None = None
-    fallback: str | None = None
+    fallback: str | Dict[str, Any] | None = None
     image_url: str | None = None
     image_width: int | None = None
     image_height: int | None = None
@@ -1425,7 +1425,7 @@ class Element8(BaseModel):
     workflow: Workflow8 | None = None
     image_url: str | None = None
     alt_text: str | None = None
-    fallback: str | None = None
+    fallback: str | Dict[str, Any] | None = None
     image_width: int | None = None
     image_height: int | None = None
     image_bytes: int | None = None
@@ -1473,7 +1473,7 @@ class Element9(BaseModel):
     workflow: Workflow9 | None = None
     image_url: str | None = None
     alt_text: str | None = None
-    fallback: str | None = None
+    fallback: str | Dict[str, Any] | None = None
     image_width: int | None = None
     image_height: int | None = None
     image_bytes: int | None = None
@@ -3025,7 +3025,7 @@ class Element10(BaseModel):
     workflow: Workflow10 | None = None
     image_url: str | None = None
     alt_text: str | None = None
-    fallback: str | None = None
+    fallback: str | Dict[str, Any] | None = None
     image_width: int | None = None
     image_height: int | None = None
     image_bytes: int | None = None
@@ -3122,7 +3122,7 @@ class Element11(BaseModel):
     workflow: Workflow11 | None = None
     image_url: str | None = None
     alt_text: str | None = None
-    fallback: str | None = None
+    fallback: str | Dict[str, Any] | None = None
     image_width: int | None = None
     image_height: int | None = None
     image_bytes: int | None = None
@@ -3183,7 +3183,7 @@ class Element12(BaseModel):
     workflow: Workflow12 | None = None
     image_url: str | None = None
     alt_text: str | None = None
-    fallback: str | None = None
+    fallback: str | Dict[str, Any] | None = None
     image_width: int | None = None
     image_height: int | None = None
     image_bytes: int | None = None
@@ -3561,7 +3561,7 @@ class Element14(BaseModel):
     workflow: Workflow14 | None = None
     image_url: str | None = None
     alt_text: str | None = None
-    fallback: str | None = None
+    fallback: str | Dict[str, Any] | None = None
     image_width: int | None = None
     image_height: int | None = None
     image_bytes: int | None = None
@@ -3658,7 +3658,7 @@ class Element15(BaseModel):
     workflow: Workflow15 | None = None
     image_url: str | None = None
     alt_text: str | None = None
-    fallback: str | None = None
+    fallback: str | Dict[str, Any] | None = None
     image_width: int | None = None
     image_height: int | None = None
     image_bytes: int | None = None
@@ -3719,7 +3719,7 @@ class Element16(BaseModel):
     workflow: Workflow16 | None = None
     image_url: str | None = None
     alt_text: str | None = None
-    fallback: str | None = None
+    fallback: str | Dict[str, Any] | None = None
     image_width: int | None = None
     image_height: int | None = None
     image_bytes: int | None = None
@@ -3994,7 +3994,7 @@ class Accessory1(BaseModel):
     min_query_length: int | None = None
     image_url: str | None = None
     alt_text: str | None = None
-    fallback: str | None = None
+    fallback: str | Dict[str, Any] | None = None
     image_width: int | None = None
     image_height: int | None = None
     image_bytes: int | None = None
@@ -4090,7 +4090,7 @@ class Element17(BaseModel):
     min_query_length: int | None = None
     image_url: str | None = None
     alt_text: str | None = None
-    fallback: str | None = None
+    fallback: str | Dict[str, Any] | None = None
     image_width: int | None = None
     image_height: int | None = None
     image_bytes: int | None = None
@@ -4112,7 +4112,7 @@ class TitleBlock3(BaseModel):
     file_id: str | None = None
     file: File6 | None = None
     text: str | Text | None = None
-    fallback: str | None = None
+    fallback: str | Dict[str, Any] | None = None
     image_url: str | None = None
     image_width: int | None = None
     image_height: int | None = None

@@ -75,6 +75,7 @@ from sqlbuild.executor.run._helpers.validation.contracts import (
     declared_order_sql,
     validate_runtime_contract,
 )
+from sqlbuild.executor.run.constants import TABLE_ALREADY_REPLACED, TABLE_NOT_REPLACED
 from sqlbuild.executor.run.models import (
     FinalAuditRun,
     HookExecutionResult,
@@ -100,7 +101,7 @@ def execute_table_entry(
     entry: ModelPlanEntry = context.entry
     adapter: BaseAdapter = context.adapter
     connection: Any = context.connection
-    targets: TableTargets = resolve_table_targets(adapter=adapter, entry=entry)
+    targets: TableTargets = resolve_table_targets(adapter=adapter, destination=entry.destination)
     warnings: list[str] = []
     audit_results: list[AuditExecutionResult] = []
     hook_results: list[HookExecutionResult] = []
@@ -283,6 +284,7 @@ def _staged_lifecycle(
                 actual_columns=staging_columns,
                 dialect=adapter.sql_analysis_dialect_name,
                 declared_dialect=context.contract_dialect,
+                bare_text_type=adapter.stored_bare_text_type,
             )
     except Exception as exc:
         return build_failed_result(
@@ -320,7 +322,7 @@ def _staged_lifecycle(
             entry=entry,
             phase=ExecutionPhase.AUDIT,
             error=audit_failure_message(
-                audit_results=final_audit_run.results, consequence="target table not replaced"
+                audit_results=final_audit_run.results, consequence=TABLE_NOT_REPLACED
             ),
             staging_relation=staging_qualified,
             warnings=warnings,
@@ -405,14 +407,20 @@ def _immediate_lifecycle(
     statement_recorder: StatementRecorder = state.statement_recorder
     hook_results: list[HookExecutionResult] = state.hook_results
     reuse_origin_fingerprint: Fingerprint | None = None
-    if entry.type_enforcement and declared_columns:
+    staged_reason: str | None = (
+        "type enforcement requires staged promotion mode for runtime column inspection"
+        if entry.type_enforcement and declared_columns
+        else "nullable false columns need staged promotion mode to refuse NULLs before writing"
+        if entry.not_null_columns
+        else None
+    )
+    if staged_reason is not None:
         return build_failed_result(
             entry=entry,
             phase=ExecutionPhase.TYPE_ENFORCEMENT,
             error=(
-                f"model '{entry.name}': type enforcement requires staged promotion mode "
-                "for runtime column inspection, and [settings] table_promotion_mode is not "
-                '"staged"; '
+                f"model '{entry.name}': {staged_reason}, and [settings] table_promotion_mode "
+                'is not "staged"; '
                 + setting_help(
                     purpose="to inspect columns before promotion",
                     file_name=PROJECT_CONFIG_FILENAME,
@@ -479,7 +487,7 @@ def _immediate_lifecycle(
             phase=ExecutionPhase.AUDIT,
             error=audit_failure_message(
                 audit_results=immediate_audit_run.results,
-                consequence="target table already replaced",
+                consequence=TABLE_ALREADY_REPLACED,
             ),
             promoted_relation=target_qualified,
             warnings=warnings,

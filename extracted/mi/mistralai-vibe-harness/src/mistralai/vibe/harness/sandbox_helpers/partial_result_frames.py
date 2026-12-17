@@ -17,7 +17,7 @@ import codecs
 import json
 import os
 from collections.abc import Mapping
-from typing import BinaryIO, TextIO
+from typing import BinaryIO, Protocol
 
 FRAME_PREFIX = "\x1epartial-result "
 """How a frame line starts: an ASCII record separator, which ordinary stderr does not start with."""
@@ -62,6 +62,14 @@ def remove_frames(text: str) -> str:
     return kept + ("" if unfinished.startswith(FRAME_PREFIX) else unfinished)
 
 
+class _Frames(Protocol):
+    """Where the frames go, such as the helper's stderr."""
+
+    def write(self, text: str, /) -> object: ...
+
+    def flush(self) -> None: ...
+
+
 class OutputForwarder:
     """Forward what a running command writes to its output files, each file a field of the result.
 
@@ -78,7 +86,7 @@ class OutputForwarder:
     def __init__(
         self,
         files: Mapping[str, BinaryIO],
-        frames: TextIO,
+        frames: _Frames,
         *,
         limit: int,
         known_fields: Mapping[str, str],

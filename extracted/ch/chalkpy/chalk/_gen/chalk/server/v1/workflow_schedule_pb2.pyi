@@ -283,21 +283,24 @@ class GetWorkflowScheduleResponse(_message.Message):
     def __init__(self, schedule: _Optional[_Union[WorkflowSchedule, _Mapping]] = ...) -> None: ...
 
 class ListWorkflowSchedulesFilters(_message.Message):
-    __slots__ = ("task_queue", "status", "trigger_kind", "include_deleted")
+    __slots__ = ("task_queue", "status", "trigger_kind", "include_deleted", "workflow_name")
     TASK_QUEUE_FIELD_NUMBER: _ClassVar[int]
     STATUS_FIELD_NUMBER: _ClassVar[int]
     TRIGGER_KIND_FIELD_NUMBER: _ClassVar[int]
     INCLUDE_DELETED_FIELD_NUMBER: _ClassVar[int]
+    WORKFLOW_NAME_FIELD_NUMBER: _ClassVar[int]
     task_queue: str
     status: WorkflowScheduleControlStatus
     trigger_kind: WorkflowScheduleTriggerKind
     include_deleted: bool
+    workflow_name: str
     def __init__(
         self,
         task_queue: _Optional[str] = ...,
         status: _Optional[_Union[WorkflowScheduleControlStatus, str]] = ...,
         trigger_kind: _Optional[_Union[WorkflowScheduleTriggerKind, str]] = ...,
         include_deleted: bool = ...,
+        workflow_name: _Optional[str] = ...,
     ) -> None: ...
 
 class ListWorkflowSchedulesRequest(_message.Message):

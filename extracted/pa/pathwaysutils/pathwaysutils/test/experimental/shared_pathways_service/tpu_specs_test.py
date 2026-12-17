@@ -30,6 +30,8 @@ class TpuSpecsTest(parameterized.TestCase):
       ("v5e_large", "4x8", 4, 8),
       ("v5e_multi", "8x8", 4, 16),
       ("3d_topology", "2x2x2", 4, 2),
+      ("3d_twisted", "4x4x8_twisted", 4, 32),
+      ("3d_untwisted", "4x4x8_untwisted", 4, 32),
   )
   def test_calculate_vms_per_slice(self, topology, chips_per_vm, expected_vms):
     self.assertEqual(
@@ -40,6 +42,27 @@ class TpuSpecsTest(parameterized.TestCase):
     with self.assertRaisesRegex(ValueError, "Invalid topology format"):
       tpu_specs.calculate_vms_per_slice("invalid", 4)
 
+  @parameterized.named_parameters(
+      ("zero_dim", "0x4"),
+      ("two_negative_dims", "-4x-2"),
+      ("one_negative_dim", "-4x2"),
+  )
+  def test_calculate_vms_per_slice_non_positive_dims(self, topology):
+    with self.assertRaisesRegex(
+        ValueError, "Topology dimensions must be positive"
+    ):
+      tpu_specs.calculate_vms_per_slice(topology, 4)
+
+  @parameterized.named_parameters(
+      ("zero", 0),
+      ("negative", -4),
+  )
+  def test_calculate_vms_per_slice_non_positive_chips_per_vm(
+      self, chips_per_vm
+  ):
+    with self.assertRaisesRegex(ValueError, "chips_per_vm must be positive"):
+      tpu_specs.calculate_vms_per_slice("4x4", chips_per_vm)
+
   def test_calculate_vms_per_slice_indivisible(self):
     with self.assertRaisesRegex(ValueError, "is not divisible by chips_per_vm"):
       tpu_specs.calculate_vms_per_slice("2x1", 4)
@@ -49,6 +72,7 @@ class TpuSpecsTest(parameterized.TestCase):
       ("v5p", "tpuv5:8x8", ("v5p", "8x8")),
       ("v6e", "tpuv6e:4x4", ("v6e", "4x4")),
       ("tpu7x", "tpu7x:4x4", ("tpu7x", "4x4")),
+      ("tpu7x_twisted", "tpu7x:4x4x8_twisted", ("tpu7x", "4x4x8_twisted")),
   )
   def test_parse_tpu_type_string(self, tpu_type_str, expected):
     self.assertEqual(tpu_specs.parse_tpu_type_string(tpu_type_str), expected)

@@ -68,7 +68,7 @@ class Relay:
         #: Calls from a fenced caller (D25): they reach only the API and its storage.
         self.fenced = 0
         self._in_flight = 0
-        self._lanes["bulk"].submit(_import_all, WARM_MODULES)
+        self._lanes["bulk"].submit(_warm_up)
         self.targets.start_reads()
 
     def submit(self, call: ApiCall, progress: Callable[[int], bool] = lambda done: True) -> concurrent.futures.Future:
@@ -277,8 +277,13 @@ class Relay:
                 entry[1] = max(0, entry[1] - 1)
 
 
-def _import_all(names: tuple[str, ...]) -> None:
-    for name in names:
+def _warm_up() -> None:
+    """certifi's bundle read once (`tls.keep_certifi_bundle`), first, then `WARM_MODULES`: a client set up later for a
+    new caller's network settings never reads it from a venv on a home that stopped answering (cluster smoke S6)."""
+    from probe.foundation.tls.tls import keep_certifi_bundle
+
+    keep_certifi_bundle()
+    for name in WARM_MODULES:
         importlib.import_module(name)
 
 

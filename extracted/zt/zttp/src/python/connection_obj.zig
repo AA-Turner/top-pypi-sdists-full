@@ -140,6 +140,48 @@ const PendingInput = struct {
     }
 };
 
+/// Zero-copy output path: retains a caller-owned immutable `bytes` object for
+/// a fixed-length HTTP/1.1 body so `data_to_send()` can hand it back directly
+/// without copying into or out of `Writer.out`.
+const PendingOutput = struct {
+    owner: py.Object = null,
+    bytes: []const u8 = &.{},
+
+    fn hasData(self: *const PendingOutput) bool {
+        return self.owner != null;
+    }
+
+    fn retain(self: *PendingOutput, owner: py.Object, bytes: []const u8) void {
+        std.debug.assert(owner != null);
+        std.debug.assert(bytes.len > 0);
+        std.debug.assert(self.owner == null);
+        py.incref(owner);
+        self.owner = owner;
+        self.bytes = bytes;
+    }
+
+    fn take(self: *PendingOutput) ?py.Object {
+        const out = self.owner orelse return null;
+        self.owner = null;
+        self.bytes = &.{};
+        return out;
+    }
+
+    fn flushInto(self: *PendingOutput, writer: *Writer) core.h1.writer.WriteError!void {
+        if (self.owner == null) return;
+        try writer.appendRaw(self.bytes);
+        py.decref(self.owner);
+        self.owner = null;
+        self.bytes = &.{};
+    }
+
+    fn deinit(self: *PendingOutput) void {
+        py.xdecref(self.owner);
+        self.owner = null;
+        self.bytes = &.{};
+    }
+};
+
 /// Per-message HTTP/1 adapter state. The request method is retained across an
 /// early start_next_cycle so a delayed response still gets HEAD/CONNECT
 /// framing, while `active_this_cycle` distinguishes that owed response from a
@@ -432,7 +474,15 @@ fn randomSigner() ?Signer {
     return null;
 }
 
-fn rememberServerTicket(identity: []const u8, psk: [32]u8, lifetime: u32, age_add: u32, issued_at_ms: u64, max_early_data_size: ?u32) !void {
+fn rememberServerTicket(
+    identity: []const u8,
+    psk: [32]u8,
+    lifetime: u32,
+    age_add: u32,
+    issued_at_ms: u64,
+    max_early_data_size: ?u32,
+    h3_settings: core.quic.tls.flight.EarlyDataH3Settings,
+) !void {
     if (lifetime == 0) return;
     var critical_section: py.CriticalSection = .{};
     critical_section.beginObject(module_lock_object);
@@ -445,6 +495,7 @@ fn rememberServerTicket(identity: []const u8, psk: [32]u8, lifetime: u32, age_ad
             entry.issued_at_ms = issued_at_ms;
             entry.max_early_data_size = max_early_data_size;
             entry.early_data_used = false;
+            entry.early_data_h3_settings = h3_settings;
             return;
         }
     }
@@ -467,6 +518,7 @@ fn rememberServerTicket(identity: []const u8, psk: [32]u8, lifetime: u32, age_ad
         .ticket_age_add = age_add,
         .issued_at_ms = issued_at_ms,
         .max_early_data_size = max_early_data_size,
+        .early_data_h3_settings = h3_settings,
     };
     server_ticket_store_len += 1;
 }
@@ -515,6 +567,9 @@ const H1Engine = struct {
     /// Single-copy body path: retains a Python-owned Content-Length body span
     /// outside the reader until next_event can materialise it directly.
     pending: PendingInput = .{},
+    /// Zero-copy output path: retains a Python-owned Content-Length body bytes
+    /// object outside the writer until data_to_send can hand it back directly.
+    pending_out: PendingOutput = .{},
 
     /// The writer, created on first use, or null with a Python error set.
     fn ensureWriter(self: *H1Engine) ?*Writer {
@@ -587,6 +642,19 @@ const H1Engine = struct {
         return if (self.feedData(data, stable_owner)) py.none() else null;
     }
 
+    fn sendData(self: *H1Engine, data: []const u8, stable_owner: py.Object) py.Object {
+        const w = self.ensureWriter() orelse return null;
+        if (data.len == 0 and w.state == .body_length) return py.none();
+        if (stable_owner != null and data.len > 0 and !self.pending_out.hasData() and w.canPassthroughData()) {
+            w.accountBodyLength(data.len) catch |err| return raiseWrite(err);
+            self.pending_out.retain(stable_owner, data);
+            return py.none();
+        }
+        self.pending_out.flushInto(w) catch |err| return raiseWrite(err);
+        w.sendData(data) catch |err| return raiseWrite(err);
+        return py.none();
+    }
+
     fn deinit(self: *H1Engine) void {
         self.reader.deinit();
         if (self.writer) |w| {
@@ -595,6 +663,7 @@ const H1Engine = struct {
         }
         self.message.deinit();
         self.pending.deinit();
+        self.pending_out.deinit();
     }
 };
 
@@ -628,8 +697,9 @@ const H2Engine = struct {
     /// Serialize a request head and return the stream id it opened, or null on
     /// error (with a Python error set). The id is registered for flow control so
     /// later DATA on it is gated by the send window.
-    fn sendRequestId(self: *H2Engine, mb: []const u8, tb: []const u8, hdrs: *BorrowedHeaders) ?u32 {
+    fn sendRequestId(self: *H2Engine, mb: []const u8, tb: []const u8, hdrs: *BorrowedHeaders, end_stream: bool) ?u32 {
         if (!self.ensureHandshake()) return null;
+        if (!hdrs.lowercaseNames()) return null;
         var regular: []events.Header = hdrs.headers;
         const authority = h2SplitAuthority(hdrs.headers, &regular) catch {
             _ = py.raise(exceptions.LocalProtocolError, "conflicting host and :authority headers");
@@ -644,14 +714,21 @@ const H2Engine = struct {
             _ = c.PyErr_NoMemory();
             return null;
         };
-        const id = self.writer.sendRequest(mb, tb, "https", authority, regular, false) catch |e| {
+        const id = self.writer.sendRequest(mb, tb, "https", authority, regular, end_stream) catch |e| {
             _ = h2RaiseWrite(e);
             return null;
         };
-        self.conn.registerSendStream(id) catch {
-            _ = c.PyErr_NoMemory();
-            return null;
-        };
+        if (end_stream) {
+            self.conn.endResponseStream(id) catch {
+                _ = c.PyErr_NoMemory();
+                return null;
+            };
+        } else {
+            self.conn.registerSendStream(id) catch {
+                _ = c.PyErr_NoMemory();
+                return null;
+            };
+        }
         // A HEAD response carries no body regardless of content-length (RFC 9110
         // 8.6); mark the stream so the response's content-length check is skipped.
         if (asciiEqlIgnoreCase(mb, "HEAD")) self.conn.markBodylessRequest(id);
@@ -830,7 +907,7 @@ const ServerConfig = struct {
         if (self.resumption_identity) |id| gpa.free(id);
     }
 
-    fn flightConfig(self: *const ServerConfig, now: u64) FlightConfig {
+    fn flightConfig(self: *const ServerConfig, now: u64, limits: core.h3.connection.Limits) FlightConfig {
         return .{
             .random = self.random,
             .ephemeral_seed = self.ephemeral_seed,
@@ -842,6 +919,10 @@ const ServerConfig = struct {
             .resumption = if (self.resumption_identity) |identity| .{ .identity = identity, .psk = self.resumption_psk.? } else null,
             .resumption_store = serverTickets(),
             .now_ms = now / std.time.us_per_ms,
+            .early_data_h3_settings = .{
+                .qpack_max_table_capacity = @as(u64, limits.qpack_max_table_capacity),
+                .qpack_blocked_streams = limits.qpack_blocked_streams,
+            },
         };
     }
 };
@@ -852,6 +933,7 @@ const ServerConfig = struct {
 /// first Initial.
 const H3Engine = struct {
     config: ?ServerConfig = null,
+    limits: core.h3.connection.Limits = .{},
     qc: ?*QuicConnection = null,
     h3: ?*H3Connection = null,
     endpoint_server_cid: ?[]u8 = null,
@@ -898,11 +980,11 @@ const H3Engine = struct {
             const q = gpa.create(QuicConnection) catch return c.PyErr_NoMemory();
             q.* = (if (self.endpoint_server_cid) |server_cid|
                 if (self.retry_original_dcid) |original_dcid|
-                    QuicConnection.initServerAfterRetry(gpa, original_dcid, server_cid, cfg.flightConfig(now))
+                    QuicConnection.initServerAfterRetry(gpa, original_dcid, server_cid, cfg.flightConfig(now, self.limits))
                 else
-                    QuicConnection.initServerWithCid(gpa, hdr.dcid, server_cid, cfg.flightConfig(now))
+                    QuicConnection.initServerWithCid(gpa, hdr.dcid, server_cid, cfg.flightConfig(now, self.limits))
             else
-                QuicConnection.initServer(gpa, hdr.dcid, cfg.flightConfig(now))) catch |e| {
+                QuicConnection.initServer(gpa, hdr.dcid, cfg.flightConfig(now, self.limits))) catch |e| {
                 gpa.destroy(q);
                 return exceptions.raiseQuic(e);
             };
@@ -912,7 +994,7 @@ const H3Engine = struct {
                 return c.PyErr_NoMemory();
             };
             if (self.endpoint_address_validated) q.markAddressValidated();
-            h.* = H3Connection.init(gpa, q);
+            h.* = H3Connection.initWithLimits(gpa, q, self.limits);
             self.qc = q;
             self.h3 = h;
         }
@@ -980,7 +1062,7 @@ const H3Engine = struct {
     fn consumeData(self: *H3Engine, id: u64, length: u64) py.Object {
         const h = self.h3 orelse return py.raise(exceptions.LocalProtocolError, "no datagram received yet: the HTTP/3 connection is not established");
         h.consumeData(id, length) catch return py.raiseValue("unknown stream or length exceeds its unconsumed DATA");
-        return self.flush();
+        return self.checkReady();
     }
 
     /// The pending outbound datagrams (handshake flight, ACKs, response STREAM
@@ -1052,31 +1134,30 @@ const H3Engine = struct {
         return list;
     }
 
-    /// Drive a response onto `stream_id`, then packetise so the bytes surface in the
-    /// next data_to_send. Send requires 1-RTT keys (the handshake must be complete),
-    /// which flushSend enforces by no-op'ing until they exist.
+    /// Queue a response head onto `stream_id`; packetised lazily by `data_to_send`
+    /// so HEADERS + DATA + FIN and pending ACKs coalesce into a single datagram.
     fn sendResponse(self: *H3Engine, id: u64, status: u16, headers: []const events.Header) py.Object {
         const h = self.h3 orelse return py.raise(exceptions.LocalProtocolError, "no datagram received yet: the HTTP/3 connection is not established");
         h.sendResponse(id, status, headers) catch |e| return exceptions.raiseH3(e);
-        return self.flush();
+        return self.checkReady();
     }
 
     fn sendInformational(self: *H3Engine, id: u64, status: u16, headers: []const events.Header) py.Object {
         const h = self.h3 orelse return py.raise(exceptions.LocalProtocolError, "no datagram received yet: the HTTP/3 connection is not established");
         h.sendInformational(id, status, headers) catch |e| return exceptions.raiseH3(e);
-        return self.flush();
+        return self.checkReady();
     }
 
     fn sendData(self: *H3Engine, id: u64, data: []const u8) py.Object {
         const h = self.h3 orelse return py.raise(exceptions.LocalProtocolError, "no datagram received yet: the HTTP/3 connection is not established");
         h.sendData(id, data) catch |e| return exceptions.raiseH3(e);
-        return self.flush();
+        return self.checkReady();
     }
 
     fn endStream(self: *H3Engine, id: u64) py.Object {
         const h = self.h3 orelse return py.raise(exceptions.LocalProtocolError, "no datagram received yet: the HTTP/3 connection is not established");
         h.endStream(id) catch |e| return exceptions.raiseH3(e);
-        return self.flush();
+        return self.checkReady();
     }
 
     fn endMessage(self: *H3Engine, id: u64, trailers: []const events.Header) py.Object {
@@ -1086,38 +1167,38 @@ const H3Engine = struct {
         } else {
             h.sendTrailers(id, trailers) catch |e| return exceptions.raiseH3(e);
         }
-        return self.flush();
+        return self.checkReady();
     }
 
     fn sendTrailers(self: *H3Engine, id: u64, trailers: []const events.Header) py.Object {
         const h = self.h3 orelse return py.raise(exceptions.LocalProtocolError, "no datagram received yet: the HTTP/3 connection is not established");
         h.sendTrailers(id, trailers) catch |e| return exceptions.raiseH3(e);
-        return self.flush();
+        return self.checkReady();
     }
 
     /// Cancel a request stream with `error_code` (RFC 9114 4.4): RESET_STREAM the
-    /// response and STOP_SENDING the request, then packetise.
+    /// response and STOP_SENDING the request.
     fn resetStream(self: *H3Engine, id: u64, error_code: u64) py.Object {
         const h = self.h3 orelse return py.raise(exceptions.LocalProtocolError, "no datagram received yet: the HTTP/3 connection is not established");
         h.resetStream(id, error_code) catch |e| return exceptions.raiseH3(e);
-        return self.flush();
+        return self.checkReady();
     }
 
     /// Begin a graceful shutdown: send a GOAWAY. Servers announce the first request
     /// stream they will not process; clients announce the first push ID they will not
-    /// accept (RFC 9114 5.2), then packetise it.
+    /// accept (RFC 9114 5.2).
     fn shutdown(self: *H3Engine, stream_id: u64) py.Object {
         const h = self.h3 orelse return py.raise(exceptions.LocalProtocolError, "no datagram received yet: the HTTP/3 connection is not established");
         h.shutdown(stream_id) catch |e| return exceptions.raiseH3(e);
-        return self.flush();
+        return self.checkReady();
     }
 
     /// Open the control stream + SETTINGS now (RFC 9114 6.2.1), rather than lazily on
-    /// the first response, and packetise it. Mirrors H2's initiate_connection.
+    /// the first response. Mirrors H2's initiate_connection.
     fn initiate(self: *H3Engine) py.Object {
         const h = self.h3 orelse return py.raise(exceptions.LocalProtocolError, "no datagram received yet: the HTTP/3 connection is not established");
         h.initiateControl() catch |e| return exceptions.raiseH3(e);
-        return self.flush();
+        return self.checkReady();
     }
 
     fn challengePath(self: *H3Engine, peer_address: []const u8, data: []const u8) py.Object {
@@ -1125,7 +1206,7 @@ const H3Engine = struct {
         if (peer_address.len == 0) return py.raiseValue("peer_address must not be empty");
         if (data.len != 8) return py.raiseValue("path challenge data must be exactly 8 bytes");
         q.challengePathOn(data[0..8].*, peer_address) catch |e| return exceptions.raiseQuic(e);
-        return self.flush();
+        return self.checkReady();
     }
 
     fn usePeerConnectionId(self: *H3Engine, seq: u64) py.Object {
@@ -1191,7 +1272,7 @@ const H3Engine = struct {
             error.OutOfMemory => return c.PyErr_NoMemory(),
             else => return py.raiseValue("invalid local connection id sequence, retire_prior_to, value, or active connection id limit"),
         };
-        return self.flush();
+        return self.checkReady();
     }
 
     fn requestKeyUpdate(self: *H3Engine) py.Object {
@@ -1221,7 +1302,18 @@ const H3Engine = struct {
             else => return py.raise(exceptions.LocalProtocolError, "cannot send a TLS session ticket before the HTTP/3 server handshake is confirmed, or the ticket fields are invalid"),
         };
         if (psk) |value| {
-            rememberServerTicket(ticket, value, lifetime, age_add, self.now / std.time.us_per_ms, max_early_data_size) catch return c.PyErr_NoMemory();
+            rememberServerTicket(
+                ticket,
+                value,
+                lifetime,
+                age_add,
+                self.now / std.time.us_per_ms,
+                max_early_data_size,
+                .{
+                    .qpack_max_table_capacity = @as(u64, self.limits.qpack_max_table_capacity),
+                    .qpack_blocked_streams = self.limits.qpack_blocked_streams,
+                },
+            ) catch return c.PyErr_NoMemory();
         }
         return if (psk) |value| py.fromBytes(&value) else py.none();
     }
@@ -1232,7 +1324,7 @@ const H3Engine = struct {
             error.OutOfMemory => return c.PyErr_NoMemory(),
             else => return py.raise(exceptions.LocalProtocolError, "cannot send a NEW_TOKEN before the HTTP/3 server handshake is confirmed, or the token is empty"),
         };
-        return self.flush();
+        return self.checkReady();
     }
 
     fn sessionTickets(self: *const H3Engine) py.Object {
@@ -1303,32 +1395,41 @@ const H3Engine = struct {
     /// Serialize a client request head onto the next HTTP/3 request stream. This is
     /// only reachable once a client-side QUIC connection has been constructed; a
     /// server-side H3 object still reports local misuse.
-    fn sendRequest(self: *H3Engine, method: []const u8, target: []const u8, hdrs: *BorrowedHeaders) ?u64 {
+    fn sendRequest(self: *H3Engine, method: []const u8, target: []const u8, hdrs: *BorrowedHeaders, end_stream: bool) ?u64 {
         const h = self.h3 orelse {
             _ = py.raise(exceptions.LocalProtocolError, "no datagram received yet: the HTTP/3 connection is not established");
             return null;
         };
+        if (!hdrs.lowercaseNames()) return null;
         var regular: []events.Header = hdrs.headers;
         const authority = h2SplitAuthority(hdrs.headers, &regular) catch {
             _ = py.raise(exceptions.LocalProtocolError, "conflicting host and :authority headers");
             return null;
         };
-        const id = h.sendRequest(method, target, "https", authority, regular, false) catch |e| {
+        const id = h.sendRequest(method, target, "https", authority, regular, end_stream) catch |e| {
             _ = h3RaiseLocal(e);
             return null;
         };
-        const flushed = self.flush();
-        if (flushed == null) return null;
-        py.decref(flushed);
+        const ready = self.checkReady();
+        if (ready == null) return null;
+        py.decref(ready);
         return id;
     }
 
-    fn flush(self: *H3Engine) py.Object {
-        // AmplificationLimited is not an error: it means the unvalidated peer's 3x
-        // budget is spent, so the bytes stay queued and surface on a later flush once
-        // a Handshake packet validates the address. Treat it as a deferred no-send.
-        // A transient OutOfMemory keeps the bytes queued too; raising it would make the caller replay a done send.
-        self.flushQueued() catch |e| return exceptions.raiseQuic(e);
+    fn handshakeComplete(self: *const H3Engine) bool {
+        const q = self.qc orelse return false;
+        return q.handshakeComplete();
+    }
+
+    fn canOpenStream(self: *const H3Engine) bool {
+        const h = self.h3 orelse return false;
+        return h.canOpenStream();
+    }
+
+    fn checkReady(self: *const H3Engine) py.Object {
+        if (self.qc) |q| {
+            if (q.receive_failure) |err| return exceptions.raiseQuic(err);
+        }
         return py.none();
     }
 
@@ -2209,6 +2310,32 @@ fn new_h2(tp: ?*c.PyTypeObject, args: ?*c.PyObject, kwds: ?*c.PyObject) callconv
 // positional-or-keyword so the Connection(SERVER, HTTP3, ...) factory form works.
 // The advanced QUIC/TLS fields are optional overrides; normal callers only choose
 // the role/protocol and any application-level values such as server_name.
+fn parseOptionalH3Varint(obj: ?*c.PyObject, default: u64, max_value: u64, message: [*c]const u8) ?u64 {
+    if (obj == null or py.isNone(obj)) return default;
+    if (@intFromPtr(c.Py_TYPE(obj.?)) == @intFromPtr(py.data("PyBool_Type"))) {
+        _ = py.raiseValue(message);
+        return null;
+    }
+    const is_int = c.PyObject_IsInstance(obj.?, @ptrCast(py.data("PyLong_Type")));
+    if (is_int < 0) return null;
+    if (is_int == 0) {
+        _ = py.raiseValue(message);
+        return null;
+    }
+    const parsed = c.PyLong_AsUnsignedLongLong(obj);
+    if (parsed == std.math.maxInt(c_ulonglong) and c.PyErr_Occurred() != null) {
+        c.PyErr_Clear();
+        _ = py.raiseValue(message);
+        return null;
+    }
+    const value: u64 = @intCast(parsed);
+    if (value > max_value) {
+        _ = py.raiseValue(message);
+        return null;
+    }
+    return value;
+}
+
 fn new_h3(tp: ?*c.PyTypeObject, args: ?*c.PyObject, kwds: ?*c.PyObject) callconv(.c) py.Object {
     var role_val: c_long = 0;
     var protocol_val: c_long = HTTP3;
@@ -2225,18 +2352,20 @@ fn new_h3(tp: ?*c.PyTypeObject, args: ?*c.PyObject, kwds: ?*c.PyObject) callconv
     var early_data_obj: ?*c.PyObject = null;
     var remembered_tp_obj: ?*c.PyObject = null;
     var validation_token_obj: ?*c.PyObject = null;
+    var qpack_max_table_capacity_obj: ?*c.PyObject = null;
+    var qpack_blocked_streams_obj: ?*c.PyObject = null;
     var kwlist = [_][*c]u8{
-        @constCast("role"),               @constCast("protocol"),                    @constCast("credentials"),
-        @constCast("transport_params"),   @constCast("random"),                      @constCast("ephemeral_seed"),
-        @constCast("alpn"),               @constCast("connection_id"),               @constCast("server_name"),
-        @constCast("server_certificate"), @constCast("resumption"),                  @constCast("obfuscated_ticket_age"),
-        @constCast("early_data"),         @constCast("remembered_transport_params"), @constCast("validation_token"),
-        null,
+        @constCast("role"),                     @constCast("protocol"),                    @constCast("credentials"),
+        @constCast("transport_params"),         @constCast("random"),                      @constCast("ephemeral_seed"),
+        @constCast("alpn"),                     @constCast("connection_id"),               @constCast("server_name"),
+        @constCast("server_certificate"),       @constCast("resumption"),                  @constCast("obfuscated_ticket_age"),
+        @constCast("early_data"),               @constCast("remembered_transport_params"), @constCast("validation_token"),
+        @constCast("qpack_max_table_capacity"), @constCast("qpack_blocked_streams"),       null,
     };
     if (c.PyArg_ParseTupleAndKeywords(
         args,
         kwds,
-        "l|l$OOOOOOOOOOOOO",
+        "l|l$OOOOOOOOOOOOOOO",
         @ptrCast(&kwlist),
         &role_val,
         &protocol_val,
@@ -2253,9 +2382,30 @@ fn new_h3(tp: ?*c.PyTypeObject, args: ?*c.PyObject, kwds: ?*c.PyObject) callconv
         &early_data_obj,
         &remembered_tp_obj,
         &validation_token_obj,
+        &qpack_max_table_capacity_obj,
+        &qpack_blocked_streams_obj,
     ) == 0) return null;
     if (protocol_val != HTTP3) return py.raiseValue("protocol does not match this Connection subclass; construct zttp.Connection to choose by protocol");
     if (role_val != SERVER and role_val != CLIENT) return py.raiseValue("role must be zttp.SERVER or zttp.CLIENT");
+
+    const default_limits = core.h3.connection.Limits{};
+    const max_qpack_cap = @min(core.quic.varint.MAX, @as(u64, std.math.maxInt(usize)));
+    const qpack_cap = parseOptionalH3Varint(
+        qpack_max_table_capacity_obj,
+        @as(u64, default_limits.qpack_max_table_capacity),
+        max_qpack_cap,
+        "qpack_max_table_capacity must be a non-negative integer fitting in a QUIC varint",
+    ) orelse return null;
+    const qpack_blocked = parseOptionalH3Varint(
+        qpack_blocked_streams_obj,
+        default_limits.qpack_blocked_streams,
+        core.quic.varint.MAX,
+        "qpack_blocked_streams must be a non-negative integer fitting in a QUIC varint",
+    ) orelse return null;
+    const h3_limits = core.h3.connection.Limits{
+        .qpack_max_table_capacity = @intCast(qpack_cap),
+        .qpack_blocked_streams = qpack_blocked,
+    };
 
     var encoded_tp: std.ArrayListUnmanaged(u8) = .empty;
     defer encoded_tp.deinit(gpa);
@@ -2317,7 +2467,7 @@ fn new_h3(tp: ?*c.PyTypeObject, args: ?*c.PyObject, kwds: ?*c.PyObject) callconv
             py.decref(obj);
             return null;
         };
-        engine.* = .{ .h3 = .{ .config = config } };
+        engine.* = .{ .h3 = .{ .config = config, .limits = h3_limits } };
     } else if (role_val == CLIENT) {
         engine.* = .{ .h3 = buildClientH3(
             tp,
@@ -2334,6 +2484,7 @@ fn new_h3(tp: ?*c.PyTypeObject, args: ?*c.PyObject, kwds: ?*c.PyObject) callconv
             early_data_obj,
             remembered_tp_obj,
             validation_token_obj,
+            h3_limits,
         ) orelse {
             py.decref(obj);
             return null;
@@ -2361,6 +2512,7 @@ fn buildClientH3(
     early_data_obj: ?*c.PyObject,
     remembered_tp_obj: ?*c.PyObject,
     validation_token_obj: ?*c.PyObject,
+    limits: core.h3.connection.Limits,
 ) ?H3Engine {
     const random = optionalBytes32(random_obj, "random must be exactly 32 bytes") orelse return null;
     const ephemeral_seed = optionalBytes32(ephemeral_obj, "ephemeral_seed must be exactly 32 bytes") orelse return null;
@@ -2432,8 +2584,8 @@ fn buildClientH3(
         _ = c.PyErr_NoMemory();
         return null;
     };
-    h.* = H3Connection.init(gpa, q);
-    return .{ .qc = q, .h3 = h };
+    h.* = H3Connection.initWithLimits(gpa, q, limits);
+    return .{ .limits = limits, .qc = q, .h3 = h };
 }
 
 fn freeCertificateChain(certificates: [][]u8) void {
@@ -2812,14 +2964,17 @@ fn receive_event(self_obj: ?*c.PyObject, arg: ?*c.PyObject) callconv(.c) py.Obje
 /// reachable from the active Python call arguments for that whole interval.
 const BorrowedHeaders = struct {
     const inline_capacity = 16;
+    const inline_lower_capacity = 512;
 
     inline_headers: [inline_capacity]events.Header = undefined,
     inline_refs: [inline_capacity * 2]py.Object = undefined,
+    inline_lower: [inline_lower_capacity]u8 = undefined,
     headers: []events.Header = &.{},
     refs: []py.Object = &.{},
     ref_count: usize = 0,
     heap_headers: ?[]events.Header = null,
     heap_refs: ?[]py.Object = null,
+    heap_lower: ?[]u8 = null,
 
     fn exactType(obj: py.Object, tp: *c.PyTypeObject) bool {
         return @intFromPtr(c.Py_TYPE(obj)) == @intFromPtr(tp);
@@ -2944,8 +3099,53 @@ const BorrowedHeaders = struct {
         return self.borrowGeneric(seq, 0);
     }
 
+    fn lowercaseNames(self: *BorrowedHeaders) bool {
+        var needed: usize = 0;
+        for (self.headers) |h| {
+            for (h.name) |byte| {
+                if (byte >= 'A' and byte <= 'Z') {
+                    needed = std.math.add(usize, needed, h.name.len) catch {
+                        _ = c.PyErr_NoMemory();
+                        return false;
+                    };
+                    break;
+                }
+            }
+        }
+        if (needed == 0) return true;
+        const buf = if (needed <= inline_lower_capacity)
+            self.inline_lower[0..needed]
+        else blk: {
+            const owned = gpa.alloc(u8, needed) catch {
+                _ = c.PyErr_NoMemory();
+                return false;
+            };
+            self.heap_lower = owned;
+            break :blk owned;
+        };
+        var pos: usize = 0;
+        for (self.headers) |*h| {
+            var has_upper = false;
+            for (h.name) |byte| {
+                if (byte >= 'A' and byte <= 'Z') {
+                    has_upper = true;
+                    break;
+                }
+            }
+            if (!has_upper) continue;
+            const dst = buf[pos .. pos + h.name.len];
+            for (h.name, dst) |byte, *out_byte| {
+                out_byte.* = if (byte >= 'A' and byte <= 'Z') byte + ('a' - 'A') else byte;
+            }
+            h.name = dst;
+            pos += h.name.len;
+        }
+        return true;
+    }
+
     fn deinit(self: *BorrowedHeaders) void {
         self.releaseRefs();
+        if (self.heap_lower) |buf| gpa.free(buf);
         if (self.heap_refs) |refs| gpa.free(refs);
         if (self.heap_headers) |headers| gpa.free(headers);
     }
@@ -2985,12 +3185,14 @@ fn h2RaiseWrite(e: core.h2.writer.WriteError) py.Object {
         error.OutOfMemory => c.PyErr_NoMemory(),
         error.LocalProtocol => py.raise(local, "invalid HTTP/2 send: a pseudo-header order, status, or stream id was rejected"),
         error.InvalidField => py.raise(local, "invalid field: a header name/value contained CR/LF/NUL or an uppercase byte"),
+        error.InvalidContentLength => py.raise(local, "invalid content-length header for end_stream=True"),
     };
 }
 
 fn h3RaiseLocal(e: core.h3.connection.Error) py.Object {
     return switch (e) {
         error.OutOfMemory => c.PyErr_NoMemory(),
+        error.StreamLimitError => py.raise(exceptions.StreamLimitError, "QUIC stream limit exceeded"),
         error.H3Error, error.EventQueueFull, error.Blocked => py.raise(exceptions.LocalProtocolError, "invalid HTTP/3 send"),
     };
 }
@@ -3010,17 +3212,6 @@ fn send_request(self_obj: ?*c.PyObject, args: ?*c.PyObject) callconv(.c) py.Obje
     defer hdrs.deinit();
     if (!hdrs.borrow(hdrs_seq)) return null;
     switch (engine.*) {
-        .h2 => |*e| {
-            // HTTP/2: the version arg is ignored (always "2"); :authority is
-            // derived from a host header and :scheme defaults to https. The
-            // client originates the stream, so the handle is returned here.
-            const handle = makeStream(self_obj, 0) orelse return null;
-            const id = e.sendRequestId(mb, tb, &hdrs) orelse {
-                py.decref(handle);
-                return null;
-            };
-            return setStreamId(handle, id);
-        },
         .h1 => |*e| {
             const w = e.ensureWriter() orelse return null;
             // A switch ends HTTP/1.1 at its response, so a request that may cause one is never pipelined.
@@ -3045,6 +3236,10 @@ fn send_request(self_obj: ?*c.PyObject, args: ?*c.PyObject) callconv(.c) py.Obje
                 );
             }
             const offered: py.Object = if (offers_upgrade) combinedUpgrade(hdrs.headers) orelse return null else null;
+            e.pending_out.flushInto(w) catch |err| {
+                py.xdecref(offered);
+                return raiseWrite(err);
+            };
             w.sendRequest(mb, tb, vb, hdrs.headers) catch |err| {
                 py.xdecref(offered);
                 return raiseWrite(err);
@@ -3057,14 +3252,54 @@ fn send_request(self_obj: ?*c.PyObject, args: ?*c.PyObject) callconv(.c) py.Obje
             if (core.h1.connection.shouldClose(bare_version, hdrs.headers)) e.message.should_close = true;
             return py.none();
         },
-        .h3 => |*e| {
+        else => return py.raiseRuntime("use stream_send_request for HTTP/2 and HTTP/3 connections"),
+    }
+}
+
+fn stream_send_request(self_obj: ?*c.PyObject, args: ?*c.PyObject, kwds: ?*c.PyObject) callconv(.c) py.Object {
+    const self: *ConnectionObject = @ptrCast(self_obj.?);
+    const engine = self.engine orelse return py.raiseRuntime("connection is closed");
+    var method: ?*c.PyObject = null;
+    var target: ?*c.PyObject = null;
+    var version: ?*c.PyObject = null;
+    var hdrs_seq: ?*c.PyObject = null;
+    var end_stream: c_int = 0;
+    var kwlist = [_][*c]u8{
+        @constCast("method"),
+        @constCast("target"),
+        @constCast("version"),
+        @constCast("headers"),
+        @constCast("end_stream"),
+        null,
+    };
+    if (c.PyArg_ParseTupleAndKeywords(args, kwds, "OOOO|p", @ptrCast(&kwlist), &method, &target, &version, &hdrs_seq, &end_stream) == 0) return null;
+    const mb = py.asBytes(method) orelse return null;
+    const tb = py.asBytes(target) orelse return null;
+    _ = py.asBytes(version) orelse return null;
+    var hdrs = BorrowedHeaders{};
+    defer hdrs.deinit();
+    if (!hdrs.borrow(hdrs_seq)) return null;
+    switch (engine.*) {
+        .h2 => |*e| {
+            // HTTP/2: the version arg is ignored (always "2"); :authority is
+            // derived from a host header and :scheme defaults to https. The
+            // client originates the stream, so the handle is returned here.
             const handle = makeStream(self_obj, 0) orelse return null;
-            const id = e.sendRequest(mb, tb, &hdrs) orelse {
+            const id = e.sendRequestId(mb, tb, &hdrs, end_stream != 0) orelse {
                 py.decref(handle);
                 return null;
             };
             return setStreamId(handle, id);
         },
+        .h3 => |*e| {
+            const handle = makeStream(self_obj, 0) orelse return null;
+            const id = e.sendRequest(mb, tb, &hdrs, end_stream != 0) orelse {
+                py.decref(handle);
+                return null;
+            };
+            return setStreamId(handle, id);
+        },
+        .h1 => return py.raiseRuntime("stream_send_request exists only on HTTP/2 and HTTP/3 connections"),
     }
 }
 
@@ -3159,6 +3394,7 @@ fn send_response(self_obj: ?*c.PyObject, args: ?*c.PyObject) callconv(.c) py.Obj
 
     const rb = core.h1.writer.reasonPhrase(@intCast(status));
     const w = e.ensureWriter() orelse return null;
+    e.pending_out.flushInto(w) catch |err| return raiseWrite(err);
     w.sendResponse("1.1", @intCast(status), rb, header_slice, e.message.framingMethod()) catch |err| return raiseWrite(err);
     if (core.h1.connection.connectionHasClose(header_slice)) e.message.should_close = true;
     if (status >= 200 or status == 101) e.message.unanswered -|= 1;
@@ -3179,6 +3415,7 @@ fn send_informational(self_obj: ?*c.PyObject, args: ?*c.PyObject) callconv(.c) p
     if (status < 100 or status > 199) return py.raiseValue("informational status code must be in 100..199");
     if (status == 101) return py.raiseValue("101 Switching Protocols is a terminal upgrade response, not interim");
     const w = e.ensureWriter() orelse return null;
+    e.pending_out.flushInto(w) catch |err| return raiseWrite(err);
     if (hdrs_seq == null or py.isNone(hdrs_seq)) {
         w.sendInformational(@intCast(status), &.{}) catch |err| return raiseWrite(err);
     } else {
@@ -3196,9 +3433,7 @@ fn send_data(self_obj: ?*c.PyObject, arg: ?*c.PyObject) callconv(.c) py.Object {
     const e = h1(self) orelse return null; // HTTP/2 sends body via a Stream
     var data = py.BorrowedBuffer.init(arg) orelse return null;
     defer data.deinit();
-    const w = e.ensureWriter() orelse return null;
-    w.sendData(data.bytes) catch |err| return raiseWrite(err);
-    return py.none();
+    return e.sendData(data.bytes, data.stable_owner);
 }
 
 fn end_message(self_obj: ?*c.PyObject, args: ?*c.PyObject) callconv(.c) py.Object {
@@ -3207,6 +3442,7 @@ fn end_message(self_obj: ?*c.PyObject, args: ?*c.PyObject) callconv(.c) py.Objec
     var hdrs_seq: ?*c.PyObject = null;
     if (c.PyArg_ParseTuple(args, "|O", &hdrs_seq) == 0) return null;
     const w = e.ensureWriter() orelse return null;
+    std.debug.assert(!e.pending_out.hasData() or w.state != .body_chunked);
     if (hdrs_seq == null or py.isNone(hdrs_seq)) {
         w.endMessage(&.{}) catch |err| return raiseWrite(err);
     } else {
@@ -3223,7 +3459,13 @@ fn data_to_send(self_obj: ?*c.PyObject, _: ?*c.PyObject) callconv(.c) py.Object 
     const engine = self.engine orelse return py.raiseRuntime("connection is closed");
     const pending = switch (engine.*) {
         .h2 => |*e| e.writer.pending(),
-        .h1 => |*e| if (e.writer) |w| w.pending() else "",
+        .h1 => |*e| blk: {
+            if (e.pending_out.take()) |out| {
+                std.debug.assert(e.writer == null or e.writer.?.pending().len == 0);
+                return out;
+            }
+            break :blk if (e.writer) |w| w.pending() else "";
+        },
         .h3 => |*e| return e.dataToSend(),
     };
     const out = py.fromBytes(pending);
@@ -3577,6 +3819,16 @@ fn h3_goaway_received(self_obj: ?*c.PyObject, _: ?*c.PyObject) callconv(.c) py.O
     return e.goawayReceived();
 }
 
+fn h3_handshake_complete(self_obj: ?*c.PyObject, _: ?*c.PyObject) callconv(.c) py.Object {
+    const e = h3(@ptrCast(self_obj.?)) orelse return null;
+    return py.boolean(e.handshakeComplete());
+}
+
+fn h3_can_open_stream(self_obj: ?*c.PyObject, _: ?*c.PyObject) callconv(.c) py.Object {
+    const e = h3(@ptrCast(self_obj.?)) orelse return null;
+    return py.boolean(e.canOpenStream());
+}
+
 // HTTP/2 connection-level send helpers --------------------------------------
 
 fn h2_initiate(self_obj: ?*c.PyObject, _: ?*c.PyObject) callconv(.c) py.Object {
@@ -3651,7 +3903,7 @@ var h2_methods = [_]py.MethodDef{
     .{ .ml_name = "receive_data", .ml_meth = lockedConnectionMethod(receive_data), .ml_flags = c.METH_O, .ml_doc = "Append received bytes (empty bytes signals EOF)." },
     .{ .ml_name = "data_to_send", .ml_meth = lockedConnectionMethod(data_to_send), .ml_flags = c.METH_NOARGS, .ml_doc = "Return and clear the pending outgoing bytes." },
     .{ .ml_name = "initiate_connection", .ml_meth = lockedConnectionMethod(h2_initiate), .ml_flags = c.METH_NOARGS, .ml_doc = "Emit the connection preface (client preface + SETTINGS, or the server's SETTINGS) now, rather than lazily on the first send. Idempotent." },
-    .{ .ml_name = "send_request", .ml_meth = lockedConnectionMethod(send_request), .ml_flags = c.METH_VARARGS, .ml_doc = "Open a request stream and return its Stream: send_request(method, target, version, headers). :authority is derived from a host header; the version arg is ignored." },
+    .{ .ml_name = "send_request", .ml_meth = @ptrCast(lockedConnectionKeywordMethod(stream_send_request)), .ml_flags = c.METH_VARARGS | c.METH_KEYWORDS, .ml_doc = "Open a request stream and return its Stream: send_request(method, target, version, headers, end_stream=False). :authority is derived from a host header; the version arg is ignored." },
     .{ .ml_name = "initiate_upgrade_connection", .ml_meth = @ptrCast(lockedConnectionKeywordMethod(initiate_upgrade_connection)), .ml_flags = c.METH_VARARGS | c.METH_KEYWORDS, .ml_doc = "Initialise an h2c-upgraded connection: initiate_upgrade_connection(method, target, headers, settings_header=None). Seeds the already-parsed HTTP/1.1 request as stream 1 and applies the client's base64url HTTP2-Settings, returning the stream's Stream. Call on a fresh server connection before feeding the client's HTTP/2 preface; next_event() then yields the request." },
     .{ .ml_name = "stream", .ml_meth = lockedConnectionMethod(stream), .ml_flags = c.METH_O, .ml_doc = "Return a Stream handle for stream_id. The connection owns the stream state; the handle is a stream-scoped command surface (send_response / send_data / end_message)." },
     .{ .ml_name = "close", .ml_meth = lockedConnectionMethod(h2_close), .ml_flags = c.METH_VARARGS, .ml_doc = "Send GOAWAY to shut the connection down: close(error_code=NO_ERROR, last_stream_id=None). last_stream_id defaults to the highest peer stream processed." },
@@ -3686,8 +3938,10 @@ var h3_methods = [_]py.MethodDef{
     .{ .ml_name = "issue_connection_id", .ml_meth = lockedConnectionMethod(h3_issue_connection_id), .ml_flags = c.METH_VARARGS, .ml_doc = "Queue a QUIC NEW_CONNECTION_ID for a local CID: issue_connection_id(sequence_number, connection_id, stateless_reset_token, retire_prior_to=0). Drain with data_to_send." },
     .{ .ml_name = "_endpoint_issue_connection_id", .ml_meth = lockedConnectionMethod(h3_endpoint_issue_connection_id), .ml_flags = c.METH_VARARGS, .ml_doc = "Queue a QUIC NEW_CONNECTION_ID owned by QuicEndpoint." },
     .{ .ml_name = "request_key_update", .ml_meth = lockedConnectionMethod(h3_request_key_update), .ml_flags = c.METH_NOARGS, .ml_doc = "Advance QUIC 1-RTT send keys. The next application packet carries the new key phase." },
-    .{ .ml_name = "send_request", .ml_meth = lockedConnectionMethod(send_request), .ml_flags = c.METH_VARARGS, .ml_doc = "Open a request stream and return its Stream: send_request(method, target, version, headers). :authority is derived from a host header; the version arg is ignored." },
+    .{ .ml_name = "send_request", .ml_meth = @ptrCast(lockedConnectionKeywordMethod(stream_send_request)), .ml_flags = c.METH_VARARGS | c.METH_KEYWORDS, .ml_doc = "Open a request stream and return its Stream: send_request(method, target, version, headers, end_stream=False). :authority is derived from a host header; the version arg is ignored." },
     .{ .ml_name = "stream", .ml_meth = lockedConnectionMethod(stream), .ml_flags = c.METH_O, .ml_doc = "Return a Stream handle for stream_id (the request's stream_id). The handle is the stream-scoped send surface: send_response / send_data / end_message." },
+    .{ .ml_name = "handshake_complete", .ml_meth = lockedConnectionMethod(h3_handshake_complete), .ml_flags = c.METH_NOARGS, .ml_doc = "Whether the QUIC TLS handshake has completed (1-RTT keys installed on a client, or client Finished verified on a server)." },
+    .{ .ml_name = "can_open_stream", .ml_meth = lockedConnectionMethod(h3_can_open_stream), .ml_flags = c.METH_NOARGS, .ml_doc = "Whether a client connection can open another request stream without hitting the peer's QUIC stream limit or a received GOAWAY." },
     .{ .ml_name = "next_timeout", .ml_meth = lockedConnectionMethod(h3_next_timeout), .ml_flags = c.METH_NOARGS, .ml_doc = "The next idle/loss/PTO deadline (same clock as now), or None if no timer is armed." },
     .{ .ml_name = "handle_timeout", .ml_meth = lockedConnectionMethod(h3_handle_timeout), .ml_flags = c.METH_O, .ml_doc = "Fire the timer at time now: handle_timeout(now). Closes on idle timeout or re-queues probes; drain them with data_to_send." },
     .{ .ml_name = "initiate_connection", .ml_meth = lockedConnectionMethod(h3_initiate), .ml_flags = c.METH_NOARGS, .ml_doc = "Open the control stream and send SETTINGS now (RFC 9114 6.2.1), rather than lazily on the first response. Idempotent. Drain it with data_to_send." },

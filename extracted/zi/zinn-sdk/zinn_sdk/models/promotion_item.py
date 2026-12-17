@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any, TypeVar, cast
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.promotion_item_kind import PromotionItemKind
 from ..models.promotion_item_trial_state import PromotionItemTrialState
 from ..types import UNSET, Unset
 
@@ -22,7 +23,8 @@ class PromotionItem:
     """
     Attributes:
         key (str):
-        code (str): Typed at checkout, or claimed by link. An auto_apply row also applies with no code.
+        code (None | str): Typed at checkout, or claimed by link. An auto_apply row also applies with no code. Null for
+            a standing offer (nothing to type).
         headline (str):
         body (str):
         terms (str):
@@ -31,6 +33,9 @@ class PromotionItem:
         benefit (PromotionBenefit):
         eligible_products (list[str]):
         trial_state (PromotionItemTrialState):
+        kind (PromotionItemKind | Unset): `promotion` is a staff-made promotion row. `standing` is an always-on offer
+            derived from its own grant path (the cloud starter credit, the hosting-customer Pro plugin discount): never a
+            coupon, `code` is null, and `cta_url` is its landing page.
         auto_apply (bool | Unset): Applied automatically at the renewal after the paid months; the code is an
             alternative, never a requirement.
         requires_line (None | str | Unset):
@@ -39,7 +44,7 @@ class PromotionItem:
     """
 
     key: str
-    code: str
+    code: None | str
     headline: str
     body: str
     terms: str
@@ -48,6 +53,7 @@ class PromotionItem:
     benefit: PromotionBenefit
     eligible_products: list[str]
     trial_state: PromotionItemTrialState
+    kind: PromotionItemKind | Unset = UNSET
     auto_apply: bool | Unset = UNSET
     requires_line: None | str | Unset = UNSET
     requires_app: None | str | Unset = UNSET
@@ -57,6 +63,7 @@ class PromotionItem:
     def to_dict(self) -> dict[str, Any]:
         key = self.key
 
+        code: None | str
         code = self.code
 
         headline = self.headline
@@ -74,6 +81,10 @@ class PromotionItem:
         eligible_products = self.eligible_products
 
         trial_state = self.trial_state.value
+
+        kind: str | Unset = UNSET
+        if not isinstance(self.kind, Unset):
+            kind = self.kind.value
 
         auto_apply = self.auto_apply
 
@@ -113,6 +124,8 @@ class PromotionItem:
                 "trial_state": trial_state,
             }
         )
+        if kind is not UNSET:
+            field_dict["kind"] = kind
         if auto_apply is not UNSET:
             field_dict["auto_apply"] = auto_apply
         if requires_line is not UNSET:
@@ -131,7 +144,12 @@ class PromotionItem:
         d = dict(src_dict)
         key = d.pop("key")
 
-        code = d.pop("code")
+        def _parse_code(data: object) -> None | str:
+            if data is None:
+                return data
+            return cast(None | str, data)
+
+        code = _parse_code(d.pop("code"))
 
         headline = d.pop("headline")
 
@@ -148,6 +166,13 @@ class PromotionItem:
         eligible_products = cast(list[str], d.pop("eligible_products"))
 
         trial_state = PromotionItemTrialState(d.pop("trial_state"))
+
+        _kind = d.pop("kind", UNSET)
+        kind: PromotionItemKind | Unset
+        if isinstance(_kind, Unset):
+            kind = UNSET
+        else:
+            kind = PromotionItemKind(_kind)
 
         auto_apply = d.pop("auto_apply", UNSET)
 
@@ -197,6 +222,7 @@ class PromotionItem:
             benefit=benefit,
             eligible_products=eligible_products,
             trial_state=trial_state,
+            kind=kind,
             auto_apply=auto_apply,
             requires_line=requires_line,
             requires_app=requires_app,

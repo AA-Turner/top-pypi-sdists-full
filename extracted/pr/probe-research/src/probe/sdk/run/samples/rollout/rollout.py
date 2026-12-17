@@ -5,6 +5,7 @@ rollout. Why: DESIGN.md "Rollout capture"."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import json
 import os
@@ -184,6 +185,31 @@ class RolloutCapture:
             self._record_failure("attach_file", exc)
             return None
 
+    def attach_media(self, name: str, media: Any, *, role: str, step: int | None = None) -> Attachment | None:
+        """Upload ``media`` (a `probe.Audio` / `probe.Image`, or a file path) as one of this rollout's outputs, named
+        ``name`` plus the media's extension, at ``step``; its meta (sample rate, caption, words) rides the file. None
+        when it could not be taken (warned once)."""
+        from ...media import Media
+
+        temp: str | None = None
+        try:
+            if not isinstance(media, Media):  # a file path: uploaded as is, at the same step
+                source = os.fspath(media)
+                return self._attach(f"{name}{Path(source).suffix}", source, role=role, is_log=False, step=step)
+            path, is_temp = media.to_file()
+            temp = path if is_temp else None
+            attachment = self._attach(f"{name}.{media.ext}", path, role=role, is_log=False, temp_path=temp,
+                                      meta=media.get_meta(), step=step)  # fmt: skip
+            temp = None  # the attachment deletes it once uploaded
+            return attachment
+        except Exception as exc:  # noqa: BLE001 -- fail open: an attach never fails the rollout
+            self._record_failure("attach_media", exc)
+            return None
+        finally:
+            if temp is not None:
+                with contextlib.suppress(OSError):
+                    Path(temp).unlink(missing_ok=True)
+
     def attach_text(self, name: str, text: str, *, role: str, as_log: bool = False) -> Attachment | None:
         """`attach_file` for text in hand (a test run's output, a diff): written to a temp file, uploaded, deleted."""
         temp: str | None = None
@@ -325,7 +351,8 @@ class RolloutCapture:
             safe = f"{safe[:MAX_NAME_SEGMENT - 13]}~{digest}"
         return f"samples/e{self.epoch}/{safe}"
 
-    def _attach(self, name: str, path: str, *, role: str, is_log: bool, temp_path: str | None = None) -> Attachment:
+    def _attach(self, name: str, path: str, *, role: str, is_log: bool, temp_path: str | None = None,
+                meta: dict | None = None, step: int | None = None) -> Attachment:  # fmt: skip
         # Checked and the upload queued under ONE hold of the lock: an export between them would miss this file without
         # counting it. The span is SENT after the lock (a low-disk send does network I/O); the upload waits for it.
         should_send_span = False
@@ -339,7 +366,8 @@ class RolloutCapture:
                     if not self._is_span_open:
                         self._is_span_open = should_send_span = True
                         self._span_started_at = _get_now()
-                    attachment = Attachment(name=str(name), role=str(role), is_log=bool(is_log), temp_path=temp_path)
+                    attachment = Attachment(name=str(name), role=str(role), is_log=bool(is_log), temp_path=temp_path,
+                                            meta=dict(meta or {}), step=step)  # fmt: skip
                     segment = _SAFE.sub("_", str(name))[:MAX_NAME_SEGMENT]
                     segment = "file" if segment in ("", ".", "..") else segment  # never an empty or dot path segment
                     published = f"{self._get_span_key()}/{segment}"
@@ -374,7 +402,8 @@ class RolloutCapture:
 
             with raise_to_caller("a rollout's file"):  # a raise hands the file to the outbox (`_settle_upload`)
                 row = self._run.log_artifact(published, sync=True, path=path, kind="file", span_id=self.span_id,
-                                             strict=False, meta=self._get_file_meta(attachment))  # fmt: skip
+                                             strict=False, meta=self._get_file_meta(attachment),
+                                             step_index=attachment.step)  # fmt: skip
             is_answered = True
             return row
         finally:
@@ -412,7 +441,7 @@ class RolloutCapture:
                 queued = journal.append_upload(
                     anchor="run", anchor_id=str(self._run.id), run_ref=str(self._run.id), name=published, src_path=path,
                     inline_hash=True, kind=kind_to_send("file"), span_id=self.span_id,
-                    meta=self._get_file_meta(attachment))  # fmt: skip
+                    meta=self._get_file_meta(attachment), step_index=attachment.step)  # fmt: skip
         except Exception as exc:  # noqa: BLE001 -- fail open: the file stays, counted below
             self._record_failure("upload_queue", exc)  # not "attach_": the wait already counted it failed
         if not queued.get("op_id"):
@@ -425,8 +454,8 @@ class RolloutCapture:
         return bool(queued.get("staged"))
 
     def _get_file_meta(self, attachment: Attachment) -> dict:
-        return {"sample_file": {"attempt_key": self.attempt_key, "epoch": self.epoch, "role": attachment.role,
-                                "path": attachment.name}}
+        return {**attachment.meta, "sample_file": {"attempt_key": self.attempt_key, "epoch": self.epoch,
+                                                   "role": attachment.role, "path": attachment.name}}
 
     def _send_span(self) -> None:
         """This capture's one write of the rollout's `environment` span, on its first attach (a rollout attaching

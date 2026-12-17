@@ -17,6 +17,9 @@ from ply import lex
 from lesscpy.lib import css, dom, reserved
 
 
+_CSS_COMMENT = r"/\*(?:.|\n|\r)*?\*/"
+
+
 class LessLexer:
     states = (
         ("parn", "inclusive"),
@@ -91,6 +94,7 @@ class LessLexer:
         "t_not",
         "t_only",
         "&",
+        "*",
     }
     significant_ws.update(reserved.tokens.values())
 
@@ -131,7 +135,7 @@ class LessLexer:
         return t
 
     def t_css_number(self, t):
-        r"-?(\d*\.\d+|\d+)(s|%|in|ex|[ecm]m|p[txc]|deg|g?rad|ms?|k?hz|dpi|dpcm|dppx)?"
+        r"-?(\d*\.\d+|\d+)(s|%|in|ex|[ecm]m|p[txc]|v[hw]|deg|g?rad|ms?|k?hz|dpi|dpcm|dppx)?"
         return t
 
     def t_css_ident(self, t):
@@ -340,8 +344,14 @@ class LessLexer:
         r"[\n\r]+"
         t.lexer.lineno += t.value.count("\n")
 
+        # A newline after a universal selector can be a descendant combinator.
+        if self.last and self.last.type == "*":
+            t.type = "t_ws"
+            t.value = " "
+            return t
+
+    @lex.TOKEN(_CSS_COMMENT)
     def t_css_comment(self, t):
-        r"(/\*(.|\n|\r)*?\*/)"
         t.lexer.lineno += t.value.count("\n")
 
     def t_less_comment(self, t):
@@ -369,6 +379,7 @@ class LessLexer:
 
     def t_parn_t_pclose(self, t):
         r"\)"
+        t.followed_by_whitespace = t.lexer.lexdata[t.lexpos + 1:t.lexpos + 2].isspace()
         t.lexer.pop_state()
         return t
 
@@ -391,6 +402,12 @@ class LessLexer:
 
     def t_t_tilde(self, t):
         r"~"
+        return t
+
+    @lex.TOKEN(_CSS_COMMENT + r"[ \t\f\v\r\n]*")
+    def t_escapequotes_escapeapostrophe_css_string(self, t):
+        # Keep whitespace after the literal comment in the same string token.
+        t.lexer.lineno += t.value.count("\n")
         return t
 
     def t_escapequotes_less_variable(self, t):

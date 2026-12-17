@@ -30,9 +30,18 @@ __all__ = (
     "BounceTypeType",
     "BulkEmailStatusType",
     "ConfigurationSetFilterKeyType",
+    "ContactAttributeBooleanOperatorType",
+    "ContactAttributeDateOperatorType",
+    "ContactAttributeExistenceOperatorType",
+    "ContactAttributeLogicalOperatorType",
+    "ContactAttributeNumberOperatorType",
+    "ContactAttributeStringOperatorType",
+    "ContactAttributeTypeType",
+    "ContactAttributesSchemaStatusType",
     "ContactLanguageType",
     "ContactListImportActionType",
     "DataFormatType",
+    "DefaultContactSubscriptionStatusType",
     "DeliverabilityDashboardAccountStatusType",
     "DeliverabilityTestStatusType",
     "DeliveryEventTypeType",
@@ -40,11 +49,17 @@ __all__ = (
     "DkimSigningAttributesOriginType",
     "DkimSigningKeyLengthType",
     "DkimStatusType",
+    "DnsSetupRecordsOutcomeType",
+    "DnsSetupSkipReasonType",
     "EmailAddressInsightsConfidenceVerdictType",
+    "EmailAddressValidationConfidenceVerdictThresholdType",
     "EngagementEventTypeType",
     "EventTypeType",
     "ExportSourceTypeType",
     "FeatureStatusType",
+    "HealthStatusReasonType",
+    "HealthStatusType",
+    "HealthVitalNameType",
     "HttpsPolicyType",
     "IdentityCertificateStatusType",
     "IdentityFilterKeyType",
@@ -53,6 +68,7 @@ __all__ = (
     "JobStatusType",
     "ListEmailIdentityCertificatesPaginatorName",
     "ListMultiRegionEndpointsPaginatorName",
+    "ListRecommendationEventsPaginatorName",
     "ListRecommendationsFilterKeyType",
     "ListReputationEntitiesPaginatorName",
     "ListResourceTenantsPaginatorName",
@@ -69,6 +85,12 @@ __all__ = (
     "PaginatorName",
     "PricingPlanType",
     "QueryErrorCodeType",
+    "RecommendationActionModeType",
+    "RecommendationActionReversibilityType",
+    "RecommendationActionStatusType",
+    "RecommendationActionTypeType",
+    "RecommendationDecisionType",
+    "RecommendationEventTypeType",
     "RecommendationImpactType",
     "RecommendationStatusType",
     "RecommendationTypeType",
@@ -84,6 +106,7 @@ __all__ = (
     "ServiceName",
     "SharedPoolDeliveryModeType",
     "SignatureFormatType",
+    "SortOrderType",
     "StatusType",
     "SubscriptionStatusType",
     "SuppressionConfidenceVerdictThresholdType",
@@ -119,9 +142,25 @@ BulkEmailStatusType = Literal[
     "TRANSIENT_FAILURE",
 ]
 ConfigurationSetFilterKeyType = Literal["CONFIGURATION_SET_NAME_CONTAINS"]
+ContactAttributeBooleanOperatorType = Literal["IS_FALSE", "IS_TRUE"]
+ContactAttributeDateOperatorType = Literal["AFTER", "BEFORE"]
+ContactAttributeExistenceOperatorType = Literal["EXISTS", "NOT_EXISTS"]
+ContactAttributeLogicalOperatorType = Literal["AND", "OR"]
+ContactAttributeNumberOperatorType = Literal[
+    "EQUALS",
+    "GREATER_THAN",
+    "GREATER_THAN_OR_EQUAL",
+    "LESS_THAN",
+    "LESS_THAN_OR_EQUAL",
+    "NOT_EQUALS",
+]
+ContactAttributeStringOperatorType = Literal["CONTAINS", "EQUALS", "NOT_CONTAINS", "NOT_EQUALS"]
+ContactAttributeTypeType = Literal["BOOLEAN", "DATE", "NUMBER", "STRING"]
+ContactAttributesSchemaStatusType = Literal["ACTIVE", "PENDING"]
 ContactLanguageType = Literal["EN", "JA"]
 ContactListImportActionType = Literal["DELETE", "PUT"]
 DataFormatType = Literal["CSV", "JSON"]
+DefaultContactSubscriptionStatusType = Literal["INHERIT", "OPT_OUT"]
 DeliverabilityDashboardAccountStatusType = Literal["ACTIVE", "DISABLED", "PENDING_EXPIRATION"]
 DeliverabilityTestStatusType = Literal["COMPLETED", "IN_PROGRESS"]
 DeliveryEventTypeType = Literal[
@@ -163,7 +202,10 @@ DkimSigningAttributesOriginType = Literal[
 ]
 DkimSigningKeyLengthType = Literal["RSA_1024_BIT", "RSA_2048_BIT"]
 DkimStatusType = Literal["FAILED", "NOT_STARTED", "PENDING", "SUCCESS", "TEMPORARY_FAILURE"]
+DnsSetupRecordsOutcomeType = Literal["INCLUDED", "SKIPPED"]
+DnsSetupSkipReasonType = Literal["CONFLICT", "EXISTING_RECORD", "EXTERNAL_KEY", "NOT_CONFIGURED"]
 EmailAddressInsightsConfidenceVerdictType = Literal["HIGH", "LOW", "MEDIUM"]
+EmailAddressValidationConfidenceVerdictThresholdType = Literal["HIGH", "MANAGED", "MEDIUM"]
 EngagementEventTypeType = Literal["CLICK", "OPEN"]
 EventTypeType = Literal[
     "BOUNCE",
@@ -179,6 +221,9 @@ EventTypeType = Literal[
 ]
 ExportSourceTypeType = Literal["MESSAGE_INSIGHTS", "METRICS_DATA"]
 FeatureStatusType = Literal["DISABLED", "ENABLED"]
+HealthStatusReasonType = Literal["NOT_APPLICABLE", "PENDING", "PROBATION", "SHUTDOWN", "STALE"]
+HealthStatusType = Literal["DISABLED", "HEALTHY", "INFO", "INSUFFICIENT_DATA", "WARNING"]
+HealthVitalNameType = Literal["DELIVERY", "ENGAGEMENT", "READINESS"]
 HttpsPolicyType = Literal["OPTIONAL", "REQUIRE", "REQUIRE_OPEN_ONLY"]
 IdentityCertificateStatusType = Literal[
     "ACTIVE", "DEPROVISIONING", "FAILED", "INACTIVE", "PROVISIONING"
@@ -189,7 +234,8 @@ ImportDestinationTypeType = Literal["CONTACT_LIST", "SUPPRESSION_LIST"]
 JobStatusType = Literal["CANCELLED", "COMPLETED", "CREATED", "FAILED", "PROCESSING"]
 ListEmailIdentityCertificatesPaginatorName = Literal["list_email_identity_certificates"]
 ListMultiRegionEndpointsPaginatorName = Literal["list_multi_region_endpoints"]
-ListRecommendationsFilterKeyType = Literal["IMPACT", "RESOURCE_ARN", "STATUS", "TYPE"]
+ListRecommendationEventsPaginatorName = Literal["list_recommendation_events"]
+ListRecommendationsFilterKeyType = Literal["IMPACT", "RESOURCE_ARN", "STATUS", "TYPE", "VITAL"]
 ListReputationEntitiesPaginatorName = Literal["list_reputation_entities"]
 ListResourceTenantsPaginatorName = Literal["list_resource_tenants"]
 ListTenantResourcesFilterKeyType = Literal["RESOURCE_TYPE"]
@@ -215,8 +261,16 @@ MetricType = Literal[
 ]
 PricingPlanType = Literal["ENTERPRISE", "ESSENTIALS", "NONE", "PRO"]
 QueryErrorCodeType = Literal["ACCESS_DENIED", "INTERNAL_FAILURE"]
-RecommendationImpactType = Literal["HIGH", "LOW"]
-RecommendationStatusType = Literal["FIXED", "OPEN"]
+RecommendationActionModeType = Literal["AUTO", "MANUAL"]
+RecommendationActionReversibilityType = Literal["NOT_REVERSIBLE", "REVERSIBLE"]
+RecommendationActionStatusType = Literal["FAILED", "IN_PROGRESS", "PENDING", "SUCCESS"]
+RecommendationActionTypeType = Literal["CUSTOMER_MANAGED", "SES_MANAGED"]
+RecommendationDecisionType = Literal["ACCEPTED", "REJECTED", "REVERTED"]
+RecommendationEventTypeType = Literal["ACTION", "EVIDENCE", "OUTCOME"]
+RecommendationImpactType = Literal["CRITICAL", "HIGH", "LOW", "MEDIUM", "NONE"]
+RecommendationStatusType = Literal[
+    "ACCEPTED", "FIXED", "MONITORING", "OPEN", "PENDING_REVIEW", "REJECTED", "REVERTED"
+]
 RecommendationTypeType = Literal[
     "BIMI", "BOUNCE", "COMPLAINT", "DKIM", "DMARC", "FEEDBACK_3P", "IP_LISTING", "SPF"
 ]
@@ -230,6 +284,7 @@ ScalingModeType = Literal["MANAGED", "STANDARD"]
 SendingStatusType = Literal["DISABLED", "ENABLED", "REINSTATED"]
 SharedPoolDeliveryModeType = Literal["ACCOUNT", "GLOBAL", "REGIONAL"]
 SignatureFormatType = Literal["DETACHED"]
+SortOrderType = Literal["ASCENDING", "DESCENDING"]
 StatusType = Literal["CREATING", "DELETING", "FAILED", "READY"]
 SubscriptionStatusType = Literal["OPT_IN", "OPT_OUT"]
 SuppressionConfidenceVerdictThresholdType = Literal["HIGH", "MANAGED", "MEDIUM"]
@@ -343,6 +398,8 @@ ServiceName = Literal[
     "cloudtrail-data",
     "cloudwatch",
     "cloudwatchomni",
+    "coda",
+    "coda-access",
     "codeartifact",
     "codebuild",
     "codecatalyst",
@@ -716,6 +773,7 @@ ResourceServiceName = Literal[
 PaginatorName = Literal[
     "list_email_identity_certificates",
     "list_multi_region_endpoints",
+    "list_recommendation_events",
     "list_reputation_entities",
     "list_resource_tenants",
     "list_tenant_resources",

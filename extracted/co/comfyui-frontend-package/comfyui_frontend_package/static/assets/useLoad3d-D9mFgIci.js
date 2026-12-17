@@ -1,0 +1,1 @@
+export{t as getLoad3dOutputCache,n as getLoad3dSceneRevision,r as isLoad3dSceneDirty,i as markLoad3dSceneDirty,a as nodeToLoad3dMap,o as onLoad3dReady,s as setLoad3dOutputCache,c as useLoad3d,l as waitForLoad3d}from"./useLoad3d-DynTBO14.js";

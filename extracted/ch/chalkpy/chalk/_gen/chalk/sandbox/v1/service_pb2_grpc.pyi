@@ -36,6 +36,10 @@ from chalk._gen.chalk.sandbox.v1.service_pb2 import (
     ListImageFacetsResponse,
     ListSandboxesRequest,
     ListSandboxesResponse,
+    PublishImageTagsRequest,
+    PublishImageTagsResponse,
+    RemoveImageTagsRequest,
+    RemoveImageTagsResponse,
     StreamCustomImageBuildUpdatesRequest,
     StreamCustomImageBuildUpdatesResponse,
     TerminateSandboxRequest,
@@ -160,6 +164,18 @@ class CustomImageServiceStub:
     """StreamCustomImageBuildUpdates streams build status updates for a given build ID
     by polling the underlying Argo workflow until it reaches a terminal state.
     """
+    PublishImageTags: UnaryUnaryMultiCallable[
+        PublishImageTagsRequest,
+        PublishImageTagsResponse,
+    ]
+    """PublishImageTags assigns references atomically to a built image. Publishing an
+    existing reference moves only that reference; other names are unchanged.
+    """
+    RemoveImageTags: UnaryUnaryMultiCallable[
+        RemoveImageTagsRequest,
+        RemoveImageTagsResponse,
+    ]
+    """RemoveImageTags atomically removes selected associations, retaining images."""
     ListCustomImageBuilds: UnaryUnaryMultiCallable[
         ListCustomImageBuildsRequest,
         ListCustomImageBuildsResponse,
@@ -247,6 +263,22 @@ class CustomImageServiceServicer(metaclass=ABCMeta):
         """StreamCustomImageBuildUpdates streams build status updates for a given build ID
         by polling the underlying Argo workflow until it reaches a terminal state.
         """
+    @abstractmethod
+    def PublishImageTags(
+        self,
+        request: PublishImageTagsRequest,
+        context: ServicerContext,
+    ) -> PublishImageTagsResponse:
+        """PublishImageTags assigns references atomically to a built image. Publishing an
+        existing reference moves only that reference; other names are unchanged.
+        """
+    @abstractmethod
+    def RemoveImageTags(
+        self,
+        request: RemoveImageTagsRequest,
+        context: ServicerContext,
+    ) -> RemoveImageTagsResponse:
+        """RemoveImageTags atomically removes selected associations, retaining images."""
     @abstractmethod
     def ListCustomImageBuilds(
         self,

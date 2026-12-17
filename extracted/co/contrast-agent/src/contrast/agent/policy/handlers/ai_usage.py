@@ -184,6 +184,12 @@ def google_genai_log_event_builder(
             body = args.get("body")
             if isinstance(body, dict):
                 model = body.get("model")
+        # The Decisions API (google-genai v3.2.0+) is a (*args, **kwargs) passthrough
+        # to the generated client, so its arguments are bound under `kwargs`.
+        if model is None:
+            kwargs = args.get("kwargs")
+            if isinstance(kwargs, dict):
+                model = kwargs.get("model")
 
         # Get API URL from config if present, otherwise from client
         api_url = None

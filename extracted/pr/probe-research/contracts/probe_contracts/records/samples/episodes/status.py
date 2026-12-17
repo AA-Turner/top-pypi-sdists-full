@@ -48,8 +48,13 @@ STATUS_OF_STATE = {
 _EPISODE_ORDER = (EpisodeState.RUNNING, EpisodeState.QUEUED, EpisodeState.SCORING, EpisodeState.CANCELLED,
                   EpisodeState.TIMED_OUT, EpisodeState.ERROR, EpisodeState.CUT_OFF, EpisodeState.COMPLETED, EpisodeState.UNKNOWN)  # fmt: skip
 _LIVE_PHASES = {AttemptPhase.QUEUED: EpisodeState.QUEUED, AttemptPhase.SCORING: EpisodeState.SCORING}
+#: `dropped`: the producer dropped the try (a Miles sibling, a TRL or SkyRL drop), finished and never trained on, as a
+#: sample dropped for no fault reads (D33).
 _ENDED_OUTCOMES = {AttemptOutcome.CANCELED: EpisodeState.CANCELLED, AttemptOutcome.ABORTED: EpisodeState.CANCELLED,
-                   AttemptOutcome.ERROR: EpisodeState.ERROR}  # fmt: skip
+                   AttemptOutcome.ERROR: EpisodeState.ERROR, AttemptOutcome.DROPPED: EpisodeState.COMPLETED}  # fmt: skip
+#: The endings an attempt's end part can name that settle its `ended` sample; with any other it still scores. An
+#: unplaced try one settles is closed (`make_open_start`).
+SETTLING_ENDINGS = frozenset(_ENDED_OUTCOMES)
 _ERROR_STATES = {SampleErrorReason.CANCELED: EpisodeState.CANCELLED, SampleErrorReason.TIMEOUT: EpisodeState.TIMED_OUT,
                  SampleErrorReason.GROUP_HAS_ABORTED: EpisodeState.CANCELLED}  # fmt: skip
 _DROP_STATES = {DropReason.ABORTED: EpisodeState.CANCELLED, DropReason.ERROR: EpisodeState.ERROR,

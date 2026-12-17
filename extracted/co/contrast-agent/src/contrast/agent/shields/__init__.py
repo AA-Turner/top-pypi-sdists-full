@@ -1,6 +1,7 @@
 # Copyright © 2026 Contrast Security, Inc.
 # See https://www.contrastsecurity.com/enduser-terms-0317a for more details.
 import inspect
+import json
 import operator
 import sys
 import threading
@@ -30,7 +31,7 @@ from contrast.agent.sys_monitoring import CONTRAST_TOOL_ID
 from contrast.reporting import fireball
 from contrast.utils.configuration_utils import str_to_enum
 from contrast.utils.decorators import fail_loudly, fail_quietly
-from contrast.utils.stack_trace_utils import build_stack
+from contrast.utils.stack_trace_utils import StackSummary, build_stack
 from contrast_vendor import structlog as logging
 from contrast_vendor.wrapt import register_post_import_hook
 
@@ -49,15 +50,76 @@ class Mode(Enum):
 str_to_mode = str_to_enum(Mode)
 
 
+class MethodStatus(Enum):
+    """
+    The most a scope method's policy supports, regardless of the configured mode.
+    """
+
+    OFF = auto()
+    """A disabled or deleted shield. The method isn't instrumented."""
+    LEARN = auto()
+    """Incomplete policy. Every capability used in scope is reported as monitored."""
+    EXPOSE = auto()
+    """Complete policy that only reports entering the scope."""
+    ENFORCE = auto()
+    """Complete policy that reports, and in block mode blocks, denied capabilities."""
+
+
+def str_to_method_status(value: object) -> MethodStatus:
+    """
+    Parse a scope method's method_status. Raises ValueError if it's missing or unknown,
+    since guessing could block capabilities the policy doesn't support blocking.
+    """
+    if isinstance(value, str) and value in MethodStatus.__members__:
+        return MethodStatus[value]
+    raise ValueError(f"Invalid CVE shield method_status: {value!r}")
+
+
+@dataclass(frozen=True)
+class Policy:
+    """
+    What a rule does at one scope location: its method status and the permissions it
+    denies there.
+    """
+
+    status: MethodStatus
+    denied: frozenset[str] = frozenset()
+
+    def result(self, rule: "Rule", permission: str) -> str | None:
+        """
+        Return the cve.shield.result for a permission used at this location, or None
+        if it isn't reported.
+        """
+        match self.status:
+            case MethodStatus.LEARN:
+                # The backend is learning which capabilities are expected before it
+                # completes the policy, so report everything and never block.
+                return "monitored"
+            case MethodStatus.ENFORCE if permission in self.denied:
+                # Like the Java agent, max_supported_behavior is only reported. The
+                # method status already says whether this location can block.
+                return "blocked" if rule.mode == Mode.BLOCK else "exploited"
+        return None
+
+
+_RESULT_RANKS = {"monitored": 1, "exploited": 2, "blocked": 3}
+
+
 @dataclass(frozen=True)
 class RuleLocation:
     """
-    A vulnerable function location and the permissions denied while executing inside it.
+    A vulnerable function location, its method status, and the permissions denied while
+    executing inside it.
     """
 
     module: str
     attribute: str
     denied: frozenset[str] = frozenset()
+    method_status: MethodStatus = field(kw_only=True)
+
+    @property
+    def policy(self) -> Policy:
+        return Policy(self.method_status, self.denied)
 
 
 @dataclass(frozen=True, eq=False)
@@ -129,13 +191,35 @@ def _rule_from_definition(
 ) -> Rule | None:
     """
     Return the rule for a definition and the library it applies to, or None if the
-    definition removes the rule or turns it off.
+    definition removes the rule or turns it off. Scope methods with status OFF are
+    skipped.
+
+    Raises ValueError if the definition is invalid, e.g. its max_supported_behavior or
+    a scope method's method_status is missing or unknown.
     """
+    # Validate first, so an invalid definition is rejected rather than treated as a
+    # removal. Like the Java agent, max_supported_behavior is required.
+    if (
+        max_supported_behavior := str_to_mode(definition.get("max_supported_behavior"))
+    ) is None:
+        raise ValueError("Missing CVE shield max_supported_behavior")
+    statuses = [
+        str_to_method_status(scope_method.get("method_status"))
+        for scope_method in definition["scope_methods"]
+    ]
     if _is_removal(definition) or str_to_mode(definition["mode"]) == Mode.OFF:
         return None
     locations = tuple(
-        RuleLocation(module, attribute, frozenset(scope_method["denied"]))
-        for scope_method in definition["scope_methods"]
+        RuleLocation(
+            module,
+            attribute,
+            frozenset(scope_method["denied"]),
+            method_status=status,
+        )
+        for scope_method, status in zip(
+            definition["scope_methods"], statuses, strict=True
+        )
+        if status != MethodStatus.OFF
         for module, attribute in _parse_methods(scope_method["method"])
     )
     if not locations:
@@ -146,10 +230,7 @@ def _rule_from_definition(
         library_version=library.version,
         library_hash=library.hash,
         locations=locations,
-        # Without a max supported behavior, never block.
-        max_supported_behavior=(
-            str_to_mode(definition.get("max_supported_behavior")) or Mode.MONITOR
-        ),
+        max_supported_behavior=max_supported_behavior,
         mode=str_to_mode(definition["mode"]),
     )
 
@@ -174,28 +255,90 @@ def _parse_methods(methods: list[dict[str, str]]) -> list[tuple[str, str]]:
 
 
 def _is_removal(definition: ShieldDefinition) -> bool:
-    return (
-        not definition["scope_methods"]
-        or str_to_mode(definition.get("max_supported_behavior")) == Mode.OFF
-    )
+    return not definition["scope_methods"]
 
 
-class Scope(dict[Rule, list[tuple[CodeType, frozenset[str]]]]):
+class Scope(dict[Rule, list[tuple[CodeType, Policy]]]):
     """
-    Maps each active rule to a stack of (code, denied) pairs, one per currently nested
+    Maps each active rule to a stack of (code, policy) pairs, one per currently nested
     activation of that rule, innermost last. A rule is removed once its stack is empty,
     so every rule in the scope is active.
 
-    The union of every entry's denied set is what's actually denied while inside the
-    innermost location, since an outer location's denial still applies while nested
-    inside another location for the same rule. The innermost entry's code object is
-    used to attribute permission (exploited) events to the function we're executing in.
+    A scope belongs to the thread that created it, and is ignored on every other thread
+    (see `_current_scope`). SHIELD_SCOPE is a contextvar, and a copied context shares the
+    same mutable scope object. Libraries commonly run a copy of the caller's context in
+    a worker thread (e.g. anyio.to_thread.run_sync, which FastAPI uses for every sync
+    endpoint and dependency, or asgiref's sync_to_async), so without this, threads would
+    mutate a shared scope concurrently and leak rules into each other's calls.
+
+    Every entry's policy applies while inside the innermost location, since an outer
+    location's policy still applies while nested inside another location for the same
+    rule. A permission event is attributed to the innermost entry whose policy gives
+    the strongest result.
     """
+
+    __slots__ = ("owner", "parent")
+
+    def __init__(self, parent: "Scope | None" = None) -> None:
+        super().__init__()
+        self.owner = threading.get_ident()
+        """The ident of the thread that created this scope."""
+        self.parent = parent
+        """
+        The scope this one replaced in the context, if it was inherited from another
+        thread. Some libraries copy a worker's context back into the caller when the
+        worker finishes (asgiref's async_to_sync and sync_to_async both do this), which
+        would otherwise overwrite the caller's still-active scope with this one. The
+        caller finds its own scope again by following this chain (see `_current_scope`).
+        This mirrors asgiref's `_rehome` for its own `Local` storage, except that we
+        restore the caller's original scope rather than adopting the worker's.
+        """
+
+
+def _owned_ancestor(shield_scope: Scope, ident: int) -> Scope | None:
+    """
+    Return the nearest scope in `shield_scope`'s parent chain (excluding itself) that
+    is owned by thread `ident`, or None if there isn't one.
+    """
+    ancestor = shield_scope.parent
+    while ancestor is not None:
+        if ancestor.owner == ident:
+            return ancestor
+        ancestor = ancestor.parent
+    return None
+
+
+def _current_scope() -> Scope | None:
+    """
+    Return the shield scope for the current thread, or None if there isn't one. A scope
+    inherited from another thread through a copied context doesn't count, but if that
+    scope was created to replace one owned by this thread, the context has made a round
+    trip back to us, so the original scope is restored and returned.
+    """
+    shield_scope = SHIELD_SCOPE.get()
+    if shield_scope is None:
+        return None
+    ident = threading.get_ident()
+    if shield_scope.owner == ident:
+        return shield_scope
+    return _owned_ancestor(shield_scope, ident)
+
+
+def _current_or_new_scope() -> Scope:
+    """
+    Return the shield scope for the current thread, creating and setting a new one if
+    there isn't one yet. A new scope remembers any scope it replaces, so the thread
+    that owns that one can recover it (see `Scope.parent`).
+    """
+    if (shield_scope := _current_scope()) is None:
+        shield_scope = Scope(parent=SHIELD_SCOPE.get())
+        SHIELD_SCOPE.set(shield_scope)
+    return shield_scope
 
 
 def active_rules() -> list[Rule]:
     """Return a list of currently active rules in the shield scope."""
-    shield_scope = SHIELD_SCOPE.get()
+    shield_scope = _current_scope()
     if shield_scope is None:
         return []
     return list(shield_scope)
@@ -266,12 +409,12 @@ class CVECodeInstrument:
     Mapping from sys.monitoring event type to our currently registered callback
     """
 
-    rule_registry: dict[CodeType, dict[Rule, frozenset[str]]] = field(
+    rule_registry: dict[CodeType, dict[Rule, Policy]] = field(
         default_factory=dict, init=False, repr=False
     )
     """
-    Mapping from each instrumented code object to its rules, each with the permissions
-    denied at that location. Copied into the Scope when a rule activates.
+    Mapping from each instrumented code object to its rules, each with its policy at
+    that location. Copied into the Scope when a rule activates.
     """
 
     rules: dict[tuple[str, str], Rule] = field(
@@ -381,7 +524,7 @@ class CVECodeInstrument:
         self,
         code: CodeType,
         rules: list[Rule],
-        denied: dict[Rule, frozenset[str]],
+        policies: dict[Rule, Policy],
     ) -> None:
         """
         Instrument the given code object as a CVE function for the provided rules.
@@ -391,9 +534,27 @@ class CVECodeInstrument:
         new rules into the existing set, so a code object targeted by multiple rules is
         registered with sys.monitoring exactly once.
 
-        `denied` maps each rule to the permissions denied at this location.
-        Pass an empty dict when a rule denies nothing here.
+        `policies` maps each rule to its policy at this location. A rule missing
+        from it can't be enforced or learned, so it's skipped rather than given a
+        default. The other rules are still instrumented, then a ValueError is raised
+        naming the skipped ones.
         """
+        unpolicied = [rule for rule in rules if rule not in policies]
+        if policied := [rule for rule in rules if rule in policies]:
+            self._instrument(code, policied, policies)
+        if unpolicied:
+            raise ValueError(
+                "No policy for CVE shield rule(s) "
+                f"{', '.join(rule.id for rule in unpolicied)} at {code}"
+            )
+
+    def _instrument(
+        self,
+        code: CodeType,
+        rules: list[Rule],
+        policies: dict[Rule, Policy],
+    ) -> None:
+        """Instrument the code object for rules that all have an entry in policies."""
         if not self._global_events_enabled:
             self._enable_global_events()
 
@@ -405,9 +566,7 @@ class CVECodeInstrument:
                 raise Exception(
                     f"Events {overlapping_events} are already registered on code {code}"
                 )
-            self.rule_registry[code] = {
-                rule: denied.get(rule, frozenset()) for rule in rules
-            }
+            self.rule_registry[code] = {rule: policies[rule] for rule in rules}
             sys.monitoring.set_local_events(
                 CONTRAST_TOOL_ID, code, events | _LOCAL_EVENTS
             )
@@ -415,8 +574,7 @@ class CVECodeInstrument:
             # Assign a new container rather than mutating, another thread may be
             # iterating the old one in _activate_rules or _deactivate_rules.
             self.rule_registry[code] = existing | {
-                rule: existing.get(rule, frozenset()) | denied.get(rule, frozenset())
-                for rule in rules
+                rule: policies[rule] for rule in rules
             }
 
     def _enable_global_events(self) -> None:
@@ -443,7 +601,8 @@ class CVECodeInstrument:
         library, and rules missing from the list are left alone. Definitions that don't
         match any of the libraries are ignored.
 
-        A definition that produces the same rule as the installed one is unchanged.
+        A definition that produces the same rule as the installed one is unchanged. An
+        invalid definition is rejected, leaving its installed rule (if any) unchanged.
         """
         for definition in definitions:
             library_hash = definition.get("library", {}).get("hash", "").lower()
@@ -454,7 +613,15 @@ class CVECodeInstrument:
                     library=definition.get("library"),
                 )
                 continue
-            rule = _rule_from_definition(definition, library)
+            try:
+                rule = _rule_from_definition(definition, library)
+            except ValueError as e:
+                logger.warning(
+                    "Rejecting invalid CVE shield definition",
+                    id=definition["id"],
+                    error=str(e),
+                )
+                continue
             if rule is None:
                 self.remove_rule(definition["id"], library.hash)
             elif not rule.same_as(self.rules.get(rule.key())):
@@ -470,12 +637,10 @@ class CVECodeInstrument:
         both is never left uninstrumented in between. A call that starts in that brief
         window is in scope for both rules.
         """
-        entries_by_module: dict[str, list[tuple[str, frozenset[str]]]] = defaultdict(
-            list
-        )
+        entries_by_module: dict[str, list[tuple[str, Policy]]] = defaultdict(list)
         for location in rule.locations:
             entries_by_module[location.module].append(
-                (location.attribute, location.denied)
+                (location.attribute, location.policy)
             )
 
         # An import hook for a module that's already in sys.modules runs right away,
@@ -498,7 +663,8 @@ class CVECodeInstrument:
             # deadlock with an import on another thread.
             for module_name, entries in entries_by_module.items():
                 register_post_import_hook(
-                    partial(self._instrument_module, rule, entries), module_name
+                    contrast_scope()(partial(self._instrument_module, rule, entries)),
+                    module_name,
                 )
             if old is not None:
                 _removed_rules.add(old)
@@ -506,10 +672,10 @@ class CVECodeInstrument:
 
     @fail_quietly("Failed to instrument CVE shield code on import")
     def _instrument_module(
-        self, rule: Rule, entries: list[tuple[str, frozenset[str]]], module
+        self, rule: Rule, entries: list[tuple[str, Policy]], module
     ) -> None:
         """
-        Post-import hook that instruments the code object for each (function, denied)
+        Post-import hook that instruments the code object for each (function, policy)
         entry of the rule within the module.
         """
         # Hold the lock across the check and the instrumentation so remove_rule can't
@@ -517,9 +683,9 @@ class CVECodeInstrument:
         with self._lock:
             if _is_removed(rule):
                 return
-            for function_name, denied in entries:
+            for function_name, policy in entries:
                 if (code := _resolve_code(module, function_name)) is not None:
-                    self.instrument(code, [rule], denied={rule: denied})
+                    self.instrument(code, [rule], {rule: policy})
 
     def remove_rule(self, cve_id: str, library_hash: str) -> None:
         """
@@ -573,9 +739,7 @@ class CVECodeInstrument:
         Callback for PY_START events on instrumented code. Activates the rules
         registered for the code object.
         """
-        if (shield_scope := SHIELD_SCOPE.get()) is None:
-            shield_scope = Scope()
-            SHIELD_SCOPE.set(shield_scope)
+        shield_scope = _current_or_new_scope()
 
         if rules := self.rule_registry.get(code):
             self._activate_rules(code, shield_scope, rules, is_new_call=True)
@@ -586,9 +750,7 @@ class CVECodeInstrument:
         suspension; reactivates the rules, mirroring on_py_start for the initial entry.
         A resumption continues an earlier call, so it doesn't count as a new entry.
         """
-        if (shield_scope := SHIELD_SCOPE.get()) is None:
-            shield_scope = Scope()
-            SHIELD_SCOPE.set(shield_scope)
+        shield_scope = _current_or_new_scope()
 
         if rules := self.rule_registry.get(code):
             self._activate_rules(code, shield_scope, rules, is_new_call=False)
@@ -608,10 +770,7 @@ class CVECodeInstrument:
         if (rules := self.rule_registry.get(code)) is None:
             return
 
-        if (shield_scope := SHIELD_SCOPE.get()) is None:
-            shield_scope = Scope()
-            SHIELD_SCOPE.set(shield_scope)
-
+        shield_scope = _current_or_new_scope()
         self._activate_rules(code, shield_scope, rules, is_new_call=False)
 
     @contrast_scope()
@@ -620,7 +779,7 @@ class CVECodeInstrument:
         self,
         code: CodeType,
         shield_scope: Scope,
-        rules: dict[Rule, frozenset[str]],
+        rules: dict[Rule, Policy],
         *,
         is_new_call: bool,
     ) -> None:
@@ -632,40 +791,42 @@ class CVECodeInstrument:
         call that enters a rule's scope from outside of it (i.e. not a nested or
         recursive call to a location for an already-active rule) is counted by the
         cve.entered.count metric.
+
+        The first entry into each rule is reported, and rules first entered together
+        whose entry events would be identical apart from the CVE id are reported as one
+        event (see `_consolidate`).
         """
         if is_new_call and self._entered_metric_enabled:
             self._record_entered(shield_scope, rules)
 
-        for rule, denied in rules.items():
-            shield_scope.setdefault(rule, []).append((code, denied))
+        entered_events: list[tuple[str, dict[str, str]]] = []
+        for rule, policy in rules.items():
+            shield_scope.setdefault(rule, []).append((code, policy))
             if rule not in self.seen_rules:
                 self.seen_rules.add(rule)
                 self.pending_exit_logs.add(rule)
                 logger.debug("Entered new rule", rule=rule, code=code)
-
-                self.reporter.new_log_record_event(
-                    fireball.LogRecordEvent(
-                        event_type=LogRecordEventType.CveShield,
-                        event_details={
-                            "cve.id": rule.id,
+                entered_events.append(
+                    (
+                        rule.id,
+                        {
                             "cve.shield.permission": "Entered",
                             "cve.shield.result": "monitored",
                             "cve.shield.mode": rule.mode.name.lower(),
                             "cve.shield.max_supported_behavior": rule.max_supported_behavior.name.lower(),
+                            "cve.shield.method_status": policy.status.name.lower(),
                             "cve.code.namespace": inspect.getmodule(code).__name__,
                             "cve.code.function": code.co_name,
                             "cve.library.hash": rule.library_hash,
                             "cve.library.name": rule.library_name,
                             "cve.library.version": rule.library_version,
                         },
-                        stack=build_stack(),
-                    ),
-                    trace=None,
+                    )
                 )
+        if entered_events:
+            _report_events(self.reporter, entered_events, build_stack())
 
-    def _record_entered(
-        self, shield_scope: Scope, rules: dict[Rule, frozenset[str]]
-    ) -> None:
+    def _record_entered(self, shield_scope: Scope, rules: dict[Rule, Policy]) -> None:
         if entered := [
             RecordedMetric(
                 name=CVE_ENTERED_METRIC.name,
@@ -695,7 +856,7 @@ class CVECodeInstrument:
             # these cases can be hit for PY_UNWIND (for an uninstrumented function) or
             # in an edge case where events were enabled for a function mid-call.
             (rules := self.rule_registry.get(code)) is None
-            or (shield_scope := SHIELD_SCOPE.get()) is None
+            or (shield_scope := _current_scope()) is None
         ):
             return
 
@@ -704,7 +865,7 @@ class CVECodeInstrument:
     @contrast_scope()
     @fail_quietly()
     def _deactivate_rules(
-        self, code: CodeType, shield_scope: Scope, rules: dict[Rule, frozenset[str]]
+        self, code: CodeType, shield_scope: Scope, rules: dict[Rule, Policy]
     ):
         for rule in rules:
             if not (stack := shield_scope.get(rule)):
@@ -797,23 +958,27 @@ class PermissionReporter:
         self, permission: str, dangerous_namespace: str, dangerous_function: str
     ) -> None:
         """
-        Emit a permission (capability) event for each active rule that denies this
-        permission at any of the (possibly nested) locations currently active for it,
-        unless it's rate limited. Nested locations for the same rule are all still "in
-        scope", so a permission denied by an outer location remains denied while
-        executing inside an inner one, even if the inner location doesn't deny it
-        itself. The reported result is `monitored`, `exploited` or `blocked`
-        depending on the rule's mode and `max_supported_behavior`.
+        Emit a permission (capability) event for each active rule whose policy at any
+        of the (possibly nested) locations currently active for it reports this
+        permission, unless it's rate limited. Nested locations for the same rule are all
+        still "in scope", so a permission denied by an outer location remains denied
+        while executing inside an inner one, even if the inner location doesn't deny it
+        itself. The strongest result of those policies is reported (see
+        `Policy.result`), so a LEARN location reports every permission as `monitored`,
+        an EXPOSE location reports none, and an ENFORCE location reports a denied
+        permission as `exploited` or `blocked` depending on the rule's mode.
 
         Events are rate limited per (rule, permission). Denied permissions (exploited
         or blocked) always increment their metric, whether or not the event is rate
-        limited.
+        limited. Metrics are always recorded per rule, but rules whose events would be
+        identical apart from the CVE id are reported as one event (see `_consolidate`).
         """
-        if not (shield_scope := SHIELD_SCOPE.get()):
+        if not (shield_scope := _current_scope()):
             return
 
         blocked_rules = []
         metrics: list[RecordedMetric] = []
+        events: list[tuple[str, dict[str, str]]] = []
 
         # Copy the items, since a removed rule is popped from the scope as we go.
         for rule, stack in list(shield_scope.items()):
@@ -822,22 +987,9 @@ class PermissionReporter:
                 # exit here for possible performance improvement in long-running cases.
                 shield_scope.pop(rule, None)
                 continue
-            match (rule.mode, rule.max_supported_behavior):
-                case (_, Mode.MONITOR):
-                    result = "monitored"
-                case (Mode.MONITOR, Mode.BLOCK):
-                    result = "exploited"
-                case (Mode.BLOCK, Mode.BLOCK):
-                    result = "blocked"
-                case _:
-                    raise ValueError(
-                        f"Unexpected rule modes: {rule.mode} (max: {rule.max_supported_behavior})"
-                    )
-            denied = frozenset.union(*(entry_denied for _, entry_denied in stack))
-            # always report permissions when in monitor mode. The backend is trying to learn
-            # what capabilities are "normal/expected/baseline" before creating a denylist.
-            if result != "monitored" and permission not in denied:
+            if (decision := _decide(rule, stack, permission)) is None:
                 continue
+            result, caller, method_status = decision
             if result == "blocked":
                 blocked_rules.append(rule)
             if (metric := self._metrics.get(result)) is not None:
@@ -855,7 +1007,6 @@ class PermissionReporter:
             if not self.rate_limiter.allow(rule, permission):
                 continue
 
-            caller = stack[-1][0]
             module = inspect.getmodule(caller)
             namespace = module.__name__ if module is not None else ""
             function = caller.co_name
@@ -866,15 +1017,15 @@ class PermissionReporter:
                 permission=permission,
                 dangerous_function=f"{dangerous_namespace}.{dangerous_function}",
             )
-            self.reporter.new_log_record_event(
-                fireball.LogRecordEvent(
-                    event_type=LogRecordEventType.CveShield,
-                    event_details={
-                        "cve.id": rule.id,
+            events.append(
+                (
+                    rule.id,
+                    {
                         "cve.shield.permission": permission,
                         "cve.shield.result": result,
                         "cve.shield.mode": rule.mode.name.lower(),
                         "cve.shield.max_supported_behavior": rule.max_supported_behavior.name.lower(),
+                        "cve.shield.method_status": method_status.name.lower(),
                         "cve.code.namespace": namespace,
                         "cve.code.function": function,
                         "cve.code.dangerous.namespace": dangerous_namespace,
@@ -883,14 +1034,73 @@ class PermissionReporter:
                         "cve.library.version": rule.library_version,
                         "cve.library.hash": rule.library_hash,
                     },
-                    stack=build_stack(),
-                ),
-                trace=None,
+                )
             )
+        if events:
+            _report_events(self.reporter, events, build_stack())
         if metrics:
             self.reporter.record_metrics(metrics)
         if blocked_rules:
             raise CapabilityBlockedException(permission, blocked_rules)
+
+
+def _decide(
+    rule: Rule, stack: list[tuple[CodeType, Policy]], permission: str
+) -> tuple[str, CodeType, MethodStatus] | None:
+    """
+    Return the (result, code, method status) to report for a permission used in a
+    rule's scope, or None if it isn't reported. The strongest result of any active
+    location's policy wins, and ties go to the innermost location.
+    """
+    decision = None
+    rank = 0
+    for code, policy in stack:
+        if (result := policy.result(rule, permission)) is not None and (
+            _RESULT_RANKS[result] >= rank
+        ):
+            decision = (result, code, policy.status)
+            rank = _RESULT_RANKS[result]
+    return decision
+
+
+def _consolidate(
+    events: list[tuple[str, dict[str, str]]],
+) -> list[dict[str, str | list[str]]]:
+    """
+    Merge (CVE id, details) pairs whose details are identical into one event that lists
+    each of their CVE ids under cve.ids, as the CVE Shield specification allows for
+    "Consolidated events". Rules that differ in any other detail, e.g. mode, method
+    status, result, scope location or library, stay separate events.
+
+    Events keep the order of their first CVE id, and cve.ids keeps the order the ids
+    were seen in, without duplicates.
+    """
+    groups: dict[frozenset, tuple[dict[str, str], list[str]]] = {}
+    for cve_id, details in events:
+        _, ids = groups.setdefault(frozenset(details.items()), (details, []))
+        if cve_id not in ids:
+            ids.append(cve_id)
+    return [{"cve.ids": ids, **details} for details, ids in groups.values()]
+
+
+def _report_events(
+    reporter: fireball.Client,
+    events: list[tuple[str, dict[str, str]]],
+    stack: StackSummary,
+) -> None:
+    """
+    Report consolidated cve_shield events (see `_consolidate`). The stack is captured
+    once by the caller and shared by every event.
+    """
+    for details in _consolidate(events):
+        reporter.new_log_record_event(
+            fireball.LogRecordEvent(
+                event_type=LogRecordEventType.CveShield,
+                event_details=details,
+                stack=stack,
+            ),
+            trace=None,
+        )
 
 
 class CapabilityBlockedException(SecurityException):
@@ -906,7 +1116,18 @@ The CVECodeInstrument created by enable, or None if shields are disabled.
 """
 
 
-def enable(reporter: fireball.Client, libraries: list[Library]) -> CVECodeInstrument:
+_using_definitions_file: bool = False
+"""
+Whether enable applied definitions from shield.test_definitions_file. Those replace the
+definitions from Contrast, so update_definitions ignores what Fireball sends.
+"""
+
+
+def enable(
+    reporter: fireball.Client,
+    libraries: list[Library],
+    definitions_file: str | None = None,
+) -> CVECodeInstrument:
     """
     Create the CVECodeInstrument for the given libraries. Shield definitions are applied
     to it by update_definitions as the settings thread receives them.
@@ -914,9 +1135,27 @@ def enable(reporter: fireball.Client, libraries: list[Library]) -> CVECodeInstru
     Fireball only looks up definitions for libraries reported to it, so this must be
     called before the libraries are reported. Then no definitions can arrive before
     there's an instrument to apply them to.
+
+    If definitions_file is given, its definitions are applied right away and the ones
+    from Contrast are ignored. The file is read before the instrument is created, so a
+    missing or malformed file raises without enabling shields.
     """
-    global _instrument
+    global _instrument, _using_definitions_file
+    definitions = (
+        load_definitions_file(definitions_file)
+        if definitions_file is not None
+        else None
+    )
     _instrument = CVECodeInstrument(reporter, libraries)
+    _using_definitions_file = definitions is not None
+    if definitions is not None:
+        logger.info(
+            "Applying CVE shield definitions from file for testing; definitions "
+            "from Contrast will be ignored",
+            path=definitions_file,
+            count=len(definitions),
+        )
+        _instrument.apply_definitions(definitions)
     return _instrument
 
 
@@ -929,8 +1168,54 @@ def update_definitions(definitions: list[ShieldDefinition]) -> None:
     if _instrument is None:
         # Shields are disabled.
         return
+    if _using_definitions_file:
+        logger.debug(
+            "Ignoring CVE shield definitions from Contrast in favor of "
+            "shield.test_definitions_file",
+            count=len(definitions),
+        )
+        return
     logger.debug("Received CVE shield definitions", count=len(definitions))
     _instrument.apply_definitions(definitions)
+
+
+def load_definitions_file(path: str) -> list[ShieldDefinition]:
+    """
+    Load shield definitions from a JSON file, for testing and benchmarking without
+    Contrast. The file can hold the body of a shield-definitions lookup response, an
+    object with a "definitions" list, or just the list of definitions.
+
+    Raises OSError if the file can't be read, and ValueError if it isn't valid JSON or
+    doesn't hold a list of definitions.
+    """
+    with open(path, encoding="utf-8") as f:
+        data = json.load(f)
+    definitions = data.get("definitions") if isinstance(data, dict) else data
+    if not isinstance(definitions, list) or not all(
+        _looks_like_definition(definition) for definition in definitions
+    ):
+        raise ValueError(f"{path} doesn't contain a list of CVE shield definitions")
+    return definitions
+
+
+def _looks_like_definition(definition: object) -> bool:
+    """
+    Check the fields apply_definitions relies on. Fireball validates definitions from
+    Contrast, but nothing validates a hand-written file.
+    """
+    return (
+        isinstance(definition, dict)
+        and isinstance(definition.get("id"), str)
+        and isinstance(definition.get("mode"), str)
+        and isinstance(definition.get("max_supported_behavior"), str)
+        and isinstance(scope_methods := definition.get("scope_methods"), list)
+        and all(
+            isinstance(scope_method, dict)
+            and isinstance(status := scope_method.get("method_status"), str)
+            and status in MethodStatus.__members__
+            for scope_method in scope_methods
+        )
+    )
 
 
 def _wait_for_import(module_name: str) -> None:

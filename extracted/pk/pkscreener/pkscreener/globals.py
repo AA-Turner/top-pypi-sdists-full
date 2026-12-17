@@ -89,6 +89,7 @@ from pkscreener.classes.MenuOptions import (
     level2_X_MenuDict,
     level2_P_MenuDict,
     level3_X_ChartPattern_MenuDict,
+    level3_X_NewsOutlook_MenuDict,
     level3_X_PopularStocks_MenuDict,
     level3_X_PotentialProfitable_MenuDict,
     PRICE_CROSS_SMA_EMA_DIRECTION_MENUDICT,
@@ -273,6 +274,7 @@ def finishScreening(downloadOnly, testing, stockDictPrimary, configManager, load
             screenResults, saveResults, defaultAnswer, menuChoiceHierarchy, user=user
         )
     if ("RUNNER" in os.environ.keys() and not downloadOnly) or userPassedArgs.log:
+        media_group_dict.pop("NEWS", None)
         sendMessageToTelegramChannel(mediagroup=True,user=userPassedArgs.user)
 
 def getDownloadChoices(defaultAnswer=None):
@@ -853,7 +855,13 @@ def initPostLevel1Execution(indexOption, executeOption=None, skip=[], retrial=Fa
                 executeOption = str(executeOption).upper()
             else:
                 executeOption = int(executeOption)
-                if executeOption < 0 or executeOption > MAX_MENU_OPTION: # or (executeOption > MAX_SUPPORTED_MENU_OPTION and executeOption < MAX_MENU_OPTION):
+                if (
+                    executeOption < 0
+                    or (
+                        executeOption > MAX_SUPPORTED_MENU_OPTION
+                        and executeOption != MAX_MENU_OPTION
+                    )
+                ):
                     raise ValueError
         else:
             executeOption = 0
@@ -1150,6 +1158,30 @@ def main(userArgs=None, optionalFinalOutcome_df=None):
             return None, None
 
     handleMenu_XBG(menuOption, indexOption, executeOption)
+    if str(executeOption) == "51":
+        if len(options) >= 4:
+            outlookOption = str(options[3]).split(">|", 1)[0]
+        else:
+            outlookOption = str(
+                ConsoleMenuUtility.PKConsoleMenuTools.promptSubMenuOptions(
+                    m2.find("51")
+                )
+            )
+        if outlookOption == "0":
+            return None, None
+        if outlookOption not in level3_X_NewsOutlook_MenuDict:
+            message = f"Invalid News Outlook option: {outlookOption}"
+            default_logger().warning(message)
+            OutputControls().printOutput(message)
+            return None, None
+        selectedChoice["3"] = outlookOption
+        userPassedArgs.options = (
+            f"{menuOption}:{indexOption}:51:{outlookOption}:>|X:0:9:2.5:"
+        )
+        if isinstance(userPassedArgs.systemlaunched, str):
+            userPassedArgs.systemlaunched = userPassedArgs.options
+        options = [str(menuOption), str(indexOption), "9", "2.5"]
+        executeOption = 9
     if str(indexOption).upper() == "M" or str(executeOption).upper() == "M":
         ConsoleUtility.PKConsoleTools.clearScreen(forceTop=True)
         # Go back to the caller. It will show the console menu again.
@@ -2641,6 +2673,9 @@ def updateMenuChoiceHierarchy():
                     from pkscreener.classes.MenuOptions import level3_X_PopularStocks_MenuDict
                     if level3_key in level3_X_PopularStocks_MenuDict:
                         level3_text = level3_X_PopularStocks_MenuDict[level3_key]
+            elif level2_key == "51":  # News Outlook
+                if level3_key in level3_X_NewsOutlook_MenuDict:
+                    level3_text = level3_X_NewsOutlook_MenuDict[level3_key]
             elif level2_key == "33":  # Potential Profitable
                 if hasattr(sys.modules[__name__], 'level3_X_PotentialProfitable_MenuDict'):
                     from pkscreener.classes.MenuOptions import level3_X_PotentialProfitable_MenuDict
@@ -2915,6 +2950,261 @@ def findPipedScannerOptionFromStdScanOptions(df_scr, df_sr, menuOption="X"):
     df_sr = pd.concat([x for x in grp_sr.values()], axis=0)
     return df_scr, df_sr
 
+def _formatScreenedResultTables(
+    screenResults, saveResults, menuChoiceHierarchy, executeOption, data_date
+):
+    global saved_screen_results, resultsContentsEncoded
+    printableColumns = []
+    tabulated_results = ""
+    console_results = ""
+    copyScreenResults = None
+
+    if screenResults is not None and len(screenResults) > 0:
+        try:
+            screenResults = screenResults.loc[:, (screenResults != "-").any(axis=0)]
+            saveResults = saveResults.loc[:, (saveResults != "-").any(axis=0)]
+        except ValueError:
+            # The truth value of a Series is ambiguous.
+            pass
+        tabulated_results = colorText.miniTabulator().tabulate(
+            screenResults.head(50),
+            headers="keys",
+            tablefmt=colorText.No_Pad_GridFormat,
+            maxcolwidths=Utility.tools.getMaxColumnWidths(screenResults),
+        ).encode("utf-8").decode(STD_ENCODING)
+        copyScreenResults = screenResults.copy()
+        hiddenColumns = configManager.alwaysHiddenDisplayColumns.split(",")
+        try:
+            if userPassedArgs.runintradayanalysis or any(
+                marker in menuChoiceHierarchy
+                for marker in ("VCP", "Patterns", "Reversal")
+            ):
+                hiddenColumns.remove("Pattern")
+            if executeOption in [33]:
+                hiddenColumns.remove("52Wk-L")
+            if executeOption in [30, 5] or "RSI" in menuChoiceHierarchy:
+                hiddenColumns.remove("RSI")
+                hiddenColumns.remove("CCI")
+        except Exception as exc:  # pragma: no cover
+            default_logger().debug(
+                f"Unable to adjust hidden result columns: {exc}", exc_info=True
+            )
+        for col in screenResults.columns:
+            if col in hiddenColumns:
+                copyScreenResults.drop(col, axis=1, inplace=True, errors="ignore")
+        saved_screen_results = screenResults
+        try:
+            console_results = colorText.miniTabulator().tabulate(
+                copyScreenResults.head(50),
+                headers="keys",
+                tablefmt=colorText.No_Pad_GridFormat,
+                maxcolwidths=Utility.tools.getMaxColumnWidths(copyScreenResults),
+            ).encode("utf-8").decode(STD_ENCODING)
+            printableColumns = copyScreenResults.columns
+        except Exception as exc:
+            default_logger().debug(
+                f"Unable to format the visible scan results: {exc}", exc_info=True
+            )
+            console_results = tabulated_results
+            printableColumns = screenResults.columns
+        resultsContentsEncoded = saveScreenResultsEncoded(
+            encodedText=console_results,
+            data_date=data_date,
+        )
+
+    return (
+        screenResults,
+        saveResults,
+        tabulated_results,
+        console_results,
+        printableColumns,
+        copyScreenResults,
+    )
+
+
+def _formatTelegramScanCaption(saveResultsTrimmed, caption, elapsed_text):
+    try:
+        if "EoDDiff" in saveResultsTrimmed.columns:
+            caption = f"<b>Intraday Analysis</b>:{caption}"
+            caption_df = saveResultsTrimmed[["LTP", "DayHighDiff", "EoDDiff"]].tail(
+                configManager.telegramSampleNumberRows
+            )
+            for col in caption_df.columns:
+                caption_df.loc[:, col] = caption_df.loc[:, col].apply(
+                    lambda value: str(int(round(float(value), 0)))
+                    if "%" not in str(value)
+                    else str(value)
+                )
+            with pd.option_context("mode.chained_assignment", None):
+                caption_df.rename(
+                    columns={"DayHighDiff": "Hgh", "EoDDiff": "EoD"}, inplace=True
+                )
+        else:
+            caption_df = saveResultsTrimmed[["LTP", "%Chng", "volume"]].head(
+                configManager.telegramSampleNumberRows
+            )
+            caption_df.loc[:, "LTP"] = caption_df.loc[:, "LTP"].apply(
+                lambda value: str(int(round(float(value), 0)))
+            )
+            caption_df.loc[:, "%Chng"] = caption_df.loc[:, "%Chng"].apply(
+                lambda value: f'{int(round(float(value.split(" ")[0].replace("%", "")), 0))}%'
+            )
+            caption_df.loc[:, "volume"] = caption_df.loc[:, "volume"].apply(
+                lambda value: (
+                    f'{int(round(float(value.replace("x", "")), 0))}x'
+                    if len(value.replace("x", "").strip()) > 0
+                    and not pd.isna(float(value.replace("x", "")))
+                    else ""
+                )
+            )
+            caption_df.rename(columns={"%Chng": "Ch%", "volume": "Vol"}, inplace=True)
+    except Exception as exc:  # pragma: no cover
+        default_logger().debug(
+            f"Unable to format the Telegram result sample: {exc}", exc_info=True
+        )
+        cols = [list(saveResultsTrimmed.columns)[0]]
+        cols.extend(list(saveResultsTrimmed.columns[5:]))
+        caption_df = saveResultsTrimmed[cols].head(2)
+
+    with pd.option_context("mode.chained_assignment", None):
+        for col in caption_df.columns:
+            caption_df[col] = caption_df[col].astype(str)
+    caption_results = colorText.miniTabulator().tabulate(
+        caption_df,
+        headers="keys",
+        tablefmt=colorText.No_Pad_GridFormat,
+        maxcolwidths=[None, None, 4, 3],
+    ).encode("utf-8").decode(STD_ENCODING)
+    caption_results = caption_results.replace(
+        "-K-----S-----C-----R", "-K-----S----C---R"
+    ).replace("%  ", "% ").replace(
+        "=K=====S=====C=====R", "=K=====S====C===R"
+    ).replace("Vol  |", "Vol|").replace("Hgh  |", "Hgh|").replace(
+        "EoD  |", "EoD|"
+    ).replace("x  ", "x")
+    caption_results = ImageUtility.PKImageTools.removeAllColorStyles(
+        caption_results.replace("-E-----N-----E-----R", "-E-----N----E---R").replace(
+            "=E=====N=====E=====R", "=E=====N====E===R"
+        )
+    )
+    suggestion_text = (
+        "Try @nse_pkscreener_bot for more scans! "
+        "<i><b><u>You agree that you have read</u></b>:"
+        "<a href='https://pkjmesra.github.io/PKScreener/Disclaimer.txt'>Disclaimer</a>"
+        "</i> <b>and accept</b>:"
+        "<a href='https://pkjmesra.github.io/PKScreener/tos.txt'>TOS</a>."
+        "<b>Kindly STOP and EXIT from channel/group otherwise.</b>"
+    )
+    final_caption = (
+        f"{caption}.Do share on social media! Open attachments for more. "
+        f"Samples<pre>{caption_results}</pre>{elapsed_text} {suggestion_text}"
+    )
+    return caption, final_caption
+
+
+def _buildNewsOutlookSummaries(
+    saveResults,
+    is_news_scan=False,
+    outlook_filter=None,
+    return_symbols=False,
+    return_outlooks=False,
+):
+    if return_symbols and return_outlooks:
+        empty_result = ("", "", [], [])
+    elif return_symbols:
+        empty_result = ("", "", [])
+    elif return_outlooks:
+        empty_result = ("", "", [])
+    else:
+        empty_result = ("", "")
+    if saveResults is None or saveResults.empty:
+        return empty_result
+    sample_count = min(
+            max(int(configManager.telegramSampleNumberRows), 0), 5
+        ) if not is_news_scan else len(saveResults)
+    if sample_count == 0:
+        return empty_result
+
+    report_results = saveResults.head(50 if not is_news_scan else len(saveResults))
+    sample = (
+        report_results.tail(sample_count)
+        if "EoDDiff" in report_results.columns
+        else report_results.head(sample_count)
+    )
+    symbols = (
+        sample["Stock"].tolist()
+        if "Stock" in sample.columns
+        else sample.index.tolist()
+    )
+    from pkscreener.classes.NewsSentiment import (
+        fetch_news_outlooks,
+        format_news_outlooks,
+        format_news_outlooks_html,
+    )
+
+    outlooks = fetch_news_outlooks(symbols, max_symbols=sample_count)
+    if outlook_filter is not None:
+        outlooks = [
+            outlook
+            for outlook in outlooks
+            if outlook.tone.lower().startswith(outlook_filter.lower())
+        ]
+    summaries = (
+        format_news_outlooks(outlooks),
+        format_news_outlooks_html(outlooks),
+    )
+    if return_symbols and return_outlooks:
+        return (*summaries, [outlook.symbol for outlook in outlooks], outlooks)
+    if return_symbols:
+        return (*summaries, [outlook.symbol for outlook in outlooks])
+    if return_outlooks:
+        return (*summaries, outlooks)
+    return summaries
+
+
+def _addNewsOutlookHtmlAttachment(outlooks, scanTitle, pngName):
+    if not outlooks:
+        return None
+    from pkscreener.classes.NewsSentiment import write_news_outlook_html_report
+
+    reportPath = os.path.join(
+        Archiver.get_user_data_dir(), f"{os.path.basename(pngName)}_News_Outlook.html"
+    )
+    try:
+        write_news_outlook_html_report(outlooks, reportPath, scanTitle)
+    except OSError as exc:
+        default_logger().warning(
+            f"Unable to create the Telegram news outlook attachment: {exc}",
+            exc_info=True,
+        )
+        return None
+    media_group_dict.setdefault("ATTACHMENTS", []).append(
+        {
+            "FILEPATH": reportPath,
+            "CAPTION": f"News outlook for {scanTitle}",
+        }
+    )
+    return reportPath
+
+
+def _formatNewsOutlookConsoleSummary(outlooks):
+    if not outlooks:
+        return ""
+    summary = pd.DataFrame(
+        [
+            {"Symbol": outlook.symbol, "Outlook": outlook.tone}
+            for outlook in outlooks[:5]
+        ]
+    )
+    return colorText.miniTabulator().tabulate(
+        summary,
+        headers="keys",
+        tablefmt=colorText.No_Pad_GridFormat,
+        showindex=False,
+        maxcolwidths=[16, 20],
+    ).encode("utf-8").decode(STD_ENCODING)
+
+
 def printNotifySaveScreenedResults(screenResults, saveResults, selectedChoice, menuChoiceHierarchy, testing, user=None, executeOption=None, menuOption=None):
     """
     Print, notify, and save screened results.
@@ -2933,6 +3223,7 @@ def printNotifySaveScreenedResults(screenResults, saveResults, selectedChoice, m
         None
     """
     global scanCycleRunning, userPassedArgs, elapsed_time, media_group_dict, saved_screen_results, resultsContentsEncoded, criteria_dateTime
+    media_group_dict.pop("NEWS", None)
     diff_from_prev_scan = None
     onlyInCurrent_df = None
     common_df = None
@@ -3047,46 +3338,16 @@ def printNotifySaveScreenedResults(screenResults, saveResults, selectedChoice, m
         recordDate = saveResults["Date"].iloc[0].replace("/", "-")
     summaryReturns = removedUnusedColumns(screenResults, saveResults, ["Date", "Breakout", "Resistance"], userArgs=userPassedArgs)
 
-    tabulated_results = ""
-    console_results = ""
-    if screenResults is not None and len(screenResults) > 0:
-        try:
-            screenResults = screenResults.loc[:,(screenResults != '-').any(axis=0)]
-            saveResults = saveResults.loc[:,(saveResults != '-').any(axis=0)]
-        except ValueError:
-            # The truth value of a Series is ambiguous.
-            pass
-        tabulated_results = colorText.miniTabulator().tabulate(
-            screenResults.head(MAX_RESULTS_TO_SEND), headers="keys", tablefmt=colorText.No_Pad_GridFormat,
-            maxcolwidths=Utility.tools.getMaxColumnWidths(screenResults)
-        ).encode("utf-8").decode(STD_ENCODING)
-        copyScreenResults = screenResults.copy()
-        hiddenColumns = configManager.alwaysHiddenDisplayColumns.split(",")
-        try:
-            if userPassedArgs.runintradayanalysis or ("VCP" in menuChoiceHierarchy) or ("Patterns" in menuChoiceHierarchy) or ("Reversal" in menuChoiceHierarchy):
-                hiddenColumns.remove("Pattern")
-            if executeOption in [33]:
-                hiddenColumns.remove("52Wk-L")
-            if executeOption in [30,5] or "RSI" in menuChoiceHierarchy:
-                hiddenColumns.remove("RSI")
-                hiddenColumns.remove("CCI")
-        except: # pragma: no cover
-            pass
-        for col in screenResults.columns:
-            if col in hiddenColumns:
-                copyScreenResults.drop(col, axis=1, inplace=True, errors="ignore")
-        saved_screen_results = screenResults
-        try:
-            console_results = colorText.miniTabulator().tabulate(
-                                    copyScreenResults.head(MAX_RESULTS_TO_SEND), headers="keys", tablefmt=colorText.No_Pad_GridFormat,
-                                    maxcolwidths=Utility.tools.getMaxColumnWidths(copyScreenResults)
-                                ).encode("utf-8").decode(STD_ENCODING)
-            console_results = console_results
-            printableColumns = copyScreenResults.columns
-        except: # pragma: no cover
-            console_results = tabulated_results
-            printableColumns = screenResults.columns
-        resultsContentsEncoded = saveScreenResultsEncoded(encodedText=console_results, data_date=data_date)        
+    (
+        screenResults,
+        saveResults,
+        tabulated_results,
+        console_results,
+        printableColumns,
+        copyScreenResults,
+    ) = _formatScreenedResultTables(
+        screenResults, saveResults, menuChoiceHierarchy, executeOption, data_date
+    )
     if userPassedArgs.stocklist is None:
         OutputControls().printOutput(f"{console_results}\n", enableMultipleLineOutput=True)
     else:
@@ -3131,6 +3392,37 @@ def printNotifySaveScreenedResults(screenResults, saveResults, selectedChoice, m
                 OutputControls().printOutput(f"\n  [+] {colorText.WARN}Following are new additions in the scan results run at {colorText.END}{colorText.FAIL}{lastReportDateTime}{colorText.END}{colorText.WARN} and were not found in the scan results run at {colorText.END}{colorText.GREEN}{criteria_dateTime}{colorText.END}{colorText.WARN}):\n{colorText.END}{resultsContentsDecoded}\n", enableMultipleLineOutput=True)
         else:
             OutputControls().printOutput(f"\n  [+] {colorText.WARN}No new stock may have been added in the scan results run at {colorText.END}{colorText.FAIL}{lastReportDateTime}{colorText.END}", enableMultipleLineOutput=True)
+    news_summary = ""
+    news_outlooks = []
+    if (
+        not testing
+        and screenResults is not None
+        and not screenResults.empty
+    ):
+        try:
+            _, _, news_outlooks = (
+                _buildNewsOutlookSummaries(
+                    saveResults,
+                    is_news_scan=True,
+                    return_outlooks=True,
+                )
+            )
+        except ImportError as exc:
+            default_logger().warning(
+                f"Recent-news outlook is unavailable because its dependency is missing: {exc}"
+            )
+        except (ValueError, TypeError, KeyError) as exc:
+            default_logger().warning(
+                f"Unable to build recent-news outlook for this scan: {exc}",
+                exc_info=True,
+            )
+        news_summary = _formatNewsOutlookConsoleSummary(news_outlooks)
+        if news_summary:
+            OutputControls().printOutput(
+                f"\nRecent news outlook (first five results):\n{news_summary}\n",
+                enableMultipleLineOutput=True,
+            )
+
     if resultsContentsEncoded is not None:
         userPassedArgs.fname = resultsContentsEncoded
     criteria_dateTime = None
@@ -3216,44 +3508,9 @@ def printNotifySaveScreenedResults(screenResults, saveResults, selectedChoice, m
                         tablefmt=colorText.No_Pad_GridFormat,
                         maxcolwidths=Utility.tools.getMaxColumnWidths(saveResultsTrimmed)
                     ).encode("utf-8").decode(STD_ENCODING)
-                    try:
-                        if "EoDDiff" in saveResultsTrimmed.columns:
-                            caption = f"<b>Intraday Analysis</b>:{caption}"
-                            caption_df = saveResultsTrimmed[['LTP','DayHighDiff','EoDDiff']].tail(configManager.telegramSampleNumberRows)
-                            for col in caption_df.columns:
-                                caption_df.loc[:, col] = caption_df.loc[:, col].apply(
-                                    lambda x: str(int(round(float(x),0))) if "%" not in str(x) else str(x)
-                                )
-                            with pd.option_context('mode.chained_assignment', None):
-                                caption_df.rename(columns={"DayHighDiff": "Hgh","EoDDiff":"EoD"}, inplace=True)
-                        else:
-                            caption_df = saveResultsTrimmed[['LTP','%Chng',"volume"]].head(configManager.telegramSampleNumberRows)
-                            caption_df.loc[:, "LTP"] = caption_df.loc[:, "LTP"].apply(
-                                lambda x: str(int(round(float(x),0)))
-                            )
-                            caption_df.loc[:, "%Chng"] = caption_df.loc[:, "%Chng"].apply(
-                                lambda x: f'{int(round(float(x.split(" ")[0].replace("%","")),0))}%'
-                            )
-                            caption_df.loc[:, "volume"] = caption_df.loc[:, "volume"].apply(
-                                lambda x: f'{int(round(float(x.replace("x","")),0))}x' if (len(x.replace("x","").strip()) > 0 and not pd.isna(float(x.replace("x","")))) else ''
-                            )
-                            caption_df.rename(columns={"%Chng": "Ch%","volume":"Vol"}, inplace=True)
-                    except: # pragma: no cover
-                        cols = [list(saveResultsTrimmed.columns)[0]]
-                        cols.extend(list(saveResultsTrimmed.columns[5:]))
-                        caption_df = saveResultsTrimmed[cols].head(2)
-                    with pd.option_context('mode.chained_assignment', None):
-                        for col in caption_df.columns:
-                            caption_df[col] = caption_df[col].astype(str)
-                    caption_results = colorText.miniTabulator().tabulate(
-                        caption_df,
-                        headers="keys",
-                        tablefmt=colorText.No_Pad_GridFormat,
-                        maxcolwidths=[None, None, 4, 3]
-                    ).encode("utf-8").decode(STD_ENCODING).replace("-K-----S-----C-----R","-K-----S----C---R").replace("%  ","% ").replace("=K=====S=====C=====R","=K=====S====C===R").replace("Vol  |","Vol|").replace("Hgh  |","Hgh|").replace("EoD  |","EoD|").replace("x  ","x")
-                    caption_results = ImageUtility.PKImageTools.removeAllColorStyles(caption_results.replace("-E-----N-----E-----R","-E-----N----E---R").replace("=E=====N=====E=====R","=E=====N====E===R"))
-                    suggestion_text = "Try @nse_pkscreener_bot for more scans! <i><b><u>You agree that you have read</u></b>:<a href='https://pkjmesra.github.io/PKScreener/Disclaimer.txt'>Disclaimer</a></i> <b>and accept</b>:<a href='https://pkjmesra.github.io/PKScreener/tos.txt'>TOS</a>.<b>Kindly STOP and EXIT from channel/group otherwise.</b>"
-                    finalCaption = f"{caption}.Do share on social media! Open attachments for more. Samples<pre>{caption_results}</pre>{elapsed_text} {suggestion_text}"
+                    caption, finalCaption = _formatTelegramScanCaption(
+                        saveResultsTrimmed, caption, elapsed_text
+                    )
                 if not testing:
                     if PKDateUtilities.isTradingTime() and not PKDateUtilities.isTodayHoliday()[0]:
                         kite_file_path, kite_caption = sendKiteBasketOrderReviewDetails(saveResultsTrimmed, runOptionName, caption, user)
@@ -3272,9 +3529,24 @@ def printNotifySaveScreenedResults(screenResults, saveResults, selectedChoice, m
                     )
                     png_filepath = pngName + pngExtension
                     if not userPassedArgs.runintradayanalysis or (userPassedArgs.runintradayanalysis and "Intraday Analysis" in finalCaption):
-                        media_group_dict["ATTACHMENTS"] = [{"FILEPATH": kite_file_path, "CAPTION": kite_caption.replace('&', 'n')},
-                                                        {"FILEPATH": png_filepath, "CAPTION": finalCaption.replace('&', 'n')}]
+                        media_group_dict["ATTACHMENTS"] = []
+                        if os.path.isfile(kite_file_path):
+                            media_group_dict["ATTACHMENTS"].append(
+                                {
+                                    "FILEPATH": kite_file_path,
+                                    "CAPTION": kite_caption.replace('&', 'n'),
+                                }
+                            )
+                        media_group_dict["ATTACHMENTS"].append(
+                            {
+                                "FILEPATH": png_filepath,
+                                "CAPTION": finalCaption.replace('&', 'n'),
+                            }
+                        )
                         media_group_dict["CAPTION"] = caption
+                        _addNewsOutlookHtmlAttachment(
+                            news_outlooks, menuChoiceHierarchy.strip(), pngName
+                        )
                     # Let's send the backtest results now only if the user requested 1-on-1 for scan.
                     if user is not None:
                         # Now let's try and send backtest results
@@ -4057,7 +4329,7 @@ def sendGlobalMarketBarometer(userArgs=None):
         default_logger().debug(e,exc_info=True)
         pass
 
-def sendMessageToTelegramChannel(message=None, photo_filePath=None, document_filePath=None, caption=None, user=None, mediagroup=False):
+def sendMessageToTelegramChannel(message=None, photo_filePath=None, document_filePath=None, caption=None, user=None, mediagroup=False, message_is_html=False):
     """
     Send message to Telegram channel (delegates to NotificationService module).
     
@@ -4068,6 +4340,7 @@ def sendMessageToTelegramChannel(message=None, photo_filePath=None, document_fil
         caption (str, optional): Caption for media
         user (str, optional): Telegram user/channel ID
         mediagroup (bool): Whether to send as media group
+        message_is_html (bool): Whether message contains trusted, escaped HTML
     
     Returns:
         tuple: (test_messages_queue, media_group_dict) updated queues/dicts
@@ -4081,6 +4354,7 @@ def sendMessageToTelegramChannel(message=None, photo_filePath=None, document_fil
         caption=caption,
         user=user,
         mediagroup=mediagroup,
+        message_is_html=message_is_html,
         user_passed_args=userPassedArgs,
         test_messages_queue=test_messages_queue,
         media_group_dict=media_group_dict,

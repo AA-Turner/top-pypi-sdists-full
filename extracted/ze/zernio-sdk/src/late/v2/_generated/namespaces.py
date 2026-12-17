@@ -6250,6 +6250,40 @@ class AccountsNamespace:
             ),
         )
 
+    def get_organization_lookup(
+        self,
+        *,
+        account_id: str,
+        query: t.GetOrganizationLookupQuery | None = None,
+        **options: Unpack[CallOptions],
+    ) -> t.GetOrganizationLookupResponse:
+        return cast(
+            "t.GetOrganizationLookupResponse",
+            self._transport.send(
+                operation_id="getOrganizationLookup",
+                path={"accountId": account_id},
+                query=query,
+                options=options,
+            ),
+        )
+
+    async def aget_organization_lookup(
+        self,
+        *,
+        account_id: str,
+        query: t.GetOrganizationLookupQuery | None = None,
+        **options: Unpack[CallOptions],
+    ) -> t.GetOrganizationLookupResponse:
+        return cast(
+            "t.GetOrganizationLookupResponse",
+            await self._transport.asend(
+                operation_id="getOrganizationLookup",
+                path={"accountId": account_id},
+                query=query,
+                options=options,
+            ),
+        )
+
     def list_sounds(
         self,
         *,
@@ -39161,6 +39195,142 @@ class CreatorsNamespace:
             "AsyncIterator[t.ListCreatorCampaignReferralCodesItem]",
             self._transport.apaginate(
                 operation_id="listCreatorCampaignReferralCodes",
+                path={"campaignId": campaign_id},
+                query=query,
+                options=options,
+            ),
+        )
+
+    def list_creator_campaign_submission_ads(
+        self,
+        *,
+        campaign_id: str,
+        query: t.ListCreatorCampaignSubmissionAdsQuery | None = None,
+        **options: Unpack[CallOptions],
+    ) -> t.ListCreatorCampaignSubmissionAdsResponse:
+        return cast(
+            "t.ListCreatorCampaignSubmissionAdsResponse",
+            self._transport.send(
+                operation_id="listCreatorCampaignSubmissionAds",
+                path={"campaignId": campaign_id},
+                query=query,
+                options=options,
+            ),
+        )
+
+    async def alist_creator_campaign_submission_ads(
+        self,
+        *,
+        campaign_id: str,
+        query: t.ListCreatorCampaignSubmissionAdsQuery | None = None,
+        **options: Unpack[CallOptions],
+    ) -> t.ListCreatorCampaignSubmissionAdsResponse:
+        return cast(
+            "t.ListCreatorCampaignSubmissionAdsResponse",
+            await self._transport.asend(
+                operation_id="listCreatorCampaignSubmissionAds",
+                path={"campaignId": campaign_id},
+                query=query,
+                options=options,
+            ),
+        )
+
+    def list_creator_campaign_submission_ads_all(
+        self,
+        *,
+        campaign_id: str,
+        query: t.ListCreatorCampaignSubmissionAdsQuery | None = None,
+        **options: Unpack[CallOptions],
+    ) -> Iterator[t.ListCreatorCampaignSubmissionAdsItem]:
+        return cast(
+            "Iterator[t.ListCreatorCampaignSubmissionAdsItem]",
+            self._transport.paginate(
+                operation_id="listCreatorCampaignSubmissionAds",
+                path={"campaignId": campaign_id},
+                query=query,
+                options=options,
+            ),
+        )
+
+    def alist_creator_campaign_submission_ads_all(
+        self,
+        *,
+        campaign_id: str,
+        query: t.ListCreatorCampaignSubmissionAdsQuery | None = None,
+        **options: Unpack[CallOptions],
+    ) -> AsyncIterator[t.ListCreatorCampaignSubmissionAdsItem]:
+        return cast(
+            "AsyncIterator[t.ListCreatorCampaignSubmissionAdsItem]",
+            self._transport.apaginate(
+                operation_id="listCreatorCampaignSubmissionAds",
+                path={"campaignId": campaign_id},
+                query=query,
+                options=options,
+            ),
+        )
+
+    def list_creator_campaign_ad_launches(
+        self,
+        *,
+        campaign_id: str,
+        query: t.ListCreatorCampaignAdLaunchesQuery | None = None,
+        **options: Unpack[CallOptions],
+    ) -> t.ListCreatorCampaignAdLaunchesResponse:
+        return cast(
+            "t.ListCreatorCampaignAdLaunchesResponse",
+            self._transport.send(
+                operation_id="listCreatorCampaignAdLaunches",
+                path={"campaignId": campaign_id},
+                query=query,
+                options=options,
+            ),
+        )
+
+    async def alist_creator_campaign_ad_launches(
+        self,
+        *,
+        campaign_id: str,
+        query: t.ListCreatorCampaignAdLaunchesQuery | None = None,
+        **options: Unpack[CallOptions],
+    ) -> t.ListCreatorCampaignAdLaunchesResponse:
+        return cast(
+            "t.ListCreatorCampaignAdLaunchesResponse",
+            await self._transport.asend(
+                operation_id="listCreatorCampaignAdLaunches",
+                path={"campaignId": campaign_id},
+                query=query,
+                options=options,
+            ),
+        )
+
+    def list_creator_campaign_ad_launches_all(
+        self,
+        *,
+        campaign_id: str,
+        query: t.ListCreatorCampaignAdLaunchesQuery | None = None,
+        **options: Unpack[CallOptions],
+    ) -> Iterator[t.ListCreatorCampaignAdLaunchesItem]:
+        return cast(
+            "Iterator[t.ListCreatorCampaignAdLaunchesItem]",
+            self._transport.paginate(
+                operation_id="listCreatorCampaignAdLaunches",
+                path={"campaignId": campaign_id},
+                query=query,
+                options=options,
+            ),
+        )
+
+    def alist_creator_campaign_ad_launches_all(
+        self,
+        *,
+        campaign_id: str,
+        query: t.ListCreatorCampaignAdLaunchesQuery | None = None,
+        **options: Unpack[CallOptions],
+    ) -> AsyncIterator[t.ListCreatorCampaignAdLaunchesItem]:
+        return cast(
+            "AsyncIterator[t.ListCreatorCampaignAdLaunchesItem]",
+            self._transport.apaginate(
+                operation_id="listCreatorCampaignAdLaunches",
                 path={"campaignId": campaign_id},
                 query=query,
                 options=options,

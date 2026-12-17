@@ -282,6 +282,8 @@ class RunCache:
             - A RequestId if the execution should proceed normally but needs to be confirmed once it's done.
             - None if the execution should proceed normally without confirmation.
         """
+        if self._skip_if_state_disabled(node):
+            return None
         if isinstance(node, SeedNode):
             query_cache_response = self._submitter.submit_values(node)
         elif (
@@ -297,6 +299,24 @@ class RunCache:
         else:
             return None
         return self._executor.act(node, query_cache_response)
+
+    def _skip_if_state_disabled(self, node: ManifestNode) -> bool:
+        """Log and return True if state is disabled for `node` or any upstream node."""
+        disabled_by = self._node_resolution.state_disabled_by(node)
+        if disabled_by is None:
+            return False
+        if disabled_by == node.unique_id:
+            events.fire_info_event(
+                "not submitting {} for a decision because state is explicitly disabled on this node",
+                node.unique_id,
+            )
+        else:
+            events.fire_info_event(
+                "not submitting {} for a decision because {} has disabled state for this whole subtree",
+                node.unique_id,
+                disabled_by,
+            )
+        return True
 
     def on_compile(self, node: ManifestSQLNode) -> None:
         """Invoked during the compilation of a model node.
@@ -392,8 +412,9 @@ class RunCache:
 
     def data_test_adapter_proxy(
         self, node: t.Union[GenericTestNode, SingularTestNode]
-    ) -> _DataTestAdapterProxy:
+    ) -> t.Union[_DataTestAdapterProxy, SQLAdapter]:
         """Returns a proxy adapter for executing SQL related to data tests that checks the query cache before executing the test SQL.
+        If state is disabled for the test, returns the unwrapped adapter so State sees none of its SQL.
 
         Args:
             node: The test node being executed.
@@ -401,6 +422,8 @@ class RunCache:
          Returns:
             A proxy adapter that can be used to execute data test SQL with query cache integration.
         """
+        if self._skip_if_state_disabled(node):
+            return self._adapter
         return _DataTestAdapterProxy(node, self)
 
     def on_event(self, msg: events.EventMsg) -> None:
@@ -550,7 +573,11 @@ class RunCache:
         return original_op()
 
     def _try_clone(self, node: ModelOrSnapshotNode) -> bool:
-        if self._dev_cloner is None or self.is_write_only:
+        if (
+            self._dev_cloner is None
+            or self.is_write_only
+            or self._node_resolution.state_disabled_by(node) is not None
+        ):
             return False
         clone_response = self._submitter.submit_clone(node, self._dev_cloner)
         if clone_response is None:

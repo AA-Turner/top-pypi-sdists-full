@@ -173,6 +173,13 @@ class ModelCompressor:
         # update config status to reflect compression
         if self.quantization_config is not None:
             self.quantization_config.quantization_status = QuantizationStatus.COMPRESSED
+            # Folded targets live on a copy of the scheme. Compression set
+            # the format on the module's scheme; record it on the copy now.
+            from compressed_tensors.quantization.quant_config import (
+                copy_formats_after_compression,
+            )
+
+            copy_formats_after_compression(self.quantization_config, model)
 
         # attempting to perform forward passes with a compressed model
         # will cause to the model to decompress. This allows for generation
@@ -181,7 +188,10 @@ class ModelCompressor:
 
     def decompress_model(self, model: torch.nn.Module) -> None:
         """
-        Decompress the model's parameters in memory
+        Decompress the model's compressed parameters in memory.
+
+        Leave unpacked quantized modules unchanged, including layers added by a
+        subsequent quantization pass and layers already decompressed.
 
         :param model: model whose parameters should be decompressed in place
         """
@@ -195,6 +205,8 @@ class ModelCompressor:
             module
             for _, module in model.named_modules(remove_duplicate=True)
             if is_module_quantized(module)
+            and getattr(module, "quantization_status", None)
+            == QuantizationStatus.COMPRESSED
         ]
 
         # Decompress modules using distributed or sequential
@@ -227,7 +239,7 @@ class ModelCompressor:
 
         config_file_path = os.path.join(save_directory, CONFIG_NAME)
         if os.path.exists(config_file_path):
-            with open(config_file_path, "r") as file:
+            with open(config_file_path, "r", encoding="utf-8") as file:
                 config_data = json.load(file)
         else:
             config_data = {}
@@ -250,7 +262,7 @@ class ModelCompressor:
             TRANSFORM_CONFIG_NAME: tconfig_data,
             **qconfig_data,
         }
-        with open(config_file_path, "w") as config_file:
+        with open(config_file_path, "w", encoding="utf-8") as config_file:
             json.dump(config_data, config_file, indent=2, sort_keys=True)
 
     def add_decompress_hook(self, model: torch.nn.Module):

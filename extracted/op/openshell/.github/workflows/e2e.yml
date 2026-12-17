@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
-# Runs the E2E suite against the published gateway of a core version, started
-# from core's deploy/docker files (scripts/e2e/start-gateway.sh). Sandboxes
+# Runs the E2E suite against the published gateway of a core version, installed
+# from core's Helm chart on a kind cluster (scripts/e2e/start-gateway.sh). Sandboxes
 # run the image from tests/e2e/Dockerfile.workload, which has the same Python
 # as the client, so exec_python can unpickle what the client pickled.
 name: e2e

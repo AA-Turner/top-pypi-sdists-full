@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: hdmf
-Version: 6.2.0
+Version: 6.3.0
 Summary: A hierarchical data modeling framework for modern science data standards
 Project-URL: Homepage, https://github.com/hdmf-dev/hdmf
 Project-URL: Bug Tracker, https://github.com/hdmf-dev/hdmf/issues
@@ -25,15 +25,14 @@ Requires-Dist: numpy>=1.22.0
 Requires-Dist: pandas>=1.4.0
 Requires-Dist: ruamel-yaml>=0.16
 Provides-Extra: all
-Requires-Dist: hdmf-zarr>=0.12.0; extra == 'all'
+Requires-Dist: hdmf-zarr>=0.14.0; (python_version >= '3.12') and extra == 'all'
 Requires-Dist: linkml-runtime>=1.5.5; extra == 'all'
-Requires-Dist: numcodecs<0.16.0; extra == 'all'
 Requires-Dist: oaklib>=0.5.12; extra == 'all'
 Requires-Dist: pyyaml>=6.0.1; extra == 'all'
 Requires-Dist: schemasheets>=0.4.0rc1; extra == 'all'
 Requires-Dist: scipy>=1.7.2; extra == 'all'
 Requires-Dist: tqdm>=4.41.0; extra == 'all'
-Requires-Dist: zarr<3,>=2.12.0; extra == 'all'
+Requires-Dist: zarr>=3.4.0; (python_version >= '3.12') and extra == 'all'
 Provides-Extra: sparse
 Requires-Dist: scipy>=1.7.2; extra == 'sparse'
 Provides-Extra: termset
@@ -44,9 +43,8 @@ Requires-Dist: schemasheets>=0.4.0rc1; extra == 'termset'
 Provides-Extra: tqdm
 Requires-Dist: tqdm>=4.41.0; extra == 'tqdm'
 Provides-Extra: zarr
-Requires-Dist: hdmf-zarr>=0.12.0; extra == 'zarr'
-Requires-Dist: numcodecs<0.16.0; extra == 'zarr'
-Requires-Dist: zarr<3,>=2.12.0; extra == 'zarr'
+Requires-Dist: hdmf-zarr>=0.14.0; (python_version >= '3.12') and extra == 'zarr'
+Requires-Dist: zarr>=3.4.0; (python_version >= '3.12') and extra == 'zarr'
 Description-Content-Type: text/x-rst
 
 ========================================

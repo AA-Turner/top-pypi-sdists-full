@@ -37,7 +37,9 @@ class PartnerSeoAutopilotOrder:
         deliverables_version (str):
         deliverables (list[PartnerSeoAutopilotOrderDeliverablesItem]):
         buyer_ref (None | str | Unset):
-        status_reason (None | str | Unset): `test_customer`, `cancelled_by_partner`, `fulfilment_failed`, or null.
+        status_reason (None | str | Unset): `test_customer`, `cancelled_by_partner`, `fulfilment_failed`,
+            `site_fix_held` (an AI site fix staff must look at), `site_fix_rolled_back` (the change broke the site, so every
+            file was restored), or null.
         brand_id (None | str | Unset):
         dispute (None | PartnerSeoOrderDispute | Unset): The order's latest dispute (contract §7a), or null when it has
             none.

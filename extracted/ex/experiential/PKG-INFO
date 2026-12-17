@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: experiential
-Version: 0.7.286
+Version: 0.7.287
 Summary: Build simulations and optimize model routing from agent traces.
 License:                                  Apache License
                                    Version 2.0, January 2004
@@ -199,7 +199,7 @@ Requires-Dist: botocore==1.43.72
 Requires-Dist: brotli==1.2.1; python_version >= '3.13'
 Requires-Dist: click==8.4.2
 Requires-Dist: cryptography==50.0.1; python_version >= '3.13'
-Requires-Dist: exp-gateway-native==0.3.224
+Requires-Dist: exp-gateway-native==0.3.225
 Requires-Dist: exp-mitmproxy-rs==0.12.11.post1; python_version >= '3.13'
 Requires-Dist: exp-mitmproxy==12.2.3.post5; python_version >= '3.13'
 Requires-Dist: filelock==4.3.0
@@ -298,8 +298,10 @@ exp code -p "Summarize sales.csv into report.docx"
 exp-code is built on [Pi](https://github.com/earendil-works/pi). For print, JSON, and RPC modes,
 see the [CLI guide](./agent/README.md).
 
-The **exp-code desktop app** is in beta for Apple Silicon Macs and x64 Linux.
-[Desktop guide and downloads](./docs/reference/exp-code-desktop.md#download-and-install)
+### exp-code desktop app (beta)
+
+We recommend the [exp-code CLI](#exp-code-cli) for everyday use.
+[Download the desktop beta](./docs/reference/exp-code-desktop.md#download-and-install) for Apple Silicon Macs or x64 Linux.
 
 Enable **Browser access** in Settings to work alongside a chat in your regular Chrome window. Either of you can open a tab.
 [Use your Chrome tabs from chat](./docs/reference/exp-code-desktop.md#use-a-browser-from-chat)

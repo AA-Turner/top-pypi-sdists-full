@@ -52,6 +52,18 @@ def is_non_retryable(error: BaseException | None) -> bool:
     return _is_named(error, "ApplicationError") and getattr(error, "non_retryable", False) is True
 
 
+def is_retryable(error: BaseException) -> bool:
+    """Whether another attempt can succeed: false only when ``error`` or an error that caused it
+    is non-retryable."""
+
+    current: BaseException | None = error
+    while current is not None:
+        if is_non_retryable(current):
+            return False
+        current = current.__cause__
+    return True
+
+
 def is_cancelled_exception(error: BaseException) -> bool:
     """Temporal's ``is_cancelled_exception``, by names only: a cancellation, or a failure a
     cancellation caused.
@@ -105,6 +117,7 @@ __all__ = [
     "is_activity_error",
     "is_cancelled_exception",
     "is_non_retryable",
+    "is_retryable",
     "is_temporal_cancellation",
     "is_temporal_error",
 ]

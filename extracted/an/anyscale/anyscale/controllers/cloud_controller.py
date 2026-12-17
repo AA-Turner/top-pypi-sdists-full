@@ -2768,6 +2768,23 @@ class CloudController(BaseController):
             f"in cloud {cloud_name}."
         )
 
+    def change_cloud_resource_namespace(
+        self, cloud_name: str, resource_name: str, namespace: str, add: bool
+    ) -> None:
+        cloud_id, _ = get_cloud_id_and_name(self.api_client, cloud_name=cloud_name)
+        self.api_client.update_cloud_resource_namespace_api_v2_clouds_cloud_id_update_resource_namespace_put(
+            cloud_id=cloud_id,
+            cloud_resource_name=resource_name,
+            namespace=namespace,
+            remove=not add,
+        )
+        action = (
+            f"Added namespace {namespace} to" if add else f"Removed namespace {namespace} from"
+        )
+        self.log.info(
+            f"{action} the allowed namespaces of resource {resource_name} in cloud {cloud_name}."
+        )
+
     def remove_cloud_resource(
         self,
         cloud_name: str,

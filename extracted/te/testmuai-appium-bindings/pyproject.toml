@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "testmuai-appium-bindings"
-version = "0.4.19"
+version = "0.4.20"
 description = "Testmu binding for Appium Python — thin mobile test runtime for LambdaTest exports"
 requires-python = ">=3.11"
 license = "LicenseRef-Proprietary"
@@ -36,6 +36,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# Test Inbox email reads: the shared inbox package lives in the Playwright Python binding.
+# A floor, not a pin: browser-agent and auteur pin that binding with ==.
+inbox = ["testmuai-playwright-bindings>=0.1.67b2"]
 dev = [
     "pytest>=8.0",
     "pytest-mock>=3.12",

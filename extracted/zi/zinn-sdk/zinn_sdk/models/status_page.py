@@ -30,8 +30,7 @@ class StatusPage:
         slug (str):
         title (str):
         monitor_ids (list[str]):
-        colours (StatusPageColours): Hex colours (#rrggbb). Text and background pairs need 4.5:1 contrast; brand needs
-            3:1 on the background.
+        colours (StatusPageColours): Hex colours (#rrggbb; a short
         theme (StatusPageTheme):
         timezone (str):
         default_locale (str):

@@ -30,6 +30,7 @@ import logging
 from selenium.common.exceptions import StaleElementReferenceException
 
 from testmu_appium import _config
+from testmu_appium._inbox import on_email_page
 from testmu_appium._errors import (
     TestmuConfigError,
     UnknownStrategy,
@@ -175,6 +176,7 @@ def _read_local(driver, selectors, selected_attribute_name: str, *, description:
     return _LOCAL_MISS
 
 
+@on_email_page("textual_query")
 def textual_query(
     driver,
     *,

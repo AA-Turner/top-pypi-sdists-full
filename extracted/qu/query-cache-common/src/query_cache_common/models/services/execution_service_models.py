@@ -131,6 +131,7 @@ class RecordExecutionsRequest(BaseSerDeModel):
 @proto_dataclass(execution_service_pb2.RecordExecutionsResponse)
 class RecordExecutionsResponse(BaseSerDeModel):
     records_stored: int = 0
+    execution_ids: t.List[str] = field(default_factory=list)
 
 
 @proto_dataclass(execution_service_pb2.ResolveDeferredRelationsRequest)

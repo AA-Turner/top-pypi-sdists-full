@@ -107,6 +107,8 @@ class TrlTracker:
         #: `training_step` calls since the last optimizer step: where a generation sits inside its step.
         self.micro_index = 0
         self.max_staleness: int | None = None
+        #: The trainer's 0-based pass over its train data (`_watch_epochs`); None when it did not say.
+        self.data_epoch: int | None = None
         self.is_finished = not is_enabled
         self._should_record_sft = should_record_sft
         self._reward_max = reward_max
@@ -240,6 +242,11 @@ class TrlTracker:
         max_steps = int(getattr(getattr(self.trainer, "state", None), "max_steps", 0) or 0)
         return min(end, max_steps) if max_steps > 0 else end
 
+    def get_data_epoch(self) -> int | None:
+        """The pass the trainer is in now: a train batch drawn now is in it, and an eval now runs on its weights
+        (episodes C1). None before transformers sets one."""
+        return self.data_epoch
+
     def take_call(self, split: str, step: int, count: int = 1) -> int:
         """The ordinal of this generation call at (split, step): two evals at one step never share a key. ``count``
         reserves that many in a row (GOLD's buffered slices) and returns the first."""
@@ -280,13 +287,13 @@ class TrlTracker:
 
     def make_labeled_parts(
         self, batch: Mapping[str, Any], step: int, *, split: str, writer: dict | None, extras: dict[str, Any],
-        call: int | None = None,
+        call: int | None = None, data_epoch: int | None = None,
     ) -> list[dict]:
         """A distillation micro-batch the step trains on (or an eval batch) as parts: one generator part per row
         (prompt and completion from the labels, the dataset row's task, scenario and label when the collator kept
         it, ``writer`` as its writer, graded by the teacher) and, for a train row, the trainer part of step
         ``step + 1`` that trains on it (GKD, GOLD). ``call``: the ordinal taken when the batch was generated (its live
-        rows' keys), else a fresh one."""
+        rows' keys), else a fresh one; ``data_epoch``: the pass it was drawn in (`get_data_epoch`)."""
         scorer = self.make_teacher_scorer()
         call = self.take_call(split, step) if call is None else call
         is_train = split == "train"
@@ -308,6 +315,8 @@ class TrlTracker:
             }
             if writer is not None:
                 part["generated_by"] = [{"model": writer}]
+            if data_epoch is not None:
+                part["data_epoch"] = data_epoch
             parts.append(part)
             if is_train:
                 parts.append({"key": key, "role": "trainer", "consumed_step": step + 1, "consumed_until_step": step + 1,
@@ -373,6 +382,7 @@ class TrlTracker:
         cls = pick_recorder(self.trainer, should_record_sft=self._should_record_sft)
         self.recorder = cls(self) if cls is not None else None
         self._wrap_trainer()
+        self.guard.call("the epoch", self._watch_epochs)
         self._callback = TrlCallback(self)
         self.trainer.add_callback(self._callback)
         if self.recorder is not None:
@@ -426,6 +436,53 @@ class TrlTracker:
 
         self.install(trainer, "train", call_train)
         self.install(trainer, "training_step", call_training_step)
+
+    def _watch_epochs(self) -> None:
+        """The epoch transformers hands the train dataloader as each one starts (`set_epoch(epoch)`, from
+        `global_step // updates per epoch` on a resume), which accelerate passes down to the loader's sampler. Not
+        `state.epoch` (fractional progress) and not the `train/epoch` metric."""
+        trainer = self.trainer
+        get_loader = getattr(trainer, "get_train_dataloader", None)
+        if not callable(get_loader):
+            return
+
+        @functools.wraps(get_loader)
+        def call_get_loader(*args: Any, **kwargs: Any) -> Any:
+            loader = get_loader(*args, **kwargs)
+            self.data_epoch = None
+            self.guard.call("the epoch", self._watch_sampler_epochs, loader)
+            return loader
+
+        self.install(trainer, "get_train_dataloader", call_get_loader)
+
+    def _watch_sampler_epochs(self, loader: Any) -> None:
+        """The sampler the prepared loader draws from keeps each epoch it is set to: on this object, not the loader,
+        because a resume's first epoch is set on a new skipping loader over the same sampler (transformers 5.22
+        `_run_epoch`), and not by wrapping it, because accelerate swaps a `RandomSampler` by type. A loader with no
+        length (an iterable dataset) sends none: transformers restarts its count at 0 on a resume."""
+        batches = getattr(loader, "batch_sampler", None)
+        shard = getattr(batches, "batch_sampler", None)  # accelerate's `BatchSamplerShard` holds the plain one
+        sampler = getattr(batches if shard is None else shard, "sampler", None)
+        try:
+            has_length = sampler is not None and len(loader) > 0
+        except Exception:  # noqa: BLE001 -- no length: no epoch
+            has_length = False
+        if not has_length:
+            return
+        set_epoch = getattr(sampler, "set_epoch", None)
+        # A shard's sampler with no `set_epoch` of its own let accelerate hand the epoch to the dataset instead
+        # (`data_loader.py:619-628`); the one installed here pre-empts that branch, so it hands it on itself.
+        dataset_set_epoch = getattr(getattr(loader, "dataset", None), "set_epoch", None)
+        should_forward = shard is not None and not callable(set_epoch) and callable(dataset_set_epoch)
+
+        def call_set_epoch(epoch: Any, *args: Any, **kwargs: Any) -> Any:
+            is_count = isinstance(epoch, int) and not isinstance(epoch, bool) and epoch >= 0
+            self.data_epoch = epoch if is_count else None
+            if callable(set_epoch):
+                return set_epoch(epoch, *args, **kwargs)
+            return dataset_set_epoch(epoch) if should_forward else None
+
+        self.install(sampler, "set_epoch", call_set_epoch)
 
     def _open_for_train(self, resume: Any) -> None:
         """Before transformers' `train()` runs: the run opens (a resume reopens it with a rewind) here, so the HF

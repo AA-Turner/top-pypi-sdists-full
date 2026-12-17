@@ -6,12 +6,13 @@ from contrast.agent.assess.rules.response.base_response_rule import BaseResponse
 
 class CacheControlsRule(BaseResponseRule):
     GOOD_VALUES = ("no-cache", "no-store")
+    inspects_body = True
 
     @property
     def name(self):
         return "cache-controls-missing"
 
-    def is_violated(self, headers, _, form_tags, meta_tags):
+    def is_violated(self, headers, form_tags, meta_tags):
         header_violated, header_properties = self.is_header_violated(headers)
         if not header_violated:
             # If header is correctly configured for this rule, no need to check body.

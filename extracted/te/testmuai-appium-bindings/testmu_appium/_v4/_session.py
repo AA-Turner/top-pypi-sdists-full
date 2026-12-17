@@ -418,6 +418,9 @@ def _end_session(driver) -> None:
     except Exception as e:  # noqa: BLE001 — teardown must not replace the verdict
         _log.warning("[testmu] driver.quit() failed: %s", e)
     _clear_drivers()
+    # End this test's Test Inbox owner (does nothing unless an email step used the inbox).
+    from testmu_appium import _inbox
+    _inbox.end_test()
 
 
 def run(fn: Callable, profile: str = "default") -> None:

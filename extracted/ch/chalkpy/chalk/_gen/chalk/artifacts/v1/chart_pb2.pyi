@@ -230,6 +230,8 @@ class MetricKind(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     METRIC_KIND_NODE_MEMORY_UTILIZATION_PERCENT: _ClassVar[MetricKind]
     METRIC_KIND_NODE_CPU_REQUEST_PERCENT: _ClassVar[MetricKind]
     METRIC_KIND_NODE_MEMORY_REQUEST_PERCENT: _ClassVar[MetricKind]
+    METRIC_KIND_MULTI_QUERY_RATE: _ClassVar[MetricKind]
+    METRIC_KIND_MULTI_QUERY_LATENCY: _ClassVar[MetricKind]
 
 class FilterKind(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     __slots__ = ()
@@ -301,6 +303,8 @@ class ComparatorKind(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     COMPARATOR_KIND_EQ: _ClassVar[ComparatorKind]
     COMPARATOR_KIND_NEQ: _ClassVar[ComparatorKind]
     COMPARATOR_KIND_ONE_OF: _ClassVar[ComparatorKind]
+    COMPARATOR_KIND_MATCHES: _ClassVar[ComparatorKind]
+    COMPARATOR_KIND_NOT_MATCHES: _ClassVar[ComparatorKind]
 
 class WindowFunctionKind(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     __slots__ = ()
@@ -644,6 +648,8 @@ METRIC_KIND_NODE_CPU_UTILIZATION_PERCENT: MetricKind
 METRIC_KIND_NODE_MEMORY_UTILIZATION_PERCENT: MetricKind
 METRIC_KIND_NODE_CPU_REQUEST_PERCENT: MetricKind
 METRIC_KIND_NODE_MEMORY_REQUEST_PERCENT: MetricKind
+METRIC_KIND_MULTI_QUERY_RATE: MetricKind
+METRIC_KIND_MULTI_QUERY_LATENCY: MetricKind
 FILTER_KIND_UNSPECIFIED: FilterKind
 FILTER_KIND_FEATURE_STATUS: FilterKind
 FILTER_KIND_FEATURE_NAME: FilterKind
@@ -709,6 +715,8 @@ COMPARATOR_KIND_UNSPECIFIED: ComparatorKind
 COMPARATOR_KIND_EQ: ComparatorKind
 COMPARATOR_KIND_NEQ: ComparatorKind
 COMPARATOR_KIND_ONE_OF: ComparatorKind
+COMPARATOR_KIND_MATCHES: ComparatorKind
+COMPARATOR_KIND_NOT_MATCHES: ComparatorKind
 WINDOW_FUNCTION_KIND_UNSPECIFIED: WindowFunctionKind
 WINDOW_FUNCTION_KIND_COUNT: WindowFunctionKind
 WINDOW_FUNCTION_KIND_MEAN: WindowFunctionKind

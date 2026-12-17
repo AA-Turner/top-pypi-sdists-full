@@ -87,11 +87,20 @@ def _parse_response(
 def _build_response(
     *, client: AuthenticatedClient | Client, response: httpx2.Response
 ) -> Response[BuildWithDeploys | Error]:
+    try:
+        parsed = _parse_response(client=client, response=response)
+    except (KeyError, TypeError, ValueError):
+        # An edge proxy can send an error with a body that is not the documented
+        # JSON, such as plain text or HTML. Keep the status and the headers, as
+        # for an undocumented status.
+        if not response.is_error:
+            raise
+        parsed = None
     return Response(
         status_code=HTTPStatus(response.status_code),
         content=response.content,
         headers=response.headers,
-        parsed=_parse_response(client=client, response=response),
+        parsed=parsed,
     )
 
 
@@ -103,8 +112,9 @@ def sync_detailed(
 ) -> Response[BuildWithDeploys | Error]:
     """Trigger a build
 
-     Start a new build of the build source at the current HEAD of its
-    branch, even if an up-to-date build already exists.
+     Start a new build of the build source, even if an up-to-date build
+    already exists. Builds at the current HEAD of the build source's branch
+    unless `commitId` is specified.
 
     By default, all services linked to the build source with autodeploy enabled
     will be deployed. Use `deploy.serviceScope` to override this and choose specific
@@ -148,8 +158,9 @@ def sync(
 ) -> BuildWithDeploys | Error | None:
     """Trigger a build
 
-     Start a new build of the build source at the current HEAD of its
-    branch, even if an up-to-date build already exists.
+     Start a new build of the build source, even if an up-to-date build
+    already exists. Builds at the current HEAD of the build source's branch
+    unless `commitId` is specified.
 
     By default, all services linked to the build source with autodeploy enabled
     will be deployed. Use `deploy.serviceScope` to override this and choose specific
@@ -188,8 +199,9 @@ async def asyncio_detailed(
 ) -> Response[BuildWithDeploys | Error]:
     """Trigger a build
 
-     Start a new build of the build source at the current HEAD of its
-    branch, even if an up-to-date build already exists.
+     Start a new build of the build source, even if an up-to-date build
+    already exists. Builds at the current HEAD of the build source's branch
+    unless `commitId` is specified.
 
     By default, all services linked to the build source with autodeploy enabled
     will be deployed. Use `deploy.serviceScope` to override this and choose specific
@@ -231,8 +243,9 @@ async def asyncio(
 ) -> BuildWithDeploys | Error | None:
     """Trigger a build
 
-     Start a new build of the build source at the current HEAD of its
-    branch, even if an up-to-date build already exists.
+     Start a new build of the build source, even if an up-to-date build
+    already exists. Builds at the current HEAD of the build source's branch
+    unless `commitId` is specified.
 
     By default, all services linked to the build source with autodeploy enabled
     will be deployed. Use `deploy.serviceScope` to override this and choose specific

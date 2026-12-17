@@ -14,6 +14,15 @@ from datetime import datetime, timedelta
 from typing import Dict, List, Optional, Any, Generator, Tuple
 
 from tokensafe.paths import resolve_data_dir
+from tokensafe.timeutil import (
+    local_day_key,
+    local_midnight_utc_iso,
+    local_today,
+    parse_stored_ts,
+    utc_cutoff_iso,
+    utc_now_iso,
+    utc_now_naive,
+)
 
 USD_PER_TOKEN = 3.00 / 1_000_000.0  # Claude Sonnet baseline ($3.00 / 1M tokens)
 
@@ -83,7 +92,13 @@ ESTIMATED_EVENT_TYPES = frozenset({
 # conversation history, tool results, output), which `usage_turns` cannot
 # express — it holds only the four billing buckets. Without it a 134k request
 # has no visible cause.
-SCHEMA_VERSION = 11
+# v12 stores `events.timestamp` (and the other instant columns) in UTC:
+# pre-v12 rows were local wall-clock strings that the trajectory recorder and
+# the transcript readers read as UTC, shifting every step by the machine's
+# offset. `_migrate_timestamps_to_utc` rewrites the legacy rows once;
+# `quota_daily.day_key` stays a local calendar day because it names the user's
+# day, not an instant.
+SCHEMA_VERSION = 12
 
 # Lifetime rollup split columns (user_version 7). Pre-v7 rollup mass is
 # total_* minus these, i.e. legacy.
@@ -150,6 +165,15 @@ _AUTOPRUNE_INTERVAL = float(os.environ.get("TOKENSAFE_AUTOPRUNE_INTERVAL", "3600
 # migration (caught by test_legacy_rows_relabelled_on_migration). The probe is
 # not a cost anyway — the cached connection means it runs on the same handle the
 # first real query uses.
+
+
+def _usd_short(tokens: int) -> str:
+    """Approximate dollar value of a token count, for the footer line.
+
+    Uses the module's single baseline rate (USD_PER_TOKEN) so the footer
+    figure and est_usd_saved never disagree.
+    """
+    return f"~${max(0, int(tokens or 0)) * USD_PER_TOKEN:,.2f}"
 
 
 def _short_tokens(n: int) -> str:
@@ -551,6 +575,56 @@ class MetricsTracker:
             except sqlite3.OperationalError:
                 pass
 
+    @staticmethod
+    def _migrate_timestamps_to_utc(cursor) -> int:
+        """user_version 12: rewrites legacy local wall-clock rows as UTC.
+
+        Pre-v12 rows stored `datetime.now()`, so every instant column held the
+        machine's local wall-clock time with no offset. Each naive ISO value is
+        converted through the local zone once; values that already carry an
+        offset (or are not ISO) are left alone. `quota_daily.day_key` is not
+        touched: it is a local calendar day by design.
+        """
+        from tokensafe.timeutil import local_naive_to_utc_iso
+
+        targets = (
+            ("events", "id", "timestamp"),
+            ("sessions", "rowid", "created_at"),
+            ("sessions", "rowid", "last_updated"),
+            ("conversation_totals", "rowid", "first_event_at"),
+            ("conversation_totals", "rowid", "updated_at"),
+            ("usage_sessions", "rowid", "updated_at"),
+            ("quota_daily", "rowid", "updated_at"),
+        )
+        converted = 0
+        for table, key, column in targets:
+            try:
+                exists = cursor.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name = ?", (table,)
+                ).fetchone()
+                if not exists:
+                    continue
+                rows = cursor.execute(
+                    f"SELECT {key} AS k, {column} AS v FROM {table} "
+                    f"WHERE {column} IS NOT NULL AND {column} <> ''"
+                ).fetchall()
+            except sqlite3.Error:
+                continue
+            updates = []
+            for row in rows:
+                new_value = local_naive_to_utc_iso(row["v"])
+                if new_value and new_value != str(row["v"]):
+                    updates.append((new_value, row["k"]))
+            if updates:
+                try:
+                    cursor.executemany(
+                        f"UPDATE {table} SET {column} = ? WHERE {key} = ?", updates
+                    )
+                    converted += len(updates)
+                except sqlite3.Error:
+                    continue
+        return converted
+
     def _init_db(self):
         with _METRICS_INIT_LOCK:
             if self.db_path in _INITIALIZED_METRICS_DBS and os.path.exists(self.db_path) and os.path.getsize(self.db_path) > 0:
@@ -659,6 +733,8 @@ class MetricsTracker:
                         """)
                         if user_ver < 7:
                             cursor.execute(_V7_RELABEL_SQL)
+                        if user_ver < 12:
+                            self._migrate_timestamps_to_utc(cursor)
                         try:
                             cursor.execute(f"PRAGMA user_version = {SCHEMA_VERSION};")
                         except sqlite3.Error:
@@ -813,16 +889,20 @@ class MetricsTracker:
                         updated_at TEXT NOT NULL
                     )
                 """)
+                # Legacy rows stored local wall-clock time: normalise them before
+                # any UTC cutoff below reads them.
+                if user_ver < 12:
+                    self._migrate_timestamps_to_utc(cursor)
                 # One-time backfill for existing DBs so pre-upgrade 30d measured usage is captured
                 row_qd = cursor.execute("SELECT COUNT(*) FROM quota_daily").fetchone()
                 if row_qd and int(row_qd[0]) == 0:
-                    cutoff_30 = (datetime.now() - timedelta(days=30)).isoformat()
+                    cutoff_30 = utc_cutoff_iso(days=30)
                     cursor.execute("""
                         INSERT OR IGNORE INTO quota_daily (day_key, measured_saved, updated_at)
-                        SELECT substr(timestamp, 1, 10), COALESCE(SUM(saved_tokens), 0), MAX(timestamp)
+                        SELECT date(timestamp, 'localtime'), COALESCE(SUM(saved_tokens), 0), MAX(timestamp)
                         FROM events
                         WHERE timestamp >= ? AND measurement = 'measured' AND saved_tokens > 0
-                        GROUP BY substr(timestamp, 1, 10)
+                        GROUP BY date(timestamp, 'localtime')
                     """, (cutoff_30,))
                 try:
                     cursor.execute(f"PRAGMA user_version = {SCHEMA_VERSION};")
@@ -870,7 +950,7 @@ class MetricsTracker:
     def _sync_quota_mirror(self, day_key: str, delta_measured: int = 0) -> int:
         """Merges quota_daily with a sidecar ledger under file lock so concurrent hooks cannot drop deltas."""
         mirror_path = self._quota_mirror_path()
-        cutoff_day = (datetime.now() - timedelta(days=30)).strftime("%Y-%m-%d")
+        cutoff_day = local_day_key(30)  # local calendar day, like day_key
 
         def _do():
             data: Dict[str, Any] = {"days": {}, "server_floor": 0, "server_floor_ts": 0}
@@ -972,7 +1052,8 @@ class MetricsTracker:
         saved_tokens = max(0, original_tokens - optimized_tokens)
         reduction_pct = (saved_tokens / original_tokens * 100.0) if original_tokens > 0 else 0.0
         est_usd = round(saved_tokens * USD_PER_TOKEN, 6)
-        now_iso = datetime.now().isoformat()
+        now_iso = utc_now_iso()
+        day_key = local_day_key()
         details_json = json.dumps(details or {}, ensure_ascii=False)
         # Hook events pass their conversation id (or it is their session id);
         # MCP events pass the host marker id, while the mcp:* session key
@@ -1029,7 +1110,6 @@ class MetricsTracker:
 
             # 4. Monotonic 30-day measured quota ledger (never eroded by >5k event pruning)
             if measurement_label == "measured" and saved_tokens > 0:
-                day_key = now_iso[:10]
                 cursor.execute("""
                     INSERT INTO quota_daily (day_key, measured_saved, updated_at)
                     VALUES (?, ?, ?)
@@ -1039,7 +1119,7 @@ class MetricsTracker:
                 """, (day_key, saved_tokens, now_iso))
 
         if measurement_label == "measured" and saved_tokens > 0:
-            self._sync_quota_mirror(now_iso[:10], saved_tokens)
+            self._sync_quota_mirror(day_key, saved_tokens)
             # Measured savings are what the quota counts: drop the short-lived
             # aggregate so no quota check can read a figure from before this
             # write (estimated events leave it alone — that is the hook path).
@@ -1122,7 +1202,7 @@ class MetricsTracker:
         ``events`` / ``saved_tokens`` / ``usd_saved`` are MEASURED only; the
         counterfactual share is reported apart under the ``*_estimated`` keys."""
         days = max(1, int(days))
-        cutoff = (datetime.now() - timedelta(days=days)).isoformat()
+        cutoff = utc_cutoff_iso(days=days)
         empty = {
             "events": 0, "saved_tokens": 0, "usd_saved": 0.0,
             "events_estimated": 0, "saved_tokens_estimated": 0, "usd_saved_estimated": 0.0,
@@ -1161,7 +1241,7 @@ class MetricsTracker:
         returned as zeros rather than omitted (the chart needs a dense axis).
         """
         days = max(1, min(90, int(days or 14)))
-        today = datetime.now().date()
+        today = local_today()
         start = today - timedelta(days=days - 1)
         buckets: Dict[str, int] = {
             (start + timedelta(days=offset)).isoformat(): 0 for offset in range(days)
@@ -1182,7 +1262,7 @@ class MetricsTracker:
                     FROM events
                     WHERE timestamp >= ? AND measurement = 'measured' AND saved_tokens > 0
                     """,
-                    (today.isoformat() + "T00:00:00",),
+                    (local_midnight_utc_iso(today),),
                 ).fetchone()
                 if live:
                     day_key = today.isoformat()
@@ -1193,7 +1273,7 @@ class MetricsTracker:
 
     def get_today_saved(self) -> Dict[str, int]:
         """Today's measured positive-savings events and tokens (panel card)."""
-        start = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
+        start = local_midnight_utc_iso()
         try:
             with self._get_connection() as conn:
                 row = conn.cursor().execute(
@@ -1458,7 +1538,7 @@ class MetricsTracker:
         verdict as a miss.
         """
         window = max(1, int(days or 30))
-        cutoff = (datetime.now() - timedelta(days=window)).isoformat()
+        cutoff = utc_cutoff_iso(days=window)
         tool_calls = 0
         oumv_calls = 0
         substantive_calls = 0
@@ -1611,7 +1691,7 @@ class MetricsTracker:
     def get_command_accuracy(self, session_id: Optional[str] = None, days: int = 30) -> Dict[str, Any]:
         """Aggregates command-shape, repair, input-error, and read-dedupe events."""
         window = max(1, int(days or 30))
-        cutoff = (datetime.now() - timedelta(days=window)).isoformat()
+        cutoff = utc_cutoff_iso(days=window)
         shapes = 0
         repairs = 0
         read_dedupes = 0
@@ -1706,7 +1786,7 @@ class MetricsTracker:
         cache_write_tokens: int = 0,
     ) -> None:
         """Upserts one session's measured transcript totals plus the byte offset."""
-        now = datetime.now().isoformat()
+        now = utc_now_iso()
         with self._get_connection() as conn:
             conn.execute(
                 """
@@ -1802,7 +1882,7 @@ class MetricsTracker:
 
         cutoff = ""
         if days:
-            cutoff = (datetime.now() - timedelta(days=int(days))).isoformat()
+            cutoff = utc_cutoff_iso(days=int(days))
 
         with self._get_connection() as conn:
             turn_sql = (
@@ -2038,8 +2118,8 @@ class MetricsTracker:
         persistent sidecar ledger so neither >5,000-row auto-pruning nor deleting
         `metrics.db` drops counted Community usage.
         """
-        thirty_days_ago = (datetime.now() - timedelta(days=30)).isoformat()
-        thirty_days_day = thirty_days_ago[:10]
+        thirty_days_ago = utc_cutoff_iso(days=30)
+        thirty_days_day = local_day_key(30)
         with self._get_connection() as conn:
             cursor = conn.cursor()
             if measured_only:
@@ -2147,6 +2227,18 @@ class MetricsTracker:
         except Exception:
             return 0
 
+    def count_events_after(self, session_id: str, event_type: str, after_id: int = 0) -> int:
+        """Events of one type for a session recorded after `after_id` (row id order)."""
+        try:
+            with self._get_connection() as conn:
+                row = conn.execute(
+                    "SELECT COUNT(*) FROM events WHERE session_id = ? AND event_type = ? AND id > ?",
+                    (session_id, event_type, int(after_id or 0)),
+                ).fetchone()
+            return int(row[0]) if row else 0
+        except Exception:
+            return 0
+
     def count_events_by_action(self, session_id: str, event_type: str, action: str) -> int:
         """Number of events of one type+action for a session (protocol enforcement)."""
         try:
@@ -2181,18 +2273,18 @@ class MetricsTracker:
         """
         excluded = os.path.realpath(exclude_root) if exclude_root else ""
         try:
-            cutoff = datetime.now() - timedelta(minutes=float(max_age_min))
+            cutoff = utc_now_naive() - timedelta(minutes=float(max_age_min))
             with self._get_connection() as conn:
                 rows = conn.execute(
                     "SELECT timestamp, details FROM events "
                     "WHERE event_type = 'TURN_START' ORDER BY id DESC LIMIT 50"
                 ).fetchall()
             for row in rows:
-                try:
-                    if datetime.fromisoformat(str(row["timestamp"])) < cutoff:
-                        break
-                except Exception:
+                stored_ts = parse_stored_ts(row["timestamp"])
+                if stored_ts is None:
                     continue
+                if stored_ts < cutoff:
+                    break
                 try:
                     details = json.loads(row["details"] or "{}")
                 except Exception:
@@ -2259,10 +2351,10 @@ class MetricsTracker:
                     event_root = str(details.get("root") or "")
                     if not event_root:
                         continue
-                    try:
-                        age = datetime.now() - datetime.fromisoformat(str(row["timestamp"]))
-                    except Exception:
+                    stored_ts = parse_stored_ts(row["timestamp"])
+                    if stored_ts is None:
                         continue
+                    age = utc_now_naive() - stored_ts
                     if age > timedelta(minutes=30):
                         continue
                     anchor = row
@@ -2303,7 +2395,8 @@ class MetricsTracker:
                     " COALESCE(SUM(CASE WHEN measurement = 'measured' THEN 1 ELSE 0 END), 0) AS measured_events"
                     f" FROM events WHERE id > ? AND event_type NOT IN ('BUDGET_NUDGE','BUDGET_WARNING','FOOTER_MISSING',"
                     "  'FOOTER_PRINTED','FOOTER_REMINDER','FOOTER_SERVED','NOTIFICATION_TURN','PRIOR_CONTEXT_INJECTED',"
-                    "  'PROTOCOL_REMINDER','TURN_END','TURN_START','TURN_SUPERSEDED')"
+                    "  'PROTOCOL_REMINDER','TURN_END','TURN_START','TURN_SUPERSEDED',"
+                    "  'TURN_STEP','TURN_STEP_REMINDER')"
                     " AND NOT (event_type IN ('MCP_TOOL_USED','TOOL_CALL')"
                     "          AND details LIKE '%\"tool\": \"session_context\"%')"
                     f" AND measurement <> 'invalid' AND session_id IN ({placeholders})",
@@ -2370,12 +2463,14 @@ class MetricsTracker:
         if unknown_boundary:
             footer = (
                 f"⚡ **TokenSafe**: {turn_label} "
-                f"| Session unknown | Lifetime {_short_tokens(total_measured)} measured"
+                f"| Session unknown | Lifetime {_short_tokens(total_measured)} measured "
+                f"({_usd_short(total_measured)})"
             )
         else:
             footer = (
                 f"⚡ **TokenSafe**: {turn_label} "
-                f"| Session {session_saved:,} | Lifetime {_short_tokens(total_measured)} measured"
+                f"| Session {session_saved:,} | Lifetime {_short_tokens(total_measured)} measured "
+                f"({_usd_short(total_measured)})"
             )
         try:
             from tokensafe.version_checker import CURRENT_VERSION as _server_version
@@ -2449,6 +2544,8 @@ class MetricsTracker:
         token_tools = 0
         turn_events = 0
         unbound_tools = 0
+        turn_folded = 0
+        turn_expanded = 0
         session_saved = 0
         session_measured = 0
         session_estimated = 0
@@ -2481,12 +2578,54 @@ class MetricsTracker:
                     # conversation still starts at its TURN_START.
                     window_id = int(anchor["id"])
                     window = "turn"
-                    last_footer = cursor.execute(
-                        "SELECT id, timestamp FROM events WHERE event_type = 'FOOTER_SERVED'"
+                    # A footer the model did not print never reached the user, so
+                    # its window must not be consumed: when the Stop audit marked a
+                    # served footer as missing, this window falls back to the serve
+                    # before it and carries those calls forward (2026-12-16: a
+                    # 60-step, 131K-token turn vanished from the next footer after
+                    # the model skipped the line). Without an audit row the latest
+                    # served footer still anchors the window.
+                    served_rows = cursor.execute(
+                        "SELECT id FROM events WHERE event_type = 'FOOTER_SERVED'"
                         " AND (conversation_id = ? OR (conversation_id IS NULL AND session_id = ?))"
-                        " ORDER BY id DESC LIMIT 1",
+                        " ORDER BY id DESC LIMIT 20",
                         (conv, conv),
-                    ).fetchone()
+                    ).fetchall()
+                    last_footer = None
+                    if served_rows:
+                        missing_rows = cursor.execute(
+                            "SELECT id, details FROM events WHERE event_type = 'FOOTER_MISSING'"
+                            " AND (conversation_id = ? OR (conversation_id IS NULL AND session_id = ?))"
+                            " ORDER BY id DESC LIMIT 20",
+                            (conv, conv),
+                        ).fetchall()
+                        unprinted_ids: List[int] = []
+                        for mrow in missing_rows:
+                            try:
+                                mdetails = json.loads(mrow["details"] or "{}")
+                            except (TypeError, ValueError):
+                                mdetails = {}
+                            if int(mdetails.get("footer_served") or 0) > 0:
+                                unprinted_ids.append(int(mrow["id"]))
+                        for idx, srow in enumerate(served_rows):
+                            lo = int(srow["id"])
+                            hi = int(served_rows[idx - 1]["id"]) if idx > 0 else None
+                            if any(m > lo and (hi is None or m < hi) for m in unprinted_ids):
+                                continue
+                            last_footer = srow
+                            break
+                        if last_footer is None and unprinted_ids:
+                            # Every served footer was unprinted: carry the window
+                            # back to the TURN_START that opened the first one.
+                            prior = cursor.execute(
+                                "SELECT id FROM events WHERE event_type = 'TURN_START'"
+                                " AND (conversation_id = ? OR (conversation_id IS NULL AND session_id = ?))"
+                                " AND id < ? ORDER BY id DESC LIMIT 1",
+                                (conv, conv, int(served_rows[0]["id"])),
+                            ).fetchone()
+                            if prior is not None:
+                                window_id = int(prior["id"])
+                                window = "since_last_footer"
                     if last_footer is not None:
                         window_id = int(last_footer["id"])
                         window = "since_last_footer"
@@ -2498,11 +2637,14 @@ class MetricsTracker:
                         " COALESCE(SUM(CASE WHEN event_type = 'MCP_TOOL_USED' THEN 1 ELSE 0 END), 0) AS mcp_uses,"
                         " COALESCE(SUM(CASE WHEN event_type = 'TOOL_CALL' THEN 1 ELSE 0 END), 0) AS mcp_tool_calls,"
                         " COALESCE(SUM(CASE WHEN event_type IN ('COMMAND_FILTER','COMMAND_REPAIR') THEN 1 ELSE 0 END), 0) AS command_filters,"
+                        " COALESCE(SUM(CASE WHEN event_type = 'MCP_FOLD' THEN 1 ELSE 0 END), 0) AS folds,"
+                        " COALESCE(SUM(CASE WHEN event_type = 'TOOL_CALL' AND (details LIKE '%\"tool\": \"expand_ref\"%' OR details LIKE '%\"action\": \"expand\"%') THEN 1 ELSE 0 END), 0) AS expands,"
                         " COALESCE(SUM(CASE WHEN measurement = 'measured' THEN 1 ELSE 0 END), 0) AS measured_events"
                         " FROM events WHERE id > ? AND measurement <> 'invalid'"
                         " AND event_type NOT IN ('BUDGET_NUDGE','BUDGET_WARNING','FOOTER_MISSING',"
                         "  'FOOTER_PRINTED','FOOTER_REMINDER','FOOTER_SERVED','NOTIFICATION_TURN','PRIOR_CONTEXT_INJECTED',"
-                        "  'PROTOCOL_REMINDER','TURN_END','TURN_START','TURN_SUPERSEDED')"
+                        "  'PROTOCOL_REMINDER','TURN_END','TURN_START','TURN_SUPERSEDED',"
+                    "  'TURN_STEP','TURN_STEP_REMINDER')"
                         " AND NOT (event_type IN ('MCP_TOOL_USED','TOOL_CALL')"
                         "          AND details LIKE '%\"tool\": \"session_context\"%')"
                         " AND (conversation_id = ? OR (conversation_id IS NULL AND session_id = ?))",
@@ -2515,6 +2657,8 @@ class MetricsTracker:
                     token_tools = max(int(row["mcp_uses"] or 0), int(row["mcp_tool_calls"] or 0))
                     host_steps = max(int(row["host_calls"] or 0), int(row["command_filters"] or 0))
                     steps = host_steps + token_tools
+                    turn_folded = int(row["folds"] or 0)
+                    turn_expanded = int(row["expands"] or 0)
                     if turn_events == 0 and token_tools == 0:
                         # A missing PreToolUse marker for an MCP tool (older
                         # hooks.json did not match mcp__tokensafe__*) leaves the
@@ -2632,12 +2776,15 @@ class MetricsTracker:
             turn_label = f"{unbound_tools} unbound call{plural} | savings unavailable"
         elif turn_saved == 0 and turn_saved_estimated == 0 and token_tools == 0:
             turn_label = f"no TokenSafe calls this turn | {steps} steps"
-        elif turn_saved == 0 and turn_saved_estimated == 0 and token_tools == 0:
-            turn_label = f"no TokenSafe calls this turn | {steps} steps"
         else:
             parts = [f"+{turn_saved:,} measured"]
             if turn_saved_estimated > 0:
                 parts.append(f"+{turn_saved_estimated:,} est")
+            if turn_folded > 0:
+                # Output was shortened by fold markers the model may restore:
+                # say so, so the count is visible instead of silently lost.
+                expanded = f"{turn_expanded} expanded" if turn_expanded else "none expanded"
+                parts.append(f"{turn_folded} folded, {expanded}")
             turn_label = " ".join(parts) + f" | {steps} steps"
         if session_known:
             _total = session_measured + session_estimated
@@ -2651,7 +2798,8 @@ class MetricsTracker:
             session_label = "unknown"
         footer = (
             f"⚡ **TokenSafe**: {turn_label} "
-            f"| Session {session_label} | Lifetime {_short_tokens(total_measured)} measured"
+            f"| Session {session_label} | Lifetime {_short_tokens(total_measured)} measured "
+            f"({_usd_short(total_measured)})"
         )
         try:
             from tokensafe.version_checker import CURRENT_VERSION as _server_version
@@ -2703,6 +2851,8 @@ class MetricsTracker:
             "session_saved_tokens": session_saved,
             "session_measured_tokens": session_measured,
             "session_estimated_tokens": session_estimated,
+            "folded_blocks": turn_folded,
+            "expanded_blocks": turn_expanded,
             "turn_id": int(anchor["id"]) if anchor is not None else None,
             "since": since,
             "root": wanted_root or None,
@@ -2730,7 +2880,7 @@ class MetricsTracker:
         params: Tuple[Any, ...] = ()
         if days and int(days) > 0:
             window = " WHERE timestamp >= ?"
-            params = ((datetime.now() - timedelta(days=int(days))).isoformat(),)
+            params = (utc_cutoff_iso(days=int(days)),)
         try:
             with self._get_connection() as conn:
                 row = conn.cursor().execute(
@@ -2917,7 +3067,7 @@ class MetricsTracker:
         params = []
 
         if days is not None and days > 0:
-            cutoff_time = (datetime.now() - timedelta(days=days)).isoformat()
+            cutoff_time = utc_cutoff_iso(days=days)
             where_clauses.append("timestamp < ?")
             params.append(cutoff_time)
 
@@ -3061,7 +3211,7 @@ class MetricsTracker:
                 # 5. Delete pruned events
                 cursor.execute(f"DELETE FROM events WHERE {combined_where}", params)
 
-        cutoff_qd = (datetime.now() - timedelta(days=45)).strftime("%Y-%m-%d")
+        cutoff_qd = local_day_key(45)
         cutoff_banner = int(time.time()) - 30 * 86400
         with self._get_connection() as conn:
             conn.execute("DELETE FROM quota_daily WHERE day_key < ?", (cutoff_qd,))
@@ -3072,7 +3222,7 @@ class MetricsTracker:
             # Per-call spend rows follow the same retention as the events they
             # explain, with a hard cap for hosts that carry no timestamps.
             if days is not None and days > 0:
-                cutoff_iso = (datetime.now() - timedelta(days=days)).isoformat()
+                cutoff_iso = utc_cutoff_iso(days=days)
                 try:
                     conn.execute(
                         "DELETE FROM usage_turns WHERE ts <> '' AND ts < ?", (cutoff_iso,)

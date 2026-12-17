@@ -1,4 +1,3 @@
-import datetime
 import http.client
 import io
 import json
@@ -11,22 +10,18 @@ import time
 import h2.config
 import h2.connection
 import h2.events
+import h2.settings
 import httpx
 import pytest
 import requests
 import websocket
-from cryptography import x509
-from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import ec
-from cryptography.x509.oid import NameOID
-from twisted.internet import ssl
 from twisted.internet.address import IPv4Address
 from twisted.internet.error import ConnectionDone
 from twisted.internet.task import Clock
 from twisted.internet.testing import StringTransport
-from twisted.protocols.tls import TLSMemoryBIOFactory
 from twisted.python.failure import Failure
 from twisted.web._http2 import H2Connection
+from twisted.web.http import Request as TwistedHTTPRequest
 from twisted.web.http_headers import Headers as TwistedHeaders
 from twisted.web.server import Site
 from wsproto import ConnectionType, WSConnection, events
@@ -36,6 +31,7 @@ from rolo import Request, Response, Router, route
 from rolo.dispatcher import handler_dispatcher
 from rolo.gateway import Gateway, HandlerChain, RequestContext
 from rolo.gateway.handlers import RouterHandler
+from rolo.serving import SERVER_HEADER_PASSTHROUGH
 from rolo.serving.twisted import (
     H2_PREFACE,
     HeaderPreservingHTTPChannel,
@@ -48,7 +44,8 @@ from rolo.serving.twisted import (
     WebSocketChannel,
     WebsocketResourceDecorator,
 )
-from rolo.testing.pytest import _ServerInfo, get_random_tcp_port, wait_server_is_up
+from rolo.serving.twisted_grpc import GrpcH2Connection
+from rolo.serving.twisted_h2 import ClampedWindowH2Connection, RoloH2Connection
 from rolo.websocket import WebSocketListener, WebSocketRequest
 from rolo.websocket.adapter import CreateConnection, TextMessage
 from rolo.websocket.request import WebSocketDisconnectedError
@@ -180,59 +177,6 @@ def test_websocket_close_twice_before_request_finished():
     adapter.send(TextMessage("too late"))
 
     assert b"".join(transport.written) == sent
-
-
-@pytest.fixture(scope="module")
-def self_signed_cert() -> tuple[bytes, bytes]:
-    """A self-signed certificate and private key for ``localhost``, both PEM encoded."""
-    key = ec.generate_private_key(ec.SECP256R1())
-    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "localhost")])
-    now = datetime.datetime.now(datetime.timezone.utc)
-    cert = (
-        x509.CertificateBuilder()
-        .subject_name(name)
-        .issuer_name(name)
-        .public_key(key.public_key())
-        .serial_number(x509.random_serial_number())
-        .not_valid_before(now - datetime.timedelta(days=1))
-        .not_valid_after(now + datetime.timedelta(days=1))
-        .add_extension(x509.SubjectAlternativeName([x509.DNSName("localhost")]), critical=False)
-        .sign(key, hashes.SHA256())
-    )
-    key_pem = key.private_bytes(
-        serialization.Encoding.PEM,
-        serialization.PrivateFormat.PKCS8,
-        serialization.NoEncryption(),
-    )
-    return cert.public_bytes(serialization.Encoding.PEM), key_pem
-
-
-@pytest.fixture
-def serve_twisted_tls_server(twisted_reactor, self_signed_cert):
-    """Like ``serve_twisted_tcp_server``, but serves the protocol factory over TLS. The server accepts ``h2`` and
-    ``http/1.1`` via ALPN."""
-    ports = []
-
-    def _create(protocol_factory, scheme: str = "https"):
-        cert_pem, key_pem = self_signed_cert
-        certificate = ssl.PrivateCertificate.loadPEM(cert_pem + key_pem)
-        options = ssl.CertificateOptions(
-            privateKey=certificate.privateKey.original,
-            certificate=certificate.original,
-            acceptableProtocols=[b"h2", b"http/1.1"],
-        )
-        factory = TLSMemoryBIOFactory(options, False, protocol_factory)
-
-        port = get_random_tcp_port()
-        ports.append(twisted_reactor.listenTCP(port, factory))
-        srv = _ServerInfo("localhost", port, f"{scheme}://localhost:{port}")
-        assert wait_server_is_up(srv), f"gave up waiting for {srv}"
-        return srv
-
-    yield _create
-
-    for _port in ports:
-        _port.stopListening()
 
 
 @pytest.fixture
@@ -450,12 +394,12 @@ def test_http2_with_httpx(serve_twisted_gateway, serve_twisted_tls_server, tls):
 
 
 def _connect_protocol(
-    gateway: Gateway,
+    gateway: Gateway, transport: StringTransport | None = None
 ) -> tuple[PriorKnowledgeHTTPChannelProtocol, StringTransport]:
     protocol = TwistedGateway(gateway).buildProtocol(IPv4Address("TCP", "127.0.0.1", 12345))
     # schedule the channels' timeouts on a fake clock instead of the reactor running in another thread
     protocol.callLater = Clock().callLater
-    transport = StringTransport()
+    transport = transport or StringTransport()
     protocol.makeConnection(transport)
     return protocol, transport
 
@@ -484,6 +428,106 @@ def test_http1_request_starting_like_http2_preface(protocol_gateway):
         assert isinstance(protocol._channel, HeaderPreservingHTTPChannel)
     finally:
         protocol.connectionLost(Failure(ConnectionDone()))
+
+
+class _AlpnTransport(StringTransport):
+    """A transport on which ALPN negotiated ``h2``, like twisted's TLS transport."""
+
+    negotiatedProtocol = b"h2"
+
+
+@pytest.mark.parametrize("alpn", [True, False], ids=["alpn", "prior-knowledge"])
+def test_http2_connections_are_rolo_connections(protocol_gateway, alpn):
+    protocol, _ = _connect_protocol(protocol_gateway, _AlpnTransport() if alpn else None)
+    try:
+        protocol.dataReceived(H2_PREFACE)
+
+        assert isinstance(protocol._channel, RoloH2Connection)
+        assert isinstance(protocol._channel.conn, ClampedWindowH2Connection)
+    finally:
+        protocol.connectionLost(Failure(ConnectionDone()))
+
+
+@pytest.mark.parametrize(
+    "connection_class", [RoloH2Connection, GrpcH2Connection], ids=["rolo", "grpc"]
+)
+def test_http2_window_shrinks_below_data_in_flight(connection_class):
+    """
+    A client that lowers its SETTINGS_INITIAL_WINDOW_SIZE while response data is queued can make a stream's window
+    negative. twisted's sending loop then tried to send more than the window allowed, and stopped for good on h2's
+    FlowControlError, for every stream of the connection. The loop sends one frame per reactor iteration, so this
+    runs it one iteration at a time on a fake clock. Connections that serve gRPC send with the same loop.
+    """
+    clock = Clock()
+    connection = connection_class(reactor=clock)
+    connection.requestFactory = TwistedHTTPRequest
+    transport = StringTransport()
+    connection.makeConnection(transport)
+
+    client = h2.connection.H2Connection(
+        h2.config.H2Configuration(client_side=True, header_encoding=None)
+    )
+    client.initiate_connection()
+    # a request that doesn't end, so twisted doesn't render it: the test writes the response itself
+    request_headers = [
+        (b":method", b"POST"),
+        (b":scheme", b"http"),
+        (b":path", b"/upload"),
+        (b":authority", b"localhost"),
+    ]
+    client.send_headers(1, request_headers)
+    connection.dataReceived(client.data_to_send())
+    received = []
+
+    def exchange():
+        for event in client.receive_data(transport.value()):
+            if isinstance(event, h2.events.DataReceived):
+                received.append(event.data)
+        transport.clear()
+        connection.dataReceived(client.data_to_send())
+
+    exchange()
+
+    connection.writeHeaders(b"HTTP/2", b"200", b"OK", [], 1)
+    # fits the client's window of 64 KiB, but takes the loop a few iterations to send
+    connection.writeDataToStream(1, b"x" * 60_000)
+    _run_sending_loop(connection, clock, iterations=1)
+    assert connection._outboundStreamQueues[1]
+
+    client.update_settings({h2.settings.SettingCodes.INITIAL_WINDOW_SIZE: 10_000})
+    connection.dataReceived(client.data_to_send())
+
+    # more was sent than the new initial window size allows, so h2's window is negative
+    assert h2.connection.H2Connection.local_flow_control_window(connection.conn, 1) < 0
+    _run_sending_loop(connection, clock, iterations=3)
+    assert connection._outboundStreamQueues[1]
+
+    # the loop is still running, and sends the rest once the client opens the window
+    exchange()
+    client.increment_flow_control_window(100_000, stream_id=1)
+    client.increment_flow_control_window(100_000)
+    connection.dataReceived(client.data_to_send())
+    _run_sending_loop(connection, clock, iterations=10)
+    exchange()
+
+    assert not connection._outboundStreamQueues[1]
+    assert b"".join(received) == b"x" * 60_000
+
+
+def _run_sending_loop(connection: H2Connection, clock: Clock, iterations: int):
+    """
+    Runs the given number of iterations of twisted's sending loop, which schedules its next iteration on the clock.
+    ``Clock.advance`` would run the iterations it schedules right away, without end while the loop waits for a window.
+    """
+    for _ in range(iterations):
+        calls = [c for c in clock.getDelayedCalls() if c.func == connection._sendPrioritisedData]
+        if not calls:
+            # the loop waits for data to send
+            return
+        call = calls[0]
+        func, args, kwargs = call.func, call.args, call.kw
+        call.cancel()
+        func(*args, **kwargs)
 
 
 @pytest.mark.parametrize("tls", [True, False], ids=["tls", "cleartext"])
@@ -540,6 +584,63 @@ def test_http1_repeated_request_header_casing(serve_twisted_gateway, headers_gat
         ["cookie", "first=1"],
         ["cookie", "second=2"],
     ]
+
+
+@pytest.mark.parametrize("http2", [False, True], ids=["http1", "http2"])
+@pytest.mark.parametrize(
+    "passthrough, app_server_headers",
+    [
+        (False, [("Server", "upstream/1.0")]),
+        (True, [("Server", "upstream/1.0")]),
+        (True, []),
+        (True, [("server", "upstream/1.0"), ("server", "proxy/2.0")]),
+    ],
+    ids=["no-passthrough", "passthrough", "passthrough-without-app-server", "passthrough-multiple"],
+)
+def test_server_header_passthrough(serve_twisted_gateway, http2, passthrough, app_server_headers):
+    """Twisted sends its own ``Server`` header and drops the application's. With ``SERVER_HEADER_PASSTHROUGH`` set
+    in the environ, the response carries exactly the application's ``Server`` headers, or none at all. The ``Date``
+    header is always twisted's."""
+    app_date = "Thu, 01 Jan 1970 00:00:00 GMT"
+
+    def handler(chain: HandlerChain, context: RequestContext, response: Response):
+        if passthrough:
+            context.request.environ[SERVER_HEADER_PASSTHROUGH] = True
+        for name, value in app_server_headers:
+            response.headers.add(name, value)
+        response.headers["Date"] = app_date
+        response.data = "ok"
+
+    server = serve_twisted_gateway(Gateway(request_handlers=[handler]))
+    if http2:
+        client = httpx.Client(http1=False, http2=True, trust_env=False)
+    else:
+        client = httpx.Client(trust_env=False)
+
+    with client:
+        response = client.get(server.url + "/")
+
+    assert response.http_version == ("HTTP/2" if http2 else "HTTP/1.1")
+    assert response.status_code == 200
+    assert response.text == "ok"
+
+    server_headers = [
+        (name.decode(), value.decode())
+        for name, value in response.headers.raw
+        if name.lower() == b"server"
+    ]
+    if passthrough:
+        # header names are lowercase on the wire over HTTP/2, and keep the application's casing over HTTP/1.1
+        assert server_headers == [
+            (name.lower() if http2 else name, value) for name, value in app_server_headers
+        ]
+    else:
+        assert len(server_headers) == 1
+        assert server_headers[0][1].startswith("TwistedWeb")
+
+    dates = response.headers.get_list("date")
+    assert len(dates) == 1
+    assert dates[0] != app_date
 
 
 def test_request_header_adapter_casing():

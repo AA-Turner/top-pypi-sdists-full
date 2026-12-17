@@ -24,9 +24,12 @@ from .. import _rl_owner
 from .._live import refuse_commands
 from . import checkpoints as _checkpoints
 from . import losses as _losses
+from .data_epoch import DrawnEpochs
 from .live import COMMAND_REFUSAL, ArtLive, TaskKeySpec
-from .trajectories import ScenarioSpec, TrajectoryMapper
+from .trajectories import DISCARDED_SPLIT, TRAIN_SPLIT, ScenarioSpec, TrajectoryMapper
 
+#: Weight versions whose training epoch a tracker keeps (an eval reads weights a few steps old at most).
+_KEPT_VERSIONS = 64
 #: The producer an ART process writes samples as: rollouts and training share one process.
 PRODUCER = "art"
 #: ART prefixes a metric with its split unless its first part is one of these (`model.py:125-137`, `:641-653`).
@@ -154,6 +157,12 @@ class ArtTracker:
         self._installed: list[tuple[Any, str, Any]] = []
         self._backends: set[int] = set()
         self._trainers: set[int] = set()
+        #: This run's view of the batches `iterate_dataset` builds (`data_epoch.py`).
+        self._drawn = DrawnEpochs()
+        #: The train call in flight: (the step it plans, the epoch of the batch it trains), until ART confirms it.
+        self._planned_epoch: tuple[int, int | None] | None = None
+        #: Weight version -> the epoch of the batch that trained it, confirmed by ART (`_record_trained_step`).
+        self._trained_epochs: dict[int, int] = {}
         #: Why per-trajectory loss is not read (`losses.py`), as of the last backend watched; None: it is.
         self._loss_reason: str | None = _losses.REASON_NOT_LOCAL
         self.queue_depth: Any = None
@@ -162,6 +171,7 @@ class ArtTracker:
         self.is_finished = not is_enabled
         if is_enabled:
             self.guard.call("the model", self._wrap_model)
+            self.guard.call("the epoch", self._drawn.start)
 
     # -- public ------------------------------------------------------------------------------------------
     def watch_backend(self, backend: Any) -> None:
@@ -239,6 +249,7 @@ class ArtTracker:
             self._close(should_finish=self._is_owner, status=status)
         finally:
             self._unwrap()
+            self._drawn.stop()
             found = _TRACKERS.get(id(self._model))
             if found is not None and found[1] is self:
                 del _TRACKERS[id(self._model)]
@@ -247,6 +258,7 @@ class ArtTracker:
         """At exit: the manifest and barrier only; `probe.init()`'s exit hooks give the run its status."""
         if not self.is_finished:
             self.is_finished = True
+            self._drawn.stop()
             self._close(should_finish=False, status=None)
 
     def install(self, target: Any, name: str, wrapper: Any) -> None:
@@ -438,7 +450,8 @@ class ArtTracker:
             step = await self._get_model_step()
         if self._samples is None or groups is None or not isinstance(groups, list):
             return step
-        parts, rows = self._map_groups(groups, split=split, step=step, version=step, consumed=None)
+        epoch = self._get_data_epoch(split, step)
+        parts, rows = self._map_groups(groups, split=split, step=step, version=step, consumed=None, data_epoch=epoch)
         self._send(parts, rows, step)
         return step
 
@@ -451,7 +464,10 @@ class ArtTracker:
             return None
         pre = self._step if self._step is not None else await self._get_model_step()
         step = pre + 1
-        parts, rows = self._map_groups(groups, split="train", step=step, version=pre, consumed=(step, pre))
+        epoch = self._get_data_epoch("train", pre)
+        self._planned_epoch = (step, epoch)
+        parts, rows = self._map_groups(groups, split="train", step=step, version=pre, consumed=(step, pre),
+                                       data_epoch=epoch)
         self._send(parts, rows, step, should_seal=False)
         return step
 
@@ -465,6 +481,7 @@ class ArtTracker:
             self.guard.record_failure("train step", ValueError(f"ART trained step {step}, not {planned}"))
         elif capture is not None:
             self.guard.call("trajectory losses", self._send_losses, capture, step)
+        self._keep_trained_epoch(step, planned)
         self._step = step
         self._samples.commit(step, consumed_at=started)
         await self._record_weights(
@@ -478,6 +495,7 @@ class ArtTracker:
             return
         pre = self._step if self._step is not None else 0
         step = await self._get_model_step()
+        self._trained_epochs.pop(step, None)  # these weights come from SFT examples, not a drawn batch
         ordinal = self._take_ordinal("sft", step)
         parts: list[dict] = []
         for index, trajectory in enumerate(items):
@@ -545,12 +563,14 @@ class ArtTracker:
 
     # -- inside --------------------------------------------------------------------------------------------
     def _map_groups(
-        self, groups: list, *, split: str, step: int, version: int | None, consumed: tuple[int, int] | None
+        self, groups: list, *, split: str, step: int, version: int | None, consumed: tuple[int, int] | None,
+        data_epoch: int | None = None,
     ) -> tuple[list[dict], list[dict]]:
         """Parts for the attempts of ``groups`` this tracker has not sent yet, and their group rows. With
         ``consumed`` = (step, version), every trajectory also gets a trainer part."""
         mapper = self._mapper
         ordinal = self._take_ordinal(split, step)
+        epoch = data_epoch
         parts: list[dict] = []
         consumptions: list[dict] = []
         rows: list[dict] = []
@@ -567,6 +587,8 @@ class ArtTracker:
                     )
                     if part is None:
                         continue  # counted and warned; the rest of the batch still goes
+                    if epoch is not None:
+                        part["data_epoch"] = epoch
                     fresh.append(self.guard.call("a rollout's files", self.live.apply_files, part) or part)
                     seen.has_generator = True
                 if consumed is not None and not seen.has_trainer:
@@ -581,12 +603,38 @@ class ArtTracker:
                         key=seen.key, group_key=seen.group_key, split=split, version=version,
                     )
                     if part is not None:
+                        if epoch is not None:
+                            part["data_epoch"] = epoch
                         fresh.append(part)
                         seen.has_generator = True
             if fresh:
                 rows.append(_make_group_row(fresh, group, group_key, split))
                 parts.extend(fresh)
         return parts + consumptions, rows
+
+    def _get_data_epoch(self, split: str, version: int | None) -> int | None:
+        """The pass behind groups sampled on weights ``version`` (episodes C1). A train group trains the newest batch
+        `iterate_dataset` drew, when that batch's `step` is ``version`` (a skipped batch or an extra train call
+        leaves them apart: none). An eval carries the epoch of the batch ART confirmed trained ``version``: none on
+        weights trained otherwise (`train_sft`, before this run) or not at all. None under a `PipelineTrainer`,
+        whose rollouts run ahead of the batch it trains."""
+        if self._trainers or version is None:
+            return None
+        if split in (TRAIN_SPLIT, DISCARDED_SPLIT):
+            return self._drawn.get_newest(version)
+        return self._trained_epochs.get(version)
+
+    def _keep_trained_epoch(self, step: int, planned: int | None) -> None:
+        """ART trained ``step`` as planned: its weights come from the batch the planned call trained. Any weights made
+        at ``step`` drop what an earlier pass there stored (a fork or rewind remakes a step)."""
+        self._trained_epochs.pop(step, None)
+        planned_epoch, self._planned_epoch = self._planned_epoch, None
+        if planned is None or step != planned or planned_epoch is None or planned_epoch[0] != step:
+            return
+        if planned_epoch[1] is not None:
+            self._trained_epochs[step] = planned_epoch[1]
+            if len(self._trained_epochs) > _KEPT_VERSIONS:
+                del self._trained_epochs[min(self._trained_epochs)]
 
     def _send(self, parts: list[dict], rows: list[dict], step: int, *, should_seal: bool = True) -> None:
         if parts:

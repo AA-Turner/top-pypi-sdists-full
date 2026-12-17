@@ -74,12 +74,16 @@ _DIALOG_HOST_CALLS = frozenset({
     "set_dialog_mode_provider", "take_dialog_events", "wait_for_dialog_answer",
 })
 
+# Test Inbox's email block: one implementation, not routed (only v4 code emits it).
+_INBOX_HOST_CALLS = frozenset({"email_page"})
+
 if TYPE_CHECKING:  # the real objects, for type checkers and IDEs
     from testmu._v4 import *  # noqa: F401,F403
     from testmu._v4._helpers.dialog import (  # noqa: F401
         DialogQueue, dialog_armed, disarm_dialogs, ensure_dialog_listener,
         set_dialog_mode_provider, take_dialog_events, wait_for_dialog_answer,
     )
+    from testmu._v4._helpers.inbox.block import email_page  # noqa: F401
     from testmu._v4 import (  # noqa: F401
         api_calls_query, clear_api_call_log,
         devtoolsConsoleQuery, devtoolsCookiesQuery, devtoolsNetworkQuery,
@@ -93,6 +97,8 @@ def __getattr__(name):
     """``testmu._vars`` etc. as attributes: see testmu._aliases."""
     if name in _DIALOG_HOST_CALLS:
         return getattr(importlib.import_module("testmu._v4._helpers.dialog"), name)
+    if name in _INBOX_HOST_CALLS:
+        return getattr(importlib.import_module("testmu._v4._helpers.inbox.block"), name)
     return _aliases.package_getattr(name)
 
 

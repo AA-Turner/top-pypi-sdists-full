@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import datetime
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, TypeVar
 
@@ -22,7 +23,8 @@ class PartnerSeoAutopilotOrderCreate:
     """An SEO add-on you sold as merchant of record.
 
     Attributes:
-        offer_code (str): A `seo_addon_*` offer code from the catalogue.
+        offer_code (str): A `seo_addon_*` offer code, `seo_site_audit`, or an AI site fix (`seo_fix_pack_small`,
+            `seo_fix_pack_full`, `ai_site_speedup`) from the catalogue.
         currency (str): The receivable's currency; it must be one the offer is priced in.
         brand (PartnerSeoAutopilotOrderCreateBrand):
         settlement (PartnerSeoAutopilotOrderCreateSettlement | Unset):  Default:
@@ -32,6 +34,13 @@ class PartnerSeoAutopilotOrderCreate:
         locale (str | Unset):  Default: 'en'.
         buyer_ref (str | Unset): Your own reference for this sale, echoed back.
         notes (str | Unset):
+        consent_site_changes (bool | Unset): Required `true` for `seo_fix_pack_small`, `seo_fix_pack_full` and
+            `ai_site_speedup` (else `422 consent_required`): the buyer ticked "Let our AI change my site's files (we back up
+            every file first and undo any change that breaks the site)". Ignored for every other offer.
+        consent_text_version (str | Unset): The version of the consent text the buyer saw; stored with the order.
+        consent_at (datetime.datetime | Unset): When the buyer ticked it (ISO 8601 with a zone); stored with the order.
+        validate_only (bool | Unset): Run every check and answer `200` with a preview; nothing is placed. Default:
+            False.
     """
 
     offer_code: str
@@ -42,6 +51,10 @@ class PartnerSeoAutopilotOrderCreate:
     locale: str | Unset = "en"
     buyer_ref: str | Unset = UNSET
     notes: str | Unset = UNSET
+    consent_site_changes: bool | Unset = UNSET
+    consent_text_version: str | Unset = UNSET
+    consent_at: datetime.datetime | Unset = UNSET
+    validate_only: bool | Unset = False
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -65,6 +78,16 @@ class PartnerSeoAutopilotOrderCreate:
 
         notes = self.notes
 
+        consent_site_changes = self.consent_site_changes
+
+        consent_text_version = self.consent_text_version
+
+        consent_at: str | Unset = UNSET
+        if not isinstance(self.consent_at, Unset):
+            consent_at = self.consent_at.isoformat()
+
+        validate_only = self.validate_only
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -84,6 +107,14 @@ class PartnerSeoAutopilotOrderCreate:
             field_dict["buyer_ref"] = buyer_ref
         if notes is not UNSET:
             field_dict["notes"] = notes
+        if consent_site_changes is not UNSET:
+            field_dict["consent_site_changes"] = consent_site_changes
+        if consent_text_version is not UNSET:
+            field_dict["consent_text_version"] = consent_text_version
+        if consent_at is not UNSET:
+            field_dict["consent_at"] = consent_at
+        if validate_only is not UNSET:
+            field_dict["validate_only"] = validate_only
 
         return field_dict
 
@@ -119,6 +150,19 @@ class PartnerSeoAutopilotOrderCreate:
 
         notes = d.pop("notes", UNSET)
 
+        consent_site_changes = d.pop("consent_site_changes", UNSET)
+
+        consent_text_version = d.pop("consent_text_version", UNSET)
+
+        _consent_at = d.pop("consent_at", UNSET)
+        consent_at: datetime.datetime | Unset
+        if isinstance(_consent_at, Unset):
+            consent_at = UNSET
+        else:
+            consent_at = datetime.datetime.fromisoformat(_consent_at)
+
+        validate_only = d.pop("validate_only", UNSET)
+
         partner_seo_autopilot_order_create = cls(
             offer_code=offer_code,
             currency=currency,
@@ -128,6 +172,10 @@ class PartnerSeoAutopilotOrderCreate:
             locale=locale,
             buyer_ref=buyer_ref,
             notes=notes,
+            consent_site_changes=consent_site_changes,
+            consent_text_version=consent_text_version,
+            consent_at=consent_at,
+            validate_only=validate_only,
         )
 
         partner_seo_autopilot_order_create.additional_properties = d

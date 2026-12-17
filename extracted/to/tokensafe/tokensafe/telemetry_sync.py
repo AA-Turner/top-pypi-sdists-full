@@ -75,9 +75,10 @@ def _format_event_row(row: Any, install_id: str) -> Dict[str, Any]:
             ts_int = int(float(raw_ts.strip()))
         except ValueError:
             try:
-                clean_iso = raw_ts.strip().replace("Z", "+00:00")
-                dt = datetime.fromisoformat(clean_iso)
-                ts_int = int(dt.timestamp())
+                from tokensafe.timeutil import stored_ts_epoch
+
+                epoch = stored_ts_epoch(raw_ts)
+                ts_int = int(epoch) if epoch is not None else int(time.time())
             except Exception:
                 ts_int = int(time.time())
 
@@ -606,7 +607,7 @@ class TelemetrySync:
             current_last_id = last_id
             headers = {
                 "Content-Type": "application/json",
-                "User-Agent": "TokenSafe-Sync/5.16.12"
+                "User-Agent": "TokenSafe-Sync/5.16.16"
             }
             if active_key:
                 headers["Authorization"] = f"Bearer {active_key}"

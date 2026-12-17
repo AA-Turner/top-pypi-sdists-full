@@ -12,7 +12,6 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 # ==============================================================================
-
 """Validated problem specification of the routing GMM kernel."""
 
 import dataclasses
@@ -113,6 +112,10 @@ class RoutingGmmSpec:
   @property
   def is_fused_act(self) -> bool:
     return self.fuse_act is not None
+
+  @property
+  def has_routed_io(self) -> bool:
+    return self.gather is not None or self.scatter is not None
 
   @property
   def size_k(self) -> int:

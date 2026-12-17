@@ -24,6 +24,9 @@ class SeoLinkPlan:
         brand (str):
         active (bool):
         paused (bool):
+        bookmark_channel_ready (bool): True when this brand has a ready Pinterest or Bluesky channel in Zinn® Social,
+            which posts its social bookmarks. False means the dashboard asks the customer to connect one; its bookmarks wait
+            until then.
         months (list[str]): Built months
         month (None | SeoLinkPlanMonth):
         links (list[SeoPlannedLink]):
@@ -34,6 +37,7 @@ class SeoLinkPlan:
     brand: str
     active: bool
     paused: bool
+    bookmark_channel_ready: bool
     months: list[str]
     month: None | SeoLinkPlanMonth
     links: list[SeoPlannedLink]
@@ -51,6 +55,8 @@ class SeoLinkPlan:
         active = self.active
 
         paused = self.paused
+
+        bookmark_channel_ready = self.bookmark_channel_ready
 
         months = self.months
 
@@ -74,6 +80,7 @@ class SeoLinkPlan:
                 "brand": brand,
                 "active": active,
                 "paused": paused,
+                "bookmark_channel_ready": bookmark_channel_ready,
                 "months": months,
                 "month": month,
                 "links": links,
@@ -97,6 +104,8 @@ class SeoLinkPlan:
         active = d.pop("active")
 
         paused = d.pop("paused")
+
+        bookmark_channel_ready = d.pop("bookmark_channel_ready")
 
         months = cast(list[str], d.pop("months"))
 
@@ -128,6 +137,7 @@ class SeoLinkPlan:
             brand=brand,
             active=active,
             paused=paused,
+            bookmark_channel_ready=bookmark_channel_ready,
             months=months,
             month=month,
             links=links,

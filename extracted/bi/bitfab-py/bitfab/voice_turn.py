@@ -7,6 +7,9 @@ from bitfab.payload_budget import MAX_SPAN_CARRIER_BYTES, byte_length
 
 HISTORY_BUDGET_BYTES = int(MAX_SPAN_CARRIER_BYTES * 0.7)
 
+MAX_ITEMS_PER_GROUP = 64
+_LIST_BYTES_PER_ITEM = len(", ")
+
 T = TypeVar("T")
 
 
@@ -36,13 +39,20 @@ def serialized_bytes(value: Any) -> int:
 def most_recent_within_budget(
     items: list[T], budget: int = HISTORY_BUDGET_BYTES
 ) -> tuple[list[T], int]:
-    kept: list[T] = []
+    start = len(items)
     used = 0
-    for item in reversed(items):
-        size = serialized_bytes(item)
+    count = 1
+    while start > 0:
+        count = min(count, start)
+        group = items[start - count : start]
+        size = serialized_bytes(group) - _LIST_BYTES_PER_ITEM * count
         if used + size > budget:
-            break
-        kept.append(item)
+            if count == 1:
+                break
+            count = 1
+            continue
+        start -= count
         used += size
-    kept.reverse()
-    return kept, len(items) - len(kept)
+        average = max(used // (len(items) - start), 1)
+        count = max(min(count * 2, MAX_ITEMS_PER_GROUP, (budget - used) // average), 1)
+    return items[start:], start

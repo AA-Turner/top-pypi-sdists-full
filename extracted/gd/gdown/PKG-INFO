@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: gdown
-Version: 6.5.2
+Version: 7.0.0
 Summary: Google Drive Public File/Folder Downloader
 Project-URL: Homepage, https://github.com/wkentaro/gdown
 Author-email: Kentaro Wada <www.kentaro.wada@gmail.com>
@@ -105,6 +105,10 @@ gdown https://drive.google.com/uc?id=0B9P1L--7Wd2vU3VUVlFnbTgtS2c -O /tmp/spam.t
 gdown https://drive.google.com/uc?id=0B9P1L--7Wd2vU3VUVlFnbTgtS2c --json
 ```
 
+Without `-O`, or with `-O` naming a directory, the file takes the name Google
+Drive reports. Like wget, gdown keeps an existing file of that name and saves
+the download as `NAME.1`, `NAME.2`, and so on; pass `--clobber` to replace it.
+
 `--json` is in beta and its output format may change in a future release; pass
 `--quiet` to silence the beta warning in scripts. The output is an array of
 `{url, path}` entries, where `path` is the filename Google Drive reports. This
@@ -133,6 +137,11 @@ gdown https://drive.google.com/drive/folders/15uNXeRBIhVvZJIhL4yTw4IsStMhUaaxl -
 
 Folder URLs are detected automatically. A bare folder ID still requires
 `--folder` because file and folder IDs have the same format.
+
+Without `-O`, or with `-O` ending in `/`, the folder takes its Google Drive
+name. If a file or directory of that name already exists, even an empty one,
+gdown refuses to download; pass `--continue` to resume into it or `--clobber`
+to replace its files.
 
 #### Google Docs, Sheets, Slides
 

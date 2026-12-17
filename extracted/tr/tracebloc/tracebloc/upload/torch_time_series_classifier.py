@@ -13,6 +13,7 @@ from tracebloc.utils.time_series_utils import (
     get_time_series_classification_dataloader,
 )
 from tracebloc.utils.custom_loss_probe import assert_custom_loss_robust
+from tracebloc.validation.pytorch_checks import smoke_batch_size
 
 
 class TorchTimeSeriesClassifier(TorchSmokeLoop, Model, TorchChecks):
@@ -124,7 +125,7 @@ class TorchTimeSeriesClassifier(TorchSmokeLoop, Model, TorchChecks):
             sequence_length=self.sequence_length,
             num_features=self.num_feature_points,
             num_classes=int(self.classes),
-            batch_size=self.batch_size,
+            batch_size=smoke_batch_size(self.batch_size),
         )
         return dataloader, criterion
 

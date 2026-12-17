@@ -5,6 +5,11 @@ import os
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, Literal
 
+from chalk_remote_call._startup_snapshot import (
+    await_startup_snapshot_activation,
+    prepare_startup_snapshot,
+)
+
 if TYPE_CHECKING:
     from chalk_remote_call._native import ServingHandle
 
@@ -93,6 +98,7 @@ def serve(
     if require_weight_fence and (serving_handle is None or not serving_handle.requires_target):
         raise ValueError("require_weight_fence needs a target-fenced ServingHandle")
 
+    snapshot_startup = prepare_startup_snapshot()
     if on_startup is not None:
         logger.info("Running startup hook...")
         on_startup()
@@ -118,6 +124,9 @@ def serve(
 
     logger.info("Starting server on %s:%d", host, port)
     try:
+        # The native server starts both gRPC admission and the function queue.
+        if snapshot_startup:
+            await_startup_snapshot_activation()
         start_server(
             handler=handler,
             process_fn=process_fn,

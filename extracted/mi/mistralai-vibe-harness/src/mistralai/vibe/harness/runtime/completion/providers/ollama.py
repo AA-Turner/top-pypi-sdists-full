@@ -254,6 +254,7 @@ class OllamaCompletionProvider(DescribedCompletionProvider):
                 reasoning_level=think if isinstance(think, str) else None,
             ),
             output_type=utils.output_type(request.response_format),
+            request_stream=True,
         )
 
     @property

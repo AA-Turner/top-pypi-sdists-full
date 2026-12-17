@@ -44,10 +44,12 @@ class PartnerDomainItem:
                 Default: False.
             aged_domain_id (UUID | Unset): With `kind: aged_domain` only: the catalogue row (`GET /v1/marketplace/aged-
                 domains`). A row whose name is not `fqdn` is refused (`422`, `aged_domain_mismatch`).
-            destination (PartnerDomainItemDestination | Unset): With `kind: aged_domain` only (required). `zinn`: the domain
-                is transferred into the Zinn Digital® account of the customer LINKED to this `externalId` (it shows in their My
-                domains), and the order carries an `aged_domain_transfer` line at our standard transfer price for that ending.
-                `code`: the transfer code is sent, no fee. A TLD we hold no transfer price for is switched to `code`.
+            destination (PartnerDomainItemDestination | Unset): With `kind: aged_domain` only (required). `managed` (and the
+                only kind for a `.id` name, which any other kind is switched to): held for the customer in our managed account
+                and renewed by us. `zinn`: the domain is transferred into the Zinn Digital® account of the customer LINKED to
+                this `externalId` (it shows in their My domains), and the order carries an `aged_domain_transfer` line at our
+                standard transfer price for that ending. `code`: the transfer code is sent, no fee. A TLD we hold no transfer
+                price for is switched to `code`.
             held_line_id (UUID | Unset): With `kind: local_presence_addon` only: the `line_id` of this customer's held order
                 line.
             period_years (int | Unset): Years to register. A transfer must be `1`. Default: 1.

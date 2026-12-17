@@ -171,7 +171,6 @@ PYTHON_NODE_ROOT: str
 PYTHON_PACKAGE_NAME: str
 EVENT_SINKS_PATH: str
 ADAPTERS_PATH: str
-ADAPTER_FILE_PATH: str
 SETTINGS_SECTION: str
 TABLE_PROMOTION_MODE_SETTING_KEY: str
 STAGED_PROMOTION_MODE: str
@@ -3602,7 +3601,6 @@ class PreparedCompileArtifacts:
 
 def format_sql_json(request_json: str) -> str: ...
 def query_fingerprint(sql: str, dialect: str) -> str: ...
-def parse_warehouse_type(spelling: str, dialect: str) -> str | None: ...
 def lint_sql_json(request_json: str) -> str: ...
 def prepare_lint_sql(
     request: LintPreparationRequest,
@@ -4169,6 +4167,7 @@ def loader_projects(
     schema: str | None = None,
 ) -> dict[str, tuple[str, str]]: ...
 def sqlload_session_option_keys(*, adapter: str, loads: str) -> list[str]: ...
+def sqlload_session_calls(*, adapter: str) -> list[str]: ...
 def run_sqlload_loader(
     *,
     loader: object,
@@ -6040,6 +6039,7 @@ def cursor_next_boundary(*, value: CursorScalar, grain: CursorGrain) -> CursorSc
 def cursor_inclusive_to_exclusive(
     *, value: CursorScalar, grain: CursorGrain | None
 ) -> CursorScalar: ...
+def cursor_exclusive_end_override(*, value: CursorScalar) -> CursorScalar: ...
 def cursor_exclusive_to_inclusive(
     *, value: CursorScalar, grain: CursorGrain | None
 ) -> CursorScalar: ...
@@ -9257,18 +9257,6 @@ class OldNameViewAction(StrEnum):
     LIVE = "live"
     NONE = "none"
 
-class SelectorKind(StrEnum):
-    NAME = "name"
-    SEED = "seed"
-    SOURCE = "source"
-    ASSET = "asset"
-    LOADER = "loader"
-    CHECK = "check"
-    TAG = "tag"
-    PATH = "path"
-    TEST = "test"
-    JOB = "job"
-
 class PythonRunPhase(StrEnum):
     """Lifecycle-aware Python execution phase."""
 
@@ -10554,36 +10542,6 @@ class ClonePipelineResult(NativeRecord):
         origin_model_entries: tuple[ModelPlanEntry, ...] = ...,
         origin_seed_entries: tuple[SeedPlanEntry, ...] = ...,
         origin_source_entries: tuple[CloneSourcePlanEntry, ...] = ...,
-    ) -> None: ...
-
-class ParsedSelector(NativeRecord):
-    """One parsed selector token before graph resolution."""
-
-    kind: SelectorKind
-    value: str
-    upstream: bool
-    downstream: bool
-    def __init__(
-        self,
-        kind: SelectorKind,
-        value: str,
-        upstream: bool = ...,
-        downstream: bool = ...,
-    ) -> None: ...
-
-class PathSelector(NativeRecord):
-    """A directed path selector between two model names with optional endpoint expansion."""
-
-    start_name: str
-    end_name: str
-    upstream: bool
-    downstream: bool
-    def __init__(
-        self,
-        start_name: str,
-        end_name: str,
-        upstream: bool = ...,
-        downstream: bool = ...,
     ) -> None: ...
 
 class SqlTestSelection(NativeRecord):
@@ -14348,6 +14306,7 @@ class ModelPlanEntry(NativeRecord):
     inferred_columns: tuple[ColumnInfo, ...]
     contract_enforced: bool
     contract_columns: tuple[ColumnInfo, ...]
+    not_null_columns: tuple[str, ...]
     contract_dynamic_columns: tuple[SchemaDynamicColumnFamily, ...]
     pre_hooks: object
     post_hooks: object
@@ -14451,6 +14410,7 @@ class ModelPlanEntry(NativeRecord):
         inferred_columns: tuple[ColumnInfo, ...] = ...,
         contract_enforced: bool = ...,
         contract_columns: tuple[ColumnInfo, ...] = ...,
+        not_null_columns: tuple[str, ...] = ...,
         contract_dynamic_columns: tuple[SchemaDynamicColumnFamily, ...] = ...,
         pre_hooks: object = ...,
         post_hooks: object = ...,
@@ -14541,6 +14501,7 @@ class LoadPlanEntry(NativeRecord):
     fingerprint: str
     is_reload: bool
     plan_lines: tuple[str, ...]
+    plan_ready: bool
     python_deps: tuple[str, ...]
     privilege_refusal: PlanWarning | None
     def __init__(
@@ -14552,6 +14513,7 @@ class LoadPlanEntry(NativeRecord):
         every_table: bool = ...,
         is_reload: bool = ...,
         plan_lines: tuple[str, ...] = ...,
+        plan_ready: bool = ...,
         python_deps: tuple[str, ...] = ...,
         privilege_refusal: PlanWarning | None = ...,
     ) -> None: ...
@@ -14916,6 +14878,7 @@ class PlanOutput(NativeRecord):
     ignore_audit_failures: bool
     selected_audit_names: tuple[str, ...]
     audits_not_run: dict[str, tuple[str, ...]]
+    audit_gates: dict[str, tuple[CompiledObjectKey, ...]]
     connection_functions: tuple[FunctionPlanEntry, ...]
     def __init__(
         self,
@@ -14957,6 +14920,7 @@ class PlanOutput(NativeRecord):
         ignore_audit_failures: bool = ...,
         selected_audit_names: tuple[str, ...] = ...,
         audits_not_run: dict[str, tuple[str, ...]] = ...,
+        audit_gates: dict[str, tuple[CompiledObjectKey, ...]] = ...,
         connection_functions: tuple[FunctionPlanEntry, ...] = ...,
     ) -> None: ...
     @property

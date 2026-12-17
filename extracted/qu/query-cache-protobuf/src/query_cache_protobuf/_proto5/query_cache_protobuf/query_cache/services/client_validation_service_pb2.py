@@ -24,7 +24,7 @@ _sym_db = _symbol_database.Default()
 
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\nIquery_cache_protobuf/query_cache/services/client_validation_service.proto\x12\x18\x63om.fivetran.query_cache\"=\n\x1cValidateClientVersionRequest\x12\x1d\n\x15\x64\x62t_run_cache_version\x18\x01 \x01(\t\"5\n\x1dValidateClientVersionResponse\x12\x14\n\x0cis_supported\x18\x01 \x01(\x08\x32\x9d\x01\n\x10\x43lientValidation\x12\x88\x01\n\x15ValidateClientVersion\x12\x36.com.fivetran.query_cache.ValidateClientVersionRequest\x1a\x37.com.fivetran.query_cache.ValidateClientVersionResponseb\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\nIquery_cache_protobuf/query_cache/services/client_validation_service.proto\x12\x18\x63om.fivetran.query_cache\"=\n\x1cValidateClientVersionRequest\x12\x1d\n\x15\x64\x62t_run_cache_version\x18\x01 \x01(\t\"G\n\x1dValidateClientVersionResponse\x12\x14\n\x0cis_supported\x18\x01 \x01(\x08\x12\x10\n\x08warnings\x18\x02 \x03(\t2\x9d\x01\n\x10\x43lientValidation\x12\x88\x01\n\x15ValidateClientVersion\x12\x36.com.fivetran.query_cache.ValidateClientVersionRequest\x1a\x37.com.fivetran.query_cache.ValidateClientVersionResponseb\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -34,7 +34,7 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_VALIDATECLIENTVERSIONREQUEST']._serialized_start=103
   _globals['_VALIDATECLIENTVERSIONREQUEST']._serialized_end=164
   _globals['_VALIDATECLIENTVERSIONRESPONSE']._serialized_start=166
-  _globals['_VALIDATECLIENTVERSIONRESPONSE']._serialized_end=219
-  _globals['_CLIENTVALIDATION']._serialized_start=222
-  _globals['_CLIENTVALIDATION']._serialized_end=379
+  _globals['_VALIDATECLIENTVERSIONRESPONSE']._serialized_end=237
+  _globals['_CLIENTVALIDATION']._serialized_start=240
+  _globals['_CLIENTVALIDATION']._serialized_end=397
 # @@protoc_insertion_point(module_scope)

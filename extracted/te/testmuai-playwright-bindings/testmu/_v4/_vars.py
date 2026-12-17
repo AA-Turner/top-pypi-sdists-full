@@ -293,6 +293,15 @@ def _resolve_single(name):
         var_name = parts[1]
         return _resolve_totp(var_name)
 
+    # {{inbox.x}} → the run's Test Inbox address. A host that made it already (auteur
+    # seeds the store before the code runs) wins; otherwise the provider makes it on first
+    # use (exports). A user variable named "inbox" keeps its meaning.
+    if parts[0] == "inbox" and len(parts) == 2 and "inbox" not in _variable_store:
+        if name in _variable_store:
+            return _plain_lookup(name)
+        from testmu._v4._helpers.inbox.provider import get_provider
+        return record_read(name, get_provider().address_sync(parts[1]))
+
     # {{smart.x}} → computed smart variable
     if parts[0] == "smart" and len(parts) == 2:
         return record_read(name, _resolve_smart(parts[1]))

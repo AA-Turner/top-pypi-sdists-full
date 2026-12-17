@@ -102,8 +102,9 @@ def with_host_completion_metadata[RequestT: CompletionRequest](
     """Return a copy of the request that carries the host's metadata.
 
     Later layers win: the request's own metadata, then the host's metadata, then the
-    attributing fields of the observation context, then the Runtime's `call_type`. With no
-    host metadata and no attributing context field, the request is returned unchanged.
+    attributing fields of the observation context. When the host omits `call_type` (or supplies
+    a blank or non-string value), the Runtime fills in its default `call_type`. With no host
+    metadata and no attributing context field, the request is returned unchanged.
     """
     metadata = dict(host_metadata)
     if observation_context is not None:
@@ -114,15 +115,18 @@ def with_host_completion_metadata[RequestT: CompletionRequest](
                 metadata[key] = value
     if not metadata:
         return request
+    host_call_type = metadata.get("call_type")
+    call_type = (
+        host_call_type
+        if isinstance(host_call_type, str) and host_call_type.strip()
+        else completion_call_type(request.purpose, request.iteration)
+    )
     return request.model_copy(
         update={
             "metadata": {
                 **(request.metadata or {}),
                 **metadata,
-                # Host-owned, but only the request knows where in a turn it falls, so the
-                # Host cannot supply it. Shared with the model-attempt observation, so both
-                # descriptions of one request always agree.
-                "call_type": completion_call_type(request.purpose, request.iteration),
+                "call_type": call_type,
             }
         }
     )

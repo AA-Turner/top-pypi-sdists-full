@@ -42,7 +42,8 @@ const OPTIONAL_DEPS = [
   'tree-sitter-cpp',
   'tree-sitter-ruby',
   'tree-sitter-swift',
-  'Pillow>=13.0.0; python_version >= "3.11"'
+  'Pillow>=13.0.0; python_version >= "3.11"',
+  'tomli>=2.0.1; python_version < "3.11"'
 ];
 
 /** The manifest is the single source of truth; the array above is the fallback

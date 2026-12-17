@@ -328,12 +328,21 @@ impl ModelGenerationRule {
                         .schema()
                         .fields()
                         .iter()
-                        .map(|f| col(datafusion::common::Column::from((None, f))))
+                        .map(|f| {
+                            let source = partial_model.source_column_name(f.name());
+                            let column =
+                                col(datafusion::common::Column::new_unqualified(source));
+                            if source == f.name() {
+                                column
+                            } else {
+                                column.alias(f.name())
+                            }
+                        })
                         .collect();
                     let projection = eliminate_ambiguous_columns(projection);
                     let alias = LogicalPlanBuilder::from(source_plan)
                         .project(projection)?
-                        .alias(quoted(partial_model.model_node.plan_name()))?
+                        .alias(quoted(&partial_model.alias))?
                         .build()?;
                     Ok(Transformed::yes(alias))
                 } else {

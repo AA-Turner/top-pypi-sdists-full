@@ -1,0 +1,1 @@
+import"./rolldown-runtime-CWfV2p-C.js";import{n as e}from"./platformFrameStore-q5fAhfiF.js";import{t}from"./platformWorkflowHandoff-CsABbgZf.js";var n={step:`new`,startAtNodes:!0,handsOverWorkflow:!0},r={step:`new`,handsOverWorkflow:!0};function openPlatformFrameOnClick(n,r,i){return t(n)||!e().open(r,i)?!1:(n.preventDefault(),!0)}export{n,openPlatformFrameOnClick as r,r as t};

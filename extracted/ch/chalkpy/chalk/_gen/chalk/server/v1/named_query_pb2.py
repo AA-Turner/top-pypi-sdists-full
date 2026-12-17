@@ -17,6 +17,14 @@ from chalk._gen.chalk.auth.v1 import permissions_pb2 as chalk_dot_auth_dot_v1_do
 from chalk._gen.chalk.graph.v1 import graph_pb2 as chalk_dot_graph_dot_v1_dot_graph__pb2
 
 try:
+    chalk_dot_graph_dot_v1_dot_bloom__filters__pb2 = (
+        chalk_dot_graph_dot_v1_dot_graph__pb2.chalk_dot_graph_dot_v1_dot_bloom__filters__pb2
+    )
+except AttributeError:
+    chalk_dot_graph_dot_v1_dot_bloom__filters__pb2 = (
+        chalk_dot_graph_dot_v1_dot_graph__pb2.chalk.graph.v1.bloom_filters_pb2
+    )
+try:
     chalk_dot_graph_dot_v1_dot_source__file__reference__pb2 = (
         chalk_dot_graph_dot_v1_dot_graph__pb2.chalk_dot_graph_dot_v1_dot_source__file__reference__pb2
     )

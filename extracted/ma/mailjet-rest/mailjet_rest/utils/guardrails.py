@@ -22,6 +22,7 @@ from functools import lru_cache
 from typing import TYPE_CHECKING, Any, ClassVar, Final
 from urllib.parse import quote, unquote, urlparse
 
+import mailjet_rest._json as _mj_json
 from mailjet_rest.utils.filesystem_security import (
     check_file_size as _check_file_size,
     validate_attachment_path as _validate_attachment_path,
@@ -36,12 +37,15 @@ from mailjet_rest.utils.transport_security import (
     SecretAuth,
     SecureHTTPAdapter,
     _build_tls_context,
+    create_tls_context,
     get_secure_ssl_context,
     resolve_tls_verify,
+    validate_ssl_context,
 )
 
 
 if TYPE_CHECKING:
+    import ssl
     from html.parser import HTMLParser
     from pathlib import Path
 
@@ -53,11 +57,10 @@ if TYPE_CHECKING:
         TimeoutType,
     )
 
-try:
-    import orjson as _orjson_mod
-except ImportError:  # pragma: no cover - optional speedup extra
-    _orjson_mod = None
-_orjson: Any = _orjson_mod
+
+_default_orjson: Any = _mj_json._orjson  # ruff: ignore[private-member-access]
+_json_dumps = _mj_json.dumps
+_orjson: Any = _default_orjson
 
 
 if sys.version_info >= (3, 12):
@@ -96,7 +99,8 @@ def _get_secret_pattern() -> re.Pattern[str]:
         re.Pattern[str]: The compiled regex pattern for detecting secrets.
     """
     return re.compile(
-        r"(?i)(Authorization|api[_-]key|api[_-]secret|token)((?:\s*[:='\"\]]+\s*|\s+)(?:(?:Bearer|Basic|Token)\s+)?)([^\s'\"\}\]]{1,200})"
+        r"(?i)(Authorization|api[_-]key|api[_-]secret|apikey|password|passwd|pwd|secret|token)"
+        r"((?:\s*[:='\"\]]+\s*|\s+)(?:(?:Bearer|Basic|Token)\s+)?)([^\s'\"\}\]]{1,200})"
     )
 
 
@@ -106,6 +110,11 @@ _SECRET_SENTINELS: Final[tuple[str, ...]] = (
     "api-key",
     "api_secret",
     "api-secret",
+    "apikey",
+    "password",
+    "passwd",
+    "pwd",
+    "secret",
     "token",
 )
 
@@ -183,7 +192,7 @@ class RedactingFilter(logging.Filter):
     def _redact_str(data: str) -> str:
         try:
             return _get_secret_pattern().sub(r"\1\2********", data)
-        except Exception:  # ruff: ignore[blind-except]
+        except Exception:  # ruff: ignore[catch-exception-or-base-exception]
             return "[REDACTION_FAILED_UNSAFE_STRING]"
 
     @classmethod
@@ -219,13 +228,13 @@ class RedactingFilter(logging.Filter):
 
         try:
             str_val = str(data)
-        except Exception:  # ruff: ignore[blind-except]
+        except Exception:  # ruff: ignore[catch-exception-or-base-exception]
             return ""
 
         return self._redact_str_fast(str_val)
 
     def _redact_collection(self, data: Any, depth: int) -> Any:
-        if isinstance(data, dict):
+        if isinstance(data, Mapping):
             return {
                 k: ("********" if self._is_sensitive_key(k, v) else self._deep_redact(v, depth + 1))
                 for k, v in data.items()
@@ -276,13 +285,34 @@ class RedactingFilter(logging.Filter):
         has_exc = record.exc_text is not None or record.exc_info is not None
         has_extras = any(attr not in self._STANDARD_ATTRS for attr in record.__dict__)
 
-        if isinstance(record.msg, str) and _may_contain_secret(record.msg):
-            record.msg = self._redact_str(record.msg)
-        elif not has_args and not has_exc and not has_extras:
-            return None
+        if isinstance(record.msg, str):
+            if _may_contain_secret(record.msg):
+                record.msg = self._redact_str(record.msg)
+            elif not has_args and not has_exc and not has_extras:
+                return None
+        else:
+            record.msg = self._deep_redact(record.msg)
         return has_args, has_extras, has_exc
 
     def _scrub_record(self, record: logging.LogRecord) -> None:
+        if (
+            isinstance(record.msg, str)
+            and isinstance(record.args, (dict, tuple))
+            and bool(record.args)
+            and _may_contain_secret(record.msg)
+            and "%" in record.msg
+        ):
+            record.args = self._deep_redact(record.args)
+            with contextlib.suppress(Exception):
+                rendered = record.getMessage()
+                record.msg = self._redact_str_fast(rendered)
+                record.args = ()
+            if any(attr not in self._STANDARD_ATTRS for attr in record.__dict__):
+                self._redact_extra_attrs(record)
+            if record.exc_text is not None or record.exc_info is not None:
+                self._redact_exc_info(record)
+            return
+
         flags = self._redact_msg_and_collect_flags(record)
         if flags is None:
             return
@@ -303,7 +333,7 @@ class RedactingFilter(logging.Filter):
         """
         try:
             self._scrub_record(record)
-        except Exception as e:  # ruff: ignore[blind-except]
+        except Exception as e:  # ruff: ignore[catch-exception-or-base-exception]
             # Failsafe: Never let logging filters crash application execution
             logging.getLogger(__name__).debug("Redaction filter failed: %s", e)
         return True
@@ -608,15 +638,31 @@ class SecurityGuard(metaclass=_LazyGuardMeta):
 
     @staticmethod
     def _canonical_json_bytes(safe_payload: Any) -> bytes:
-        if _orjson is not None:
-            try:
-                raw: bytes = _orjson.dumps(safe_payload, option=_orjson.OPT_SORT_KEYS, default=str)
-            except TypeError:
-                # Fall back to stdlib json.dumps when orjson rejects non-str keys.
-                pass
-            else:
-                return raw
-        return json.dumps(safe_payload, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
+        if _orjson is None and _mj_json._orjson is None:  # ruff: ignore[private-member-access]
+            return json.dumps(safe_payload, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
+        return _json_dumps(safe_payload, sort_keys=True, default=str).encode("utf-8")
+
+    @staticmethod
+    def create_tls_context(
+        ca_bundle: str | Path | None = None,
+        *,
+        allow_256bit_ecc: bool | None = None,
+    ) -> ssl.SSLContext:
+        """Create a hardened SSLContext enforcing TLS 1.2+ and PQC/P-384 group preference.
+
+        Returns:
+            ssl.SSLContext: Hardened SSL context.
+        """
+        return create_tls_context(ca_bundle=ca_bundle, allow_256bit_ecc=allow_256bit_ecc)
+
+    @staticmethod
+    def validate_ssl_context(ssl_context: ssl.SSLContext) -> ssl.SSLContext:
+        """Reject non-SSLContext or insecure custom SSLContext configurations (CWE-295).
+
+        Returns:
+            ssl.SSLContext: Validated SSL context.
+        """
+        return validate_ssl_context(ssl_context)
 
     @staticmethod
     def generate_payload_fingerprint(payload: Mapping[str, Any] | dict[str, Any] | SendV31Payload | list[Any]) -> str:

@@ -3,6 +3,7 @@
 #ifndef __VEXIR_H
 #define __VEXIR_H
 
+#include <stddef.h>
 #include <libvex.h>
 
 // Some info required for translation
@@ -12,6 +13,9 @@ extern VexTranslateArgs    vta;
 extern char *msg_buffer;
 extern size_t msg_current_size;
 void clear_log(void);
+// Accessors for the above. get_log returns NULL when the log is empty.
+const char *get_log(size_t *size);
+void set_log_level(int level);
 
 //
 // Initializes VEX. This function must be called before vex_lift
@@ -54,6 +58,8 @@ typedef struct _VEXLiftResult {
 	IRSB* irsb;
 	Int size;
 	Bool is_noop_block;
+	// Whether the block reads or updates the x87 register stack
+	Bool uses_x87_stack;
 	// Conditional exits
 	Int exit_count;
 	ExitInfo exits[MAX_EXITS];

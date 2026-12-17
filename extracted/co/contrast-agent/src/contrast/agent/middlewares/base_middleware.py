@@ -15,8 +15,7 @@ from contrast.agent import (
     request_state,
     scope,
 )
-from contrast.agent.assess.rules.response.analyze import analyze_response_rules
-from contrast.agent.assess.rules.response.xss import analyze_xss
+from contrast.agent.assess.rules.response.analyze import analyze_response
 from contrast.agent.context import ContrastContext, WebContext
 from contrast.agent.exclusions import evaluate_exclusions
 from contrast.agent.protect import input_analysis
@@ -193,7 +192,7 @@ class BaseMiddleware:
         raise NotImplementedError("Must implement call_without_agent")
 
     def should_analyze_request(
-        self, environ
+        self, environ, *, start_time: float | None = None
     ) -> tuple[ContrastContext, WebContext] | tuple[None, None]:
         """
         Determine if request should be analyzed based on configured settings.
@@ -201,6 +200,10 @@ class BaseMiddleware:
         While returning different types of objects based on logic is not a good
         pattern, in this case it's an optimization that allows us to create
         the ContrastContext obj when we need it.
+
+        `start_time`, if provided, must come from `time.perf_counter()`. It should be
+        captured as early as possible in the middleware call so that request duration
+        includes work done before the WebContext is created.
         """
         path = environ.get("PATH_INFO")
 
@@ -211,6 +214,7 @@ class BaseMiddleware:
             assess_enabled=agent_state.module.assess_enabled,
             event_handlers=agent_state.module.event_handlers,
             observe_enabled=agent_state.module.observe_enabled,
+            profile_enabled=agent_state.module.profile_enabled,
             protect_enabled=agent_state.module.protect_enabled,
             shield_enabled=agent_state.module.shield_enabled,
         )
@@ -223,6 +227,7 @@ class BaseMiddleware:
             exclusions=agent_state.module.exclusions,
             request_data_masker=agent_state.module.request_data_masker,
             first_request=agent_state.claim_first_request(),
+            start_time=start_time,
         )
 
         if evaluate_exclusions(web_context, context):
@@ -330,8 +335,7 @@ class BaseMiddleware:
         """
         logger.debug("ASSESS: Running response analysis")
 
-        analyze_xss(self.trigger_node, web_context)
-        analyze_response_rules(context, web_context)
+        analyze_response(context, web_context.response, self.trigger_node)
 
     @fail_quietly("Failed to run postfilter protect.")
     def postfilter_protect(self, context):

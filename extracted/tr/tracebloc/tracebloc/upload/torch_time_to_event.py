@@ -10,6 +10,7 @@ from tracebloc.upload.torch_smoke_loop import (
 )
 from tracebloc.utils.time_to_event_utils import get_time_to_event_dataloader
 from tracebloc.utils.custom_loss_probe import assert_custom_loss_robust
+from tracebloc.validation.pytorch_checks import smoke_batch_size
 
 
 class TorchTimeToEvent(TorchUploadHandler):
@@ -19,7 +20,7 @@ class TorchTimeToEvent(TorchUploadHandler):
         probe_flat_input(self.model, self.num_feature_points, "time-to-event prediction")
         dataloader = get_time_to_event_dataloader(
             num_feature_points=self.num_feature_points,
-            batch_size=self.batch_size,
+            batch_size=smoke_batch_size(self.batch_size),
         )
         return dataloader, self._smoke_criterion(custom_loss, criterion)
 

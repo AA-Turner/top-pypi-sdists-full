@@ -27,7 +27,7 @@ class SocialBioPage:
         bio (str):
         locale (str):
         theme (SocialBioPageTheme):
-        accent (str): #rrggbb
+        accent (str): #rrggbb (a short #rgb is accepted and stored as #rrggbb)
         published (bool):
         public_url (str):
         blocks (list[SocialBioBlock]):

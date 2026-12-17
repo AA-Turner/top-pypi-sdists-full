@@ -7,6 +7,8 @@ This is the process a self-hosted workflow worker runs, such as the scaling grou
 CHALK_WORKFLOW_ORCHESTRATOR_* environment variables (address, namespace, and whether to
 skip TLS), which is how in-cluster workers reach the orchestrator directly; the task queue
 defaults to CHALK_WORKFLOW_ORCHESTRATOR_TASK_QUEUE.
+Set CHALK_WORKFLOW_WORKER_GRACEFUL_SHUTDOWN_SECONDS to give in-flight activities
+time to finish before Temporal cancels them on shutdown.
 
 Tasks with an image of their own are served by a separate worker per image:
 
@@ -31,6 +33,7 @@ import os
 import signal
 import sys
 from collections.abc import Mapping, Sequence
+from datetime import timedelta
 from typing import Any
 
 from chalk.workflows._definitions import TASK_REGISTRY, WORKFLOW_REGISTRY, TaskDefinition, WorkflowDefinition
@@ -39,6 +42,7 @@ from chalk.workflows._remote import _TASK_QUEUE_ENV_VAR  # pyright: ignore[repor
 _logger = logging.getLogger(__name__)
 
 _TASK_QUEUES_ENV_VAR = "CHALK_WORKFLOW_TASK_QUEUES"
+_GRACEFUL_SHUTDOWN_SECONDS_ENV_VAR = "CHALK_WORKFLOW_WORKER_GRACEFUL_SHUTDOWN_SECONDS"
 
 
 def load_workflow_source(path: str) -> str:
@@ -111,7 +115,9 @@ def worker_definitions(
     return [], tasks, tasks
 
 
-async def run_worker(task_queue: str, *, serve_tasks: Sequence[str] | None = None) -> None:
+async def run_worker(
+    task_queue: str, *, serve_tasks: Sequence[str] | None = None, graceful_shutdown_timeout: timedelta | None = None
+) -> None:
     """Poll `task_queue` until SIGTERM or SIGINT, with every registered workflow and task, or
     with only `serve_tasks`."""
     from chalk.workflows._remote import connect_orchestrator, resolve_connection_info, static_authorization
@@ -125,7 +131,12 @@ async def run_worker(task_queue: str, *, serve_tasks: Sequence[str] | None = Non
         info, api_server=None, authorization=static_authorization(None), environment_id=None
     ) as client:
         worker = create_worker(
-            client, task_queue=task_queue, workflows=workflows, tasks=tasks, task_runners=task_runners
+            client,
+            task_queue=task_queue,
+            workflows=workflows,
+            tasks=tasks,
+            task_runners=task_runners,
+            graceful_shutdown_timeout=graceful_shutdown_timeout,
         )
 
         stop = asyncio.Event()
@@ -143,9 +154,8 @@ async def run_worker(task_queue: str, *, serve_tasks: Sequence[str] | None = Non
 
         async def shut_down_on_signal() -> None:
             await stop.wait()
-            # Shutting down stops polling and cancels in-flight activities, which Temporal then
-            # retries under each task's retry policy; the workflow itself resumes on whichever
-            # replica polls next.
+            # Temporal stops polling and gives in-flight activities the configured grace period
+            # to finish before cancelling them for retry.
             _logger.info("Shutting down workflow worker")
             await worker.shutdown()
 
@@ -175,6 +185,15 @@ def main(argv: Sequence[str] | None = None) -> None:
     serve_tasks = [t for t in args.tasks.split(",") if t] if args.tasks is not None else None
     if serve_tasks is not None and not serve_tasks:
         parser.error("--tasks must name at least one task")
+    graceful_shutdown_timeout = None
+    if (raw_grace := os.getenv(_GRACEFUL_SHUTDOWN_SECONDS_ENV_VAR)) is not None:
+        try:
+            seconds = int(raw_grace)
+            if seconds <= 0:
+                raise ValueError
+            graceful_shutdown_timeout = timedelta(seconds=seconds)
+        except (ValueError, OverflowError):
+            parser.error(f"{_GRACEFUL_SHUTDOWN_SECONDS_ENV_VAR} must be a positive integer number of seconds")
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     load_workflow_source(args.source)
@@ -182,7 +201,9 @@ def main(argv: Sequence[str] | None = None) -> None:
         if not WORKFLOW_REGISTRY:
             raise SystemExit(f"{args.source} defines no @workflow; nothing to serve")
         route_tasks(_task_routes_from_env())
-    asyncio.run(run_worker(args.task_queue, serve_tasks=serve_tasks))
+    asyncio.run(
+        run_worker(args.task_queue, serve_tasks=serve_tasks, graceful_shutdown_timeout=graceful_shutdown_timeout)
+    )
 
 
 if __name__ == "__main__":

@@ -33,6 +33,7 @@ from ...logging import get_logger
 from .._httpx import httpx2
 from ..first_output import active_stream_guard
 from ..models import (
+    ABORTED_REPLY_REASON,
     PROVIDER_STATUS_KINDS,
     CompletionAssistantMessage,
     CompletionAssistantToolCallPart,
@@ -134,9 +135,35 @@ class StreamHTTPError(RuntimeError):
 class ProviderStreamError(RuntimeError):
     """A protocol-level error record returned inside a successful provider stream."""
 
-    def __init__(self, message: str, *, retryable: bool = False) -> None:
+    def __init__(
+        self,
+        message: str,
+        *,
+        retryable: bool = False,
+        usage: CompletionUsage | None = None,
+        reason: str | None = None,
+    ) -> None:
         self.retryable = retryable
+        self.usage = usage
+        self.reason = reason
         super().__init__(message)
+
+
+# The finish reason with which the Mistral API, and OpenAI-compatible servers, say they
+# stopped a generation part way, as when the model keeps repeating itself: the reply is not
+# one the model finished, and a tool call in it can be cut off.
+ABORTED_FINISH_REASON = "error"
+
+
+def aborted_reply_error(stream: str, usage: CompletionUsage | None) -> ProviderStreamError:
+    """The error of a reply that ended with `ABORTED_FINISH_REASON`. The request was accepted,
+    so a resampled reply can succeed; the tokens the aborted reply consumed still count."""
+    return ProviderStreamError(
+        f"{stream} stream error (aborted): the API stopped the reply part way",
+        retryable=True,
+        usage=usage,
+        reason=ABORTED_REPLY_REASON,
+    )
 
 
 # What the adapters map through `completion_error_from_provider_error`. A TLS fault while
@@ -650,7 +677,13 @@ def completion_error_from_provider_error(
             message=provider_failure_message(model, status_code, detail),
             retryable=is_retryable_kind(kind) and is_retryable_stream_error(error),
             status_code=status_code if kind in PROVIDER_STATUS_KINDS else None,
-        )
+            details=(
+                {"reason": error.reason}
+                if isinstance(error, ProviderStreamError) and error.reason is not None
+                else None
+            ),
+        ),
+        usage=error.usage if isinstance(error, ProviderStreamError) else None,
     )
 
 

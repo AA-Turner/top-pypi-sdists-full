@@ -54,6 +54,47 @@ DEFAULT_CAMERA_LOGICAL_ID: str = "camera_front_wide_120fov"
 #: Logical id of a driver LiDAR given none (:class:`DriverLidarConfig`).
 DEFAULT_LIDAR_LOGICAL_ID: str = "lidar_top"
 
+#: The time between two rows of a live T4Scene (:attr:`DriverClientConfig.t4_scene`).
+T4_SCENE_ROW_S: float = 0.1
+
+
+def _t4_scene_history_rows(seconds: float) -> int:
+    """The rows a T4Scene reaching *seconds* back holds, the current one
+    included: *seconds* must be a multiple of :data:`T4_SCENE_ROW_S` (0 is
+    the current row alone).
+
+    A value within 1e-9 s of a multiple counts as one (0.3 is not exact in
+    binary, and ``0.3 / 0.1`` is 2.9999999999999996), as
+    :func:`~autoware_carla_scenario.constants.tick_multiple` counts ticks; a
+    large value within a few float steps of one does too (10000000.1 is
+    100000000.99999999 rows).  A value between two rows is refused, naming
+    the nearest valid ones, not rounded to one of them (#3538).
+
+    Raises:
+        ValueError: If *seconds* is negative, not finite, or not a multiple of
+            :data:`T4_SCENE_ROW_S`.
+    """
+    message = (
+        f"driver.t4_scene_history_s={seconds} is not a multiple of the "
+        f"{T4_SCENE_ROW_S} s between a scene's rows (0.0, 0.1, 0.2, ...)"
+    )
+    rows = seconds / T4_SCENE_ROW_S
+    if not math.isfinite(rows):
+        raise ValueError(message)
+    whole = round(rows)
+    # Compared in rows, with a tolerance that grows with them: 1e-9 s, or
+    # a few float steps of the quotient, whichever is larger, so float error
+    # in the division never refuses a multiple.
+    if whole < 0 or abs(rows - whole) > max(1e-9 / T4_SCENE_ROW_S, abs(rows) * 1e-15):
+        if rows >= 0.0:
+            below = math.floor(rows)
+            # Rounded to the nanosecond: 3 rows are 0.30000000000000004 s.
+            low = round(below * T4_SCENE_ROW_S, 9)
+            high = round((below + 1) * T4_SCENE_ROW_S, 9)
+            message += f"; use {low} or {high}"
+        raise ValueError(message)
+    return whole + 1
+
 
 def _number(key: str, value: float) -> float:
     """*value*, a config's float field as it holds it, checked and returned as
@@ -414,6 +455,14 @@ class DriverClientConfig:
     an alpasim driver, ...).
     """
 
+    policy_settings: Optional[str] = None
+    """A YAML file of the keyword arguments :attr:`policy` is built with: a
+    mapping, passed to ``carla_driver_interface.policies.load_policy`` as is.
+    What it may hold is the policy's own (stl_driver's ``config`` is its
+    ``STLDriverConfig``, by field). ``None`` builds it with none. Needs
+    :attr:`policy`: a policy serving in a process of its own was built there.
+    """
+
     transport: str = "tcp"
     """How the run reaches the policy, one of :data:`DRIVER_TRANSPORTS`.
 
@@ -482,8 +531,8 @@ class DriverClientConfig:
     alpasim places the rig origin at the rear-axle centre projected to the ground while
     CARLA places the actor origin at the vehicle centre.  ``None`` derives the offset
     from the vehicle's rear wheels, else its bounding box.  The wheels' world
-    positions are read in metres (CARLA 1.0) first, then in centimetres (CARLA
-    0.9.x, mini_carla), and a unit is taken only when every rear wheel's whole
+    positions are read in metres (CARLA 1.0, mini_carla) first, then in
+    centimetres (CARLA 0.9.x), and a unit is taken only when every rear wheel's whole
     position is plausible in the actor's frame; CARLA 0.10's zero positions and
     wheels implausible in both units leave the box.  Set it explicitly (e.g.
     ``-1.4``) if the derived value looks wrong.
@@ -594,7 +643,8 @@ class DriverClientConfig:
 
     t4_scene_history_s: float = 3.0
     """How far back a scene reaches, the current row aside: its rows are 0.1 s
-    apart. A run younger than this sends the rows it has."""
+    apart, so this is a multiple of 0.1 s (within 1e-9 s), not negative.
+    A run younger than this sends the rows it has."""
 
     t4_scene_wheel_base_m: Optional[float] = None
     """The ego's wheel base (positive), written in the scenes' ego shape;
@@ -627,6 +677,12 @@ class DriverClientConfig:
                 "driver.transport=direct calls a policy this run serves itself, "
                 "and driver.policy is unset; set driver.policy, or use "
                 "driver.transport=tcp (or unix) to dial a policy at driver.address"
+            )
+        if self.policy_settings is not None and self.policy is None:
+            raise ValueError(
+                "driver.policy_settings builds the policy this run serves, and "
+                "driver.policy is unset; set driver.policy, or give the settings "
+                "to the policy serving at driver.address where it is started"
             )
         if (
             self.transport == "unix"
@@ -686,6 +742,12 @@ class DriverClientConfig:
             check_seed("driver.random_seed", seed)
         self._check_numbers()
 
+    @property
+    def t4_scene_history_rows(self) -> int:
+        """The rows a scene holds, the current one included:
+        :attr:`t4_scene_history_s` in 0.1 s rows, plus one (3.0 s is 31)."""
+        return _t4_scene_history_rows(self.t4_scene_history_s)
+
     def _check_types(self) -> None:
         """Read the switches strictly, and refuse a number field holding a
         bool or a string.
@@ -738,7 +800,11 @@ class DriverClientConfig:
         # empty string or false is no name: policy '' failed at session
         # start, map_dir '' wrote the map set into the working directory and
         # map_dir false reached the export (#2241).
-        for key, optional in (("policy", self.policy), ("map_dir", self.map_dir)):
+        for key, optional in (
+            ("policy", self.policy),
+            ("policy_settings", self.policy_settings),
+            ("map_dir", self.map_dir),
+        ):
             if optional is not None and (
                 not isinstance(optional, str) or not optional.strip()
             ):
@@ -820,6 +886,9 @@ class DriverClientConfig:
         ):
             if not math.isfinite(value):
                 raise ValueError(f"driver.{key} must be finite, got {value}")
+        # The scene's rows are 0.1 s apart: a value between two would be
+        # rounded to one of them, half a row down (#3538).
+        _t4_scene_history_rows(self.t4_scene_history_s)
         for key, optional in (
             ("rear_axle_offset_m", self.rear_axle_offset_m),
             ("t4_scene_wheel_base_m", self.t4_scene_wheel_base_m),

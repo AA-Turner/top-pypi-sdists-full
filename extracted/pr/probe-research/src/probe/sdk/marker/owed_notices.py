@@ -274,6 +274,8 @@ DAEMON_REASON_FIXES = {
     "disk_full": "free some disk space",
     DAEMON_SERVICE_DOWN: "run probe service start",
 }
+#: `get_daemon_fix` on Windows: no fix brings the Probe daemon there (`DAEMON_WINDOWS_FIX`).
+DAEMON_WINDOWS_HINT = "type /probe inline: no Probe daemon on Windows"
 
 
 def get_capture_fix(reason: str) -> str:
@@ -323,7 +325,9 @@ def get_capture_words(state: dict | None) -> "tuple[str, str]":
 
 def get_daemon_fix(reason: "str | None", session_id: "str | None" = None) -> str:
     """How to fix a daemon reason; an unknown one points at doctor. `/probe on` for chat `session_id` when that
-    brings it back (`can_probe_on_restart`, B6)."""
+    brings it back (`can_probe_on_restart`, B6); none on Windows, where the Probe daemon never runs (F4)."""
+    if os.name == "nt":
+        return DAEMON_WINDOWS_HINT
     if session_id and can_probe_on_restart(session_id, reason):
         return PROBE_ON_RESTART_FIX
     return DAEMON_REASON_FIXES.get(reason or "", "see probe doctor")

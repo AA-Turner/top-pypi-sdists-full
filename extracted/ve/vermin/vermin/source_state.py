@@ -22,7 +22,7 @@ class SourceState:
 
     if self.parsable and not sys.platform.startswith("win32"):
       for c in (":", "\n"):
-        assert c not in self.path, "Path '{}' cannot contain '{}'".format(self.path, c)
+        assert c not in self.path, "Path '{0}' cannot contain '{1}'".format(self.path, c)
 
     self.is_init_file = os.path.basename(self.path) == "__init__.py"
 
@@ -62,7 +62,6 @@ class SourceState:
     self.async_generator = False
     self.async_comprehension = False
     self.async_for = False
-    self.seen_yield = 0
     self.seen_await = 0
     self.await_in_comprehension = False
     self.named_exprs = False
@@ -152,6 +151,10 @@ class SourceState:
 
     # Name -> type resolutions. Is a dictionary of sets.
     self.name_res_type = {}
+
+    # Function name -> resolved return type, for user-defined functions with a return annotation
+    # that can be statically resolved to a builtin type (e.g. `def foo() -> str`).
+    self.function_returns = {}
 
     # User-defined symbols to be ignored.
     self.user_defs = set()

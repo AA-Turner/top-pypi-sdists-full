@@ -126,8 +126,10 @@ class ComputeServer:
                 ticket could not be opened), `build_retry_held` (a retried rebuild failed again and we are on it),
                 `build_never_built_not_charged` (DAY-0364: the supplier never built the machine and the customer is not charged
                 for it), `first_boot_error` (P3-045: on an `active` machine, its first-start set-up (cloud-init) reported an
-                error; the machine runs and dev was alerted). Null when `message` is blank or not one of these; the client then
-                shows `message`.
+                error; the machine runs and dev was alerted), `boot_unreachable` / `boot_unreachable_ticket` (GPUINVEST: a
+                `failed` machine that was created but never came online; we are aware and working on it, nothing is charged,
+                ticket `message_params.ticket_id` when one opened). Null when `message` is blank or not one of these; the client
+                then shows `message`.
             message_params (ComputeServerMessageParams | Unset): The values `message_code` interpolates; `ticket_id` for
                 `build_failed_ticket`, otherwise empty.
             terminated_at (datetime.datetime | None | Unset): When the machine was terminated; null while it exists. Owner

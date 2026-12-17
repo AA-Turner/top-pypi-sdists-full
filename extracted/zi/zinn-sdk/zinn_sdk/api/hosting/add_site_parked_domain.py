@@ -98,12 +98,16 @@ def sync_detailed(
     fronts the site the name must route through it (a zone the organisation holds with us, written
     proxied); any other name is refused with `PARKED_CDN_ROUTE` (a name under the site's own domain
     would work) or `PARKED_CDN_ROUTE_DNS` (the organisation holds no zone for the site's own domain,
-    e.g. a preview host, so only moving the DNS or switching the CDN off helps), so a parked name never
-    exposes the server around the CDN. A background job adds the name to the site's server
+    e.g. a preview host, so only moving the DNS or switching the CDN off helps) or
+    `PARKED_CDN_ROUTE_ZONE` (the name's zone is already held with us on a DNS service the CDN cannot
+    route through, so moving the DNS would not help; switch the CDN off). On a site still on its preview
+    address any of the three starts a domain change instead (status `domain_change`), so a parked name
+    never exposes the server around the CDN. A background job adds the name to the site's server
     configuration, re-decides the origin lock and issues a certificate that covers it; poll `GET`. A
     refusal is a `422` whose `details[0].code` is `PARKED_INVALID`, `PARKED_OWN_DOMAIN`, `PARKED_TAKEN`,
-    `PARKED_LIMIT`, `PARKED_CDN_ROUTE`, `PARKED_CDN_ROUTE_DNS`, `PARKED_NOT_FLEET` or
-    `PARKED_SERVER_REMOVED`. Requires `sites.panel_access`.
+    `PARKED_LIMIT`, `PARKED_CDN_ROUTE`, `PARKED_CDN_ROUTE_DNS`, `PARKED_CDN_ROUTE_ZONE`,
+    `PARKED_NOT_FLEET`, `PARKED_STILL_REMOVING` (this site is still removing that name; retry in a
+    minute) or `PARKED_SERVER_REMOVED`. Requires `sites.panel_access`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -143,12 +147,16 @@ def sync(
     fronts the site the name must route through it (a zone the organisation holds with us, written
     proxied); any other name is refused with `PARKED_CDN_ROUTE` (a name under the site's own domain
     would work) or `PARKED_CDN_ROUTE_DNS` (the organisation holds no zone for the site's own domain,
-    e.g. a preview host, so only moving the DNS or switching the CDN off helps), so a parked name never
-    exposes the server around the CDN. A background job adds the name to the site's server
+    e.g. a preview host, so only moving the DNS or switching the CDN off helps) or
+    `PARKED_CDN_ROUTE_ZONE` (the name's zone is already held with us on a DNS service the CDN cannot
+    route through, so moving the DNS would not help; switch the CDN off). On a site still on its preview
+    address any of the three starts a domain change instead (status `domain_change`), so a parked name
+    never exposes the server around the CDN. A background job adds the name to the site's server
     configuration, re-decides the origin lock and issues a certificate that covers it; poll `GET`. A
     refusal is a `422` whose `details[0].code` is `PARKED_INVALID`, `PARKED_OWN_DOMAIN`, `PARKED_TAKEN`,
-    `PARKED_LIMIT`, `PARKED_CDN_ROUTE`, `PARKED_CDN_ROUTE_DNS`, `PARKED_NOT_FLEET` or
-    `PARKED_SERVER_REMOVED`. Requires `sites.panel_access`.
+    `PARKED_LIMIT`, `PARKED_CDN_ROUTE`, `PARKED_CDN_ROUTE_DNS`, `PARKED_CDN_ROUTE_ZONE`,
+    `PARKED_NOT_FLEET`, `PARKED_STILL_REMOVING` (this site is still removing that name; retry in a
+    minute) or `PARKED_SERVER_REMOVED`. Requires `sites.panel_access`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -183,12 +191,16 @@ async def asyncio_detailed(
     fronts the site the name must route through it (a zone the organisation holds with us, written
     proxied); any other name is refused with `PARKED_CDN_ROUTE` (a name under the site's own domain
     would work) or `PARKED_CDN_ROUTE_DNS` (the organisation holds no zone for the site's own domain,
-    e.g. a preview host, so only moving the DNS or switching the CDN off helps), so a parked name never
-    exposes the server around the CDN. A background job adds the name to the site's server
+    e.g. a preview host, so only moving the DNS or switching the CDN off helps) or
+    `PARKED_CDN_ROUTE_ZONE` (the name's zone is already held with us on a DNS service the CDN cannot
+    route through, so moving the DNS would not help; switch the CDN off). On a site still on its preview
+    address any of the three starts a domain change instead (status `domain_change`), so a parked name
+    never exposes the server around the CDN. A background job adds the name to the site's server
     configuration, re-decides the origin lock and issues a certificate that covers it; poll `GET`. A
     refusal is a `422` whose `details[0].code` is `PARKED_INVALID`, `PARKED_OWN_DOMAIN`, `PARKED_TAKEN`,
-    `PARKED_LIMIT`, `PARKED_CDN_ROUTE`, `PARKED_CDN_ROUTE_DNS`, `PARKED_NOT_FLEET` or
-    `PARKED_SERVER_REMOVED`. Requires `sites.panel_access`.
+    `PARKED_LIMIT`, `PARKED_CDN_ROUTE`, `PARKED_CDN_ROUTE_DNS`, `PARKED_CDN_ROUTE_ZONE`,
+    `PARKED_NOT_FLEET`, `PARKED_STILL_REMOVING` (this site is still removing that name; retry in a
+    minute) or `PARKED_SERVER_REMOVED`. Requires `sites.panel_access`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -226,12 +238,16 @@ async def asyncio(
     fronts the site the name must route through it (a zone the organisation holds with us, written
     proxied); any other name is refused with `PARKED_CDN_ROUTE` (a name under the site's own domain
     would work) or `PARKED_CDN_ROUTE_DNS` (the organisation holds no zone for the site's own domain,
-    e.g. a preview host, so only moving the DNS or switching the CDN off helps), so a parked name never
-    exposes the server around the CDN. A background job adds the name to the site's server
+    e.g. a preview host, so only moving the DNS or switching the CDN off helps) or
+    `PARKED_CDN_ROUTE_ZONE` (the name's zone is already held with us on a DNS service the CDN cannot
+    route through, so moving the DNS would not help; switch the CDN off). On a site still on its preview
+    address any of the three starts a domain change instead (status `domain_change`), so a parked name
+    never exposes the server around the CDN. A background job adds the name to the site's server
     configuration, re-decides the origin lock and issues a certificate that covers it; poll `GET`. A
     refusal is a `422` whose `details[0].code` is `PARKED_INVALID`, `PARKED_OWN_DOMAIN`, `PARKED_TAKEN`,
-    `PARKED_LIMIT`, `PARKED_CDN_ROUTE`, `PARKED_CDN_ROUTE_DNS`, `PARKED_NOT_FLEET` or
-    `PARKED_SERVER_REMOVED`. Requires `sites.panel_access`.
+    `PARKED_LIMIT`, `PARKED_CDN_ROUTE`, `PARKED_CDN_ROUTE_DNS`, `PARKED_CDN_ROUTE_ZONE`,
+    `PARKED_NOT_FLEET`, `PARKED_STILL_REMOVING` (this site is still removing that name; retry in a
+    minute) or `PARKED_SERVER_REMOVED`. Requires `sites.panel_access`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

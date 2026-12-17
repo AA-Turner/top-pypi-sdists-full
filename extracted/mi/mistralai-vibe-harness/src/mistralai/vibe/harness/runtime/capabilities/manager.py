@@ -3,6 +3,7 @@
 import asyncio
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from typing import Literal
 
@@ -49,7 +50,7 @@ from .plugins.mcp import (
     McpCapabilityHost,
     McpProcessReleaser,
     McpSourceListing,
-    list_failed_mcp_sources,
+    list_mcp_sources,
     mcp_failures_changed,
     prepare_mcp_sources,
     restore_mcp_callable_adapters,
@@ -60,9 +61,13 @@ from .plugins.mistral_connectors import (
     MistralConnectorHostListing,
     MistralConnectorListing,
     build_sign_in_handler,
+    given_tool_source_ids,
+    keep_mounted_connectors,
+    list_connector_catalog,
     list_recovered_connectors,
     log_connector_probe_failure,
     prepare_mistral_connectors,
+    unavailable_connector_ids,
 )
 from .skills import (
     SkillCatalogState,
@@ -80,12 +85,13 @@ logger = get_logger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
-class RecoveredSources:
-    """What came back from listing a catalog's failed sources again.
+class ListedSources:
+    """What came back from listing some of a catalog's sources again.
 
-    `mcp` holds each failed MCP source's new listing that finished, by source id: its catalog,
-    or the error listing it raised. `connectors` is the new connector listing when it recovers
-    the connector catalog or a connector, else None.
+    `mcp` holds each MCP source's new listing that finished, by source id: its catalog, or the
+    error listing it raised. `connectors` is the new connector listing to install, else None:
+    the connectors were not listed, their listing failed, or, for the probe of failed sources,
+    it recovers nothing.
     """
 
     mcp: dict[str, McpSourceListing]
@@ -96,6 +102,53 @@ class RecoveredSources:
         notice in `notices` says, so the catalog must be prepared again."""
 
         return mcp_failures_changed(self.mcp, notices) or self.connectors is not None
+
+
+type CapabilityRefreshOutcome = Literal["installed", "unchanged", "superseded"]
+"""What a refresh did to the catalog: "installed", a new catalog revision is active;
+"unchanged", the prepared catalog equals the active one, so nothing is installed;
+"superseded", another revision replaced the one the refresh was prepared from, so nothing is
+installed."""
+
+
+@dataclass(frozen=True, slots=True)
+class CapabilityRelistResult:
+    """What listing sources again did (`SessionRuntime._relist_capability_sources`).
+
+    `outcome`: what the install of their listing did; "unchanged" also when every listing
+    failed. `failures` says which listings failed, whatever the outcome.
+    """
+
+    outcome: CapabilityRefreshOutcome
+    failures: "CapabilityListingFailures"
+
+
+@dataclass(frozen=True, slots=True)
+class CapabilityListingFailures:
+    """What failed when sources were listed again; each keeps what the catalog holds for it.
+
+    `source_ids`: the MCP sources asked for whose listing failed, apart from a connector's
+    source whose tools the connectors, listed again too, gave. `connectors`: the connectors
+    were asked for and their catalog failed to list, or listed itself unavailable.
+    `connector_ids`: the selected connectors that listing found unavailable.
+    """
+
+    source_ids: frozenset[str] = frozenset()
+    connectors: bool = False
+    connector_ids: frozenset[str] = frozenset()
+
+
+class CapabilitySourceNotFoundError(LookupError):
+    """The Session has no MCP source with the ids `source_ids`, or no connectors when
+    `connectors` is set."""
+
+    def __init__(self, source_ids: AbstractSet[str], *, connectors: bool) -> None:
+        missing = [f"MCP source {source_id!r}" for source_id in sorted(source_ids)]
+        if connectors:
+            missing.append("connectors")
+        super().__init__(f"the Session has no {', '.join(missing)}")
+        self.source_ids = frozenset(source_ids)
+        self.connectors = connectors
 
 
 @dataclass(frozen=True, slots=True)
@@ -353,7 +406,7 @@ class CapabilityManager:
 
     async def list_recovered_sources(
         self, materialization: SessionMaterialization, *, timeout: float
-    ) -> RecoveredSources:
+    ) -> ListedSources:
         """List this materialization's failed sources again, within `timeout`.
 
         The failed MCP sources and, when the connector catalog or a connector failed, the
@@ -389,11 +442,78 @@ class CapabilityManager:
                 log_connector_probe_failure(error)
                 return None
 
+        failed = [
+            snapshot.source
+            for snapshot in mcp_snapshots
+            if isinstance(snapshot, FailedMcpSourceSnapshot)
+        ]
         mcp, connectors = await asyncio.gather(
-            list_failed_mcp_sources(mcp_snapshots, self._mcp_host, timeout=timeout),
+            list_mcp_sources(failed, self._mcp_host, timeout=timeout),
             list_connectors(),
         )
-        return RecoveredSources(mcp=mcp, connectors=connectors)
+        return ListedSources(mcp=mcp, connectors=connectors)
+
+    async def list_sources_again(
+        self,
+        materialization: SessionMaterialization,
+        source_ids: AbstractSet[str],
+        *,
+        connectors: bool = False,
+    ) -> tuple[ListedSources, CapabilityListingFailures]:
+        """List the MCP sources `source_ids` names again, whether they failed or not, and the
+        connectors when `connectors` is set; return what they listed and which failed.
+
+        Listing the connectors again finds the connectors added or removed since, and each
+        one's status; a connector keeps the tools it mounted unless `source_ids` names its MCP
+        source. A named connector source whose own listing fails is not named failed when the
+        connector listing carries its tools, since the catalog prepared from it gets them.
+        Raises `CapabilitySourceNotFoundError` when the Session has no source with one
+        of the ids, or no connectors, and `ValueError` when it names nothing to list. It
+        installs nothing: the caller prepares a new revision from what it heard.
+        """
+
+        if not source_ids and not connectors:
+            raise ValueError("name at least one MCP source, or the connectors, to list again")
+
+        mcp_snapshots = _mcp_snapshots(materialization)
+        sources = [
+            snapshot.source for snapshot in mcp_snapshots if snapshot.source.id in source_ids
+        ]
+        unknown = source_ids - {source.id for source in sources}
+        connector_snapshot = _connector_snapshot(materialization)
+        connector_host = self._connector_host
+        no_connectors = connectors and (connector_snapshot is None or connector_host is None)
+        if unknown or no_connectors:
+            raise CapabilitySourceNotFoundError(unknown, connectors=no_connectors)
+        if not connectors or connector_snapshot is None or connector_host is None:
+            mcp = await list_mcp_sources(sources, self._mcp_host, timeout=None)
+            return ListedSources(mcp=mcp), CapabilityListingFailures(
+                source_ids=_failed_source_ids(mcp)
+            )
+
+        mounted_source_ids = frozenset(
+            snapshot.source.id
+            for snapshot in mcp_snapshots
+            if isinstance(snapshot, McpSourceSnapshot)
+        )
+        # A named source that failed gets its tools from the connector listing too, as a
+        # fallback when its own listing fails again.
+        mcp, catalog = await asyncio.gather(
+            list_mcp_sources(sources, self._mcp_host, timeout=None),
+            list_connector_catalog(
+                connector_snapshot, connector_host, mounted_source_ids=mounted_source_ids
+            ),
+        )
+        if catalog is None:
+            return ListedSources(mcp=mcp), CapabilityListingFailures(
+                source_ids=_failed_source_ids(mcp), connectors=True
+            )
+        listing = keep_mounted_connectors(connector_snapshot, catalog)
+        return ListedSources(mcp=mcp, connectors=listing), CapabilityListingFailures(
+            source_ids=_failed_source_ids(mcp) - given_tool_source_ids(connector_snapshot, listing),
+            connectors=catalog.mcp_catalog_status == "unavailable",
+            connector_ids=unavailable_connector_ids(connector_snapshot, catalog),
+        )
 
     async def restore(
         self,
@@ -825,9 +945,14 @@ def _build_core_hook_bindings(
     return bindings
 
 
+def _failed_source_ids(listings: Mapping[str, object]) -> frozenset[str]:
+    return frozenset(
+        source_id for source_id, listing in listings.items() if isinstance(listing, Exception)
+    )
+
+
 __all__ = [
     "CapabilityManager",
     "PreparedCapabilities",
-    "RecoveredSources",
     "requests_same_capabilities",
 ]

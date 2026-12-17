@@ -8,6 +8,7 @@ Public API (consumed by codegen-emitted test.py):
     open_session(entry, ...), close_session(status) — the same session, owned by a host process
     testmu_appium.step(...)      — step context manager
     var(template), set_var(name, value) — variable store + template substitution
+    email_page(inbox=, rule=, ...) — Test Inbox email block (needs the `inbox` extra)
 
     Element verbs (settle → find → act → heal):
         click, type, search, clear, select, scroll, scroll_until
@@ -39,6 +40,7 @@ across Android and iOS.
 The binding does NOT load a .env or mutate os.environ on import; the host runtime
 injects env vars itself.
 """
+import importlib
 from importlib.metadata import PackageNotFoundError, version as _pkg_version
 
 # Old module paths (testmu_appium._vars, testmu_appium.perception, …) alias the
@@ -112,7 +114,12 @@ from testmu_appium._errors import (  # shared: `except` needs the real classes
 
 
 def __getattr__(name):
-    """``testmu_appium._vars`` etc. as attributes: see testmu_appium._aliases."""
+    """``testmu_appium._vars`` etc. as attributes: see testmu_appium._aliases.
+
+    ``email_page`` (Test Inbox's sync email block) is served here too: one implementation,
+    not routed, not in ``__all__``, and it needs the ``inbox`` extra only when it is called."""
+    if name == "email_page":
+        return importlib.import_module("testmu_appium._inbox").email_page
     return _aliases.package_getattr(name)
 
 

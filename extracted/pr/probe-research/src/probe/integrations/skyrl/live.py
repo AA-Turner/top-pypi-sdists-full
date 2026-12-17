@@ -11,7 +11,7 @@ import functools
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from probe.generated.samples import AttemptPhase
+from probe.generated.samples import AttemptOutcome, AttemptPhase
 
 from .. import _rl_owner
 from .._live import LiveAttempts
@@ -58,7 +58,8 @@ class SkyrlLive:
 
     def end_rows(self, parts: Sequence[Mapping[str, Any]], keys: Sequence[str]) -> None:
         """The call returned: each sample a loop did not end yet ends graded as its rows are (a step-wise trajectory's
-        rows all carry its grade); a key with no row ends `ungraded`."""
+        rows all carry its grade); a key with no row ends `dropped`: no sample of it reaches Probe, so no step ever
+        holds it (D33)."""
         ends: dict[str, dict] = {}
         for part in parts:
             key = part.get("attempt_key")
@@ -69,7 +70,7 @@ class SkyrlLive:
             if is_error:
                 end.update(error_reason=part["error_reason"], error_message=part.get("error_message"))
             ends[key] = end
-        rest = [{"key": key, "outcome": self.attempts.get_outcome(None)} for key in keys if key not in ends]
+        rest = [{"key": key, "outcome": AttemptOutcome.DROPPED} for key in keys if key not in ends]
         self.attempts.end([*ends.values(), *rest])
 
     def end_error(self, keys: Sequence[str], error: BaseException) -> None:

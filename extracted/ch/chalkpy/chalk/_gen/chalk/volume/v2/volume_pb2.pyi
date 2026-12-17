@@ -835,20 +835,43 @@ class ListedVolume(_message.Message):
     ) -> None: ...
 
 class ListVolumesResponse(_message.Message):
-    __slots__ = ("volumes", "next_cursor")
+    __slots__ = ("volumes", "next_cursor", "object_store_uri")
     VOLUMES_FIELD_NUMBER: _ClassVar[int]
     NEXT_CURSOR_FIELD_NUMBER: _ClassVar[int]
+    OBJECT_STORE_URI_FIELD_NUMBER: _ClassVar[int]
     volumes: _containers.RepeatedCompositeFieldContainer[ListedVolume]
     next_cursor: str
+    object_store_uri: str
     def __init__(
-        self, volumes: _Optional[_Iterable[_Union[ListedVolume, _Mapping]]] = ..., next_cursor: _Optional[str] = ...
+        self,
+        volumes: _Optional[_Iterable[_Union[ListedVolume, _Mapping]]] = ...,
+        next_cursor: _Optional[str] = ...,
+        object_store_uri: _Optional[str] = ...,
     ) -> None: ...
 
 class DeleteVolumeRequest(_message.Message):
-    __slots__ = ("volume",)
+    __slots__ = ("volume", "preconditions")
     VOLUME_FIELD_NUMBER: _ClassVar[int]
+    PRECONDITIONS_FIELD_NUMBER: _ClassVar[int]
     volume: VolumeRef
-    def __init__(self, volume: _Optional[_Union[VolumeRef, _Mapping]] = ...) -> None: ...
+    preconditions: VolumePreconditions
+    def __init__(
+        self,
+        volume: _Optional[_Union[VolumeRef, _Mapping]] = ...,
+        preconditions: _Optional[_Union[VolumePreconditions, _Mapping]] = ...,
+    ) -> None: ...
+
+class VolumePreconditions(_message.Message):
+    __slots__ = ("name", "parent_id", "object_store_uri")
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    PARENT_ID_FIELD_NUMBER: _ClassVar[int]
+    OBJECT_STORE_URI_FIELD_NUMBER: _ClassVar[int]
+    name: str
+    parent_id: str
+    object_store_uri: str
+    def __init__(
+        self, name: _Optional[str] = ..., parent_id: _Optional[str] = ..., object_store_uri: _Optional[str] = ...
+    ) -> None: ...
 
 class DeleteVolumeResponse(_message.Message):
     __slots__ = ()

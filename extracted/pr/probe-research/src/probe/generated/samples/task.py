@@ -164,3 +164,5 @@ class Task(Record):
     name: TaskName | None = None
     #: What the task tests, in markdown. Not part of its identity.
     description: str | None = Field(default=None, max_length=MAX_TASK_DESCRIPTION_CHARS)
+    #: The group of tasks it belongs to (`wine-quality`), one line, to plot a group together. Not part of its identity.
+    family: TaskName | None = None

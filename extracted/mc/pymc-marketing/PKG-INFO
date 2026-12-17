@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: pymc-marketing
-Version: 1.5.0
+Version: 1.6.0
 Summary: Marketing Statistical Models in PyMC
 Project-URL: repository, https://github.com/pymc-labs/pymc-marketing
 Project-URL: homepage, https://www.pymc-marketing.io
@@ -223,10 +223,11 @@ Requires-Python: >=3.12
 Requires-Dist: arviz-plots[matplotlib]<2.0,>=1.2.0
 Requires-Dist: arviz-stats<2.0,>=1.2.0
 Requires-Dist: arviz<2.0,>=1.2.0
+Requires-Dist: cloudpickle
 Requires-Dist: h5netcdf>=1.8.1
 Requires-Dist: h5py>=3.16.0
 Requires-Dist: matplotlib>=3.5.1
-Requires-Dist: narwhals
+Requires-Dist: narwhals>=2.28
 Requires-Dist: numpy<2.6,>=2.0
 Requires-Dist: packaging
 Requires-Dist: pandas>=2.2
@@ -255,14 +256,14 @@ Requires-Dist: impulso>=0.1.4; extra == 'docs'
 Requires-Dist: ipython!=8.7.0; extra == 'docs'
 Requires-Dist: ipywidgets; extra == 'docs'
 Requires-Dist: labs-sphinx-theme; extra == 'docs'
-Requires-Dist: mlflow>=2.0.0; extra == 'docs'
+Requires-Dist: mlflow>=2.11.0; extra == 'docs'
 Requires-Dist: myst-nb>=1.1.2; extra == 'docs'
 Requires-Dist: myst-parser; extra == 'docs'
 Requires-Dist: networkx; extra == 'docs'
 Requires-Dist: numba; extra == 'docs'
 Requires-Dist: numpydoc; extra == 'docs'
 Requires-Dist: numpyro; extra == 'docs'
-Requires-Dist: nutpie>=0.16.7; extra == 'docs'
+Requires-Dist: nutpie>=0.16.10; extra == 'docs'
 Requires-Dist: plotly>=6.3.0; extra == 'docs'
 Requires-Dist: preliz>=0.20.0; extra == 'docs'
 Requires-Dist: pylint; extra == 'docs'
@@ -286,27 +287,33 @@ Provides-Extra: test
 Requires-Dist: blackjax<1.6; extra == 'test'
 Requires-Dist: coverage>=7.1; extra == 'test'
 Requires-Dist: dowhy; extra == 'test'
+Requires-Dist: duckdb>=1.0.0; extra == 'test'
 Requires-Dist: fastprogress; extra == 'test'
+Requires-Dist: filelock; extra == 'test'
 Requires-Dist: graphviz>=0.20.1; extra == 'test'
+Requires-Dist: ibis-framework[duckdb]>=10.0; extra == 'test'
 Requires-Dist: impulso>=0.1.4; extra == 'test'
 Requires-Dist: ipykernel; extra == 'test'
 Requires-Dist: ipywidgets>=8.1.8; extra == 'test'
 Requires-Dist: jax; extra == 'test'
-Requires-Dist: mlflow>=2.0.0; extra == 'test'
+Requires-Dist: mlflow>=2.11.0; extra == 'test'
+Requires-Dist: nbclient>=0.10.4; extra == 'test'
 Requires-Dist: networkx; extra == 'test'
 Requires-Dist: numpyro; extra == 'test'
-Requires-Dist: nutpie>=0.16.7; extra == 'test'
-Requires-Dist: papermill; extra == 'test'
+Requires-Dist: nutpie>=0.16.10; extra == 'test'
 Requires-Dist: plotly>=6.3.0; extra == 'test'
-Requires-Dist: polars>=1.0.0; extra == 'test'
+Requires-Dist: polars>=2.0.0; extra == 'test'
 Requires-Dist: preliz>=0.20.0; extra == 'test'
+Requires-Dist: pyarrow>=15.0.0; extra == 'test'
 Requires-Dist: pygraphviz; extra == 'test'
 Requires-Dist: pymc-bart>=0.13.0; extra == 'test'
 Requires-Dist: pyprojroot; extra == 'test'
 Requires-Dist: pytest-cov>=3.0.0; extra == 'test'
 Requires-Dist: pytest-mock>=3.14.0; extra == 'test'
 Requires-Dist: pytest-split; extra == 'test'
+Requires-Dist: pytest-xdist>=3.6; extra == 'test'
 Requires-Dist: pytest>=7.0.1; extra == 'test'
+Requires-Dist: sqlframe>=3.0; extra == 'test'
 Requires-Dist: watermark; extra == 'test'
 Requires-Dist: zarr>=3.0.8; extra == 'test'
 Provides-Extra: var

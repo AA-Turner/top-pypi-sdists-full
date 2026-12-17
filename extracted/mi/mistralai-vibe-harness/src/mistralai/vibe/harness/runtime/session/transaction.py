@@ -8,7 +8,7 @@ succeeds; otherwise it reconstructs Core from the previous checkpoint.
 import asyncio
 import hashlib
 import json
-from collections import deque
+from collections import Counter, deque
 from collections.abc import Coroutine, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
@@ -62,6 +62,7 @@ from ..processes import (
     apply_process_state_update,
     build_abandoned_process_start,
 )
+from ..turn_failures import UNUSABLE_REPLY_REASON
 from .actions.materialization import (
     HistoryPlanningMode,
     build_pending_action,
@@ -111,6 +112,7 @@ from .notices import (
     warn_when_history_images_are_replaced,
     warn_when_images_are_replaced,
 )
+from .program_round_metrics import program_rounds_cut, record_program_rounds_cut
 from .rewind import RewindPlan, locate_cut, not_in_model_context
 from .state import (
     ChildHold,
@@ -484,8 +486,12 @@ class SessionTransaction:
 
     def export_conversation(self, context: SubagentContext) -> core_protocol.ConversationSeed:
         return core_protocol.ConversationSeed.model_validate_json(
-            self._core.export_conversation(_SUBAGENT_CONTEXT.dump_json(context).decode())
+            self.export_conversation_json(context)
         )
+
+    def export_conversation_json(self, context: SubagentContext) -> str:
+        """The conversation ``export_conversation`` reads, as the JSON Core exports it."""
+        return self._core.export_conversation(_SUBAGENT_CONTEXT.dump_json(context).decode())
 
     @property
     def inspection(self) -> core_protocol.SessionInspection:
@@ -498,6 +504,23 @@ class SessionTransaction:
         """Whether the model's tool list offers `search_tool_functions` under the current tools."""
         self._ensure_open()
         return self._core.offers_tool_discovery()
+
+    def _apply_to_core(
+        self, payload: core_protocol.HarnessInput, rounds_cut: Counter[str]
+    ) -> core_protocol.ApplyResult:
+        """Apply one input to Core, adding the program rounds it cut to ``rounds_cut``.
+
+        ``rounds_cut`` is the commit's tally, which the caller records once the commit saves
+        (``record_program_rounds_cut``), so a rolled-back commit does not count its rounds.
+
+        Under a round limit (``settings.tools.programmatic.max_round_ms``, which the Workflows
+        host sets), Core keys the Host step on the input's determinism time: inputs with the time
+        of the input before them share one round deadline.
+        """
+        raw = payload.model_dump_json(exclude_none=False, by_alias=True)
+        result = core_protocol.parse_apply_result(self._core.apply(raw))
+        rounds_cut.update(program_rounds_cut(result))
+        return result
 
     @property
     def ended_turn_times(self) -> Mapping[str, tuple[int, int]]:
@@ -590,6 +613,8 @@ class SessionTransaction:
             raise ValueError("a Turn start must begin with the held inputs it consumes")
         dropped_inputs: list[tuple[PendingInput, core_protocol.CommandRejection]] = []
         applied = 0
+        # Counted once the commit saves: a rolled-back commit replays its rounds.
+        rounds_cut: Counter[str] = Counter()
         held_notification_ids: frozenset[str] = frozenset()
         if consume_pending_inputs:
             held_notification_ids = frozenset(
@@ -629,9 +654,7 @@ class SessionTransaction:
                     determinism=determinism,
                     command=command,
                 )
-                result = core_protocol.parse_apply_result(
-                    self._core.apply(payload.model_dump_json(exclude_none=False, by_alias=True))
-                )
+                result = self._apply_to_core(payload, rounds_cut)
                 if isinstance(result, core_protocol.RejectedApplyResult):
                     if index >= len(held_inputs):
                         raise HarnessCommandRejectedError(result)
@@ -787,6 +810,7 @@ class SessionTransaction:
         self._has_pending_model_input = has_pending_model_input
         self._ended_turn_times = ended_turn_times
         self._next_core_input_id += applied
+        record_program_rounds_cut(rounds_cut)
         self._completion_history_needs_reconcile = reconcile_history
         if self._pre_restore_llm_action_ids:
             self._pre_restore_llm_action_ids &= {
@@ -1227,16 +1251,17 @@ class SessionTransaction:
             return
         deliver_note = not _waiting_for_running_child(self._state)
         prev, draft, applied = self._state, self._state.copy_for_commit(), 0
+        rounds_cut: Counter[str] = Counter()
         try:
             if deliver_note:
-                raw = core_protocol.HarnessInput(
+                note = core_protocol.HarnessInput(
                     input_id=self._next_core_input_id,
                     determinism=determinism,
                     command=core_protocol.ContextMessageEvent(
                         content=[core_protocol.TextContentBlock(text=RESUMED_TURN_NOTE)]
                     ),
-                ).model_dump_json(exclude_none=False, by_alias=True)
-                res = core_protocol.parse_apply_result(self._core.apply(raw))
+                )
+                res = self._apply_to_core(note, rounds_cut)
                 if isinstance(res, core_protocol.RejectedApplyResult):
                     raise HarnessCommandRejectedError(res)
                 applied = 1
@@ -1252,6 +1277,7 @@ class SessionTransaction:
             raise
         self._has_pending_model_input = has_pending
         self._next_core_input_id += applied
+        record_program_rounds_cut(rounds_cut)
 
     async def prune_capability_materializations(self, pinned: frozenset[int]) -> list[int]:
         """Forget inactive revisions after no pending work can refer to them.
@@ -1383,20 +1409,23 @@ class SessionTransaction:
         invalid = rejection.rejection
         if not isinstance(invalid, core_protocol.InvalidCommandRejection) or action.turn_id is None:
             raise rejection
-        completion = isinstance(action, core_protocol.LLMCallAction)
-        rejected = (
-            "The model's reply could not be used"
-            if completion
-            else "The capability's result could not be used"
-        )
+        if isinstance(action, core_protocol.LLMCallAction):
+            # Retrying the same model call gets the same refusal. The model answered: its
+            # refused reply is the Harness's failure, not the model's.
+            code = "completion_failed_permanently"
+            rejected = "The model's reply could not be used"
+            details: JsonValue = {"reason": UNUSABLE_REPLY_REASON}
+        else:
+            code = "capability_contract_error"
+            rejected = "The capability's result could not be used"
+            details = None
         await self.fail_staged_result_turn(
             action.turn_id,
             core_protocol.ProtocolError(
-                # Retrying the same model call gets the same refusal.
-                code="completion_failed_permanently" if completion else "capability_contract_error",
+                code=code,
                 message=f"{rejected}: {invalid.error.message}",
                 retryable=False,
-                details=None,
+                details=details,
             ),
         )
 

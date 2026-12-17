@@ -23,6 +23,7 @@ from .assess import Assess
 from .config_option import ConfigOption
 from .inventory import Inventory
 from .observe import Observe
+from .profile import Profile
 from .protect import Protect
 from .reporting import Reporting
 from .root import Root
@@ -163,6 +164,7 @@ class AgentConfig(Mapping):
             Assess,
             Inventory,
             Observe,
+            Profile,
             Protect,
             Reporting,
             Root,

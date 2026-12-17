@@ -122,7 +122,16 @@ from sqlbuild.executor.run._helpers.validation.cursor_bounds import (
     resolve_runtime_cursor_bounds,
     substitute_cursor_sentinels,
 )
-from sqlbuild.executor.run._helpers.validation.type_enforcement import enforce_types_staged
+from sqlbuild.executor.run._helpers.validation.declared_nullability import (
+    match_target_nullability,
+    not_null_names,
+    refuse_declared_nulls,
+    store_declared_nullability,
+)
+from sqlbuild.executor.run._helpers.validation.type_enforcement import (
+    enforce_types_staged,
+    stored_declared_columns,
+)
 from sqlbuild.executor.run.exceptions import EmptyCursorInputsError, FingerprintWriteError
 from sqlbuild.executor.run.models import (
     BatchWindow,
@@ -1429,6 +1438,17 @@ def _prepare_microbatch_batch(
     )
     if stage_failure is not None:
         return _MicrobatchBatchPreparation(state, schema_checked, stage_failure)
+    type_failure: ModelExecutionResult | None = _enforce_microbatch_types(
+        context=context,
+        declared_columns=declared_columns,
+        is_full_refresh=is_full_refresh,
+        batch=batch,
+        window_text=window_text,
+        targets=targets,
+        state=state,
+    )
+    if type_failure is not None:
+        return _MicrobatchBatchPreparation(state, schema_checked, type_failure)
     schema_outcome: MicrobatchSchemaPhaseOutcome = _apply_microbatch_schema_change(
         context=context,
         is_full_refresh=is_full_refresh,
@@ -1442,20 +1462,6 @@ def _prepare_microbatch_batch(
             schema_outcome.state,
             schema_outcome.schema_checked,
             schema_outcome.failure,
-        )
-    type_failure: ModelExecutionResult | None = _enforce_microbatch_types(
-        context=context,
-        declared_columns=declared_columns,
-        batch=batch,
-        window_text=window_text,
-        targets=targets,
-        state=schema_outcome.state,
-    )
-    if type_failure is not None:
-        return _MicrobatchBatchPreparation(
-            schema_outcome.state,
-            schema_outcome.schema_checked,
-            type_failure,
         )
     audit_outcome: MicrobatchPhaseOutcome = _run_microbatch_delta_audits(
         context=context,
@@ -3046,8 +3052,21 @@ def _apply_microbatch_schema_change(
                 target_columns=target_columns,
                 incoming_columns=_widenable_columns(
                     on_schema_change=context.entry.on_schema_change or _DEFAULT_ON_SCHEMA_CHANGE,
-                    incoming_columns=delta_columns,
+                    incoming_columns=tuple(
+                        column
+                        for column in delta_columns
+                        if column_name_key(column.name) not in not_null_names(context.entry)
+                    ),
                 ),
+                statement_recorder=state.statement_recorder,
+            )
+            delta_columns = match_target_nullability(
+                adapter=context.adapter,
+                connection=context.connection,
+                entry=context.entry,
+                delta_qualified=targets.delta_qualified,
+                delta_columns=delta_columns,
+                target_columns=target_columns,
                 statement_recorder=state.statement_recorder,
             )
             schema_warnings: tuple[str, ...] = _apply_schema_change(
@@ -3084,29 +3103,52 @@ def _enforce_microbatch_types(
     *,
     context: ModelMaterializationContext,
     declared_columns: tuple[ColumnInfo, ...],
+    is_full_refresh: bool,
     batch: BatchWindow,
     window_text: str,
     targets: MicrobatchTargets,
     state: MicrobatchLifecycleState,
 ) -> ModelExecutionResult | None:
-    if not context.entry.type_enforcement or not declared_columns:
-        return None
+    """Cast the delta to declared types, keeping a kept target's stored types, and refuse NULLs."""
+
     try:
         with diagnostics_context(
             sqlbuild_phase="type_enforcement",
             sqlbuild_action_name="rebuild_delta",
             sqlbuild_window=window_text,
         ):
-            enforce_types_staged(
+            if context.entry.type_enforcement and declared_columns:
+                target_columns: tuple[ColumnInfo, ...] = (
+                    ()
+                    if is_full_refresh
+                    else inspect_runtime_relation_schema(
+                        adapter=context.adapter,
+                        connection=context.connection,
+                        database=targets.target_database,
+                        schema=targets.target_schema,
+                        name=targets.target_table,
+                    )
+                )
+                enforce_types_staged(
+                    adapter=context.adapter,
+                    connection=context.connection,
+                    staging_qualified=targets.delta_qualified,
+                    staging_database=targets.target_database,
+                    staging_schema=targets.target_schema,
+                    staging_table=targets.delta_table,
+                    declared_columns=stored_declared_columns(
+                        adapter=context.adapter,
+                        declared_columns=declared_columns,
+                        stored_columns=target_columns,
+                    ),
+                    table_config={"table_type": TableType.TRANSIENT, "physical_storage": {}},
+                    statement_recorder=state.statement_recorder,
+                )
+            refuse_declared_nulls(
                 adapter=context.adapter,
                 connection=context.connection,
-                staging_qualified=targets.delta_qualified,
-                staging_database=targets.target_database,
-                staging_schema=targets.target_schema,
-                staging_table=targets.delta_table,
-                declared_columns=declared_columns,
-                table_config={"table_type": TableType.TRANSIENT, "physical_storage": {}},
-                statement_recorder=state.statement_recorder,
+                entry=context.entry,
+                qualified=targets.delta_qualified,
             )
     except Exception as exc:
         return build_failed_result(
@@ -3227,6 +3269,13 @@ def _apply_microbatch_dml(
                         "physical_storage": context.entry.physical_storage,
                         "change_tracking": bool(context.entry.dynamic_readers),
                     },
+                    statement_recorder=state.statement_recorder,
+                )
+                store_declared_nullability(
+                    adapter=context.adapter,
+                    connection=context.connection,
+                    entry=context.entry,
+                    qualified=targets.target_qualified,
                     statement_recorder=state.statement_recorder,
                 )
                 write_model_comments(

@@ -60,6 +60,8 @@ from chalk._gen.chalk.server.v1.builder_pb2 import (
     GetBranchProfileResponse,
     GetBranchServerStatusRequest,
     GetBranchServerStatusResponse,
+    GetClickhouseSystemLogCleanupRequest,
+    GetClickhouseSystemLogCleanupResponse,
     GetClusterBackgroundPersistenceRequest,
     GetClusterBackgroundPersistenceResponse,
     GetClusterChalkMachineTypesRequest,
@@ -120,8 +122,6 @@ from chalk._gen.chalk.server.v1.builder_pb2 import (
     ListEngineBaseImagesResponse,
     ListSqlResourceGroupsRequest,
     ListSqlResourceGroupsResponse,
-    ListStreamingKafkaKedaConfigsRequest,
-    ListStreamingKafkaKedaConfigsResponse,
     ListTelemetryDeploymentsRequest,
     ListTelemetryDeploymentsResponse,
     MigrateClusterTimescaleDBRequest,
@@ -158,6 +158,8 @@ from chalk._gen.chalk.server.v1.builder_pb2 import (
     SetTelemetryDeploymentManagementModeResponse,
     StartBranchRequest,
     StartBranchResponse,
+    StartClickhouseSystemLogCleanupRequest,
+    StartClickhouseSystemLogCleanupResponse,
     StartShadowBuildFromDeploymentRequest,
     StartShadowBuildFromDeploymentResponse,
     SuspendClusterBackgroundPersistenceRequest,
@@ -170,14 +172,10 @@ from chalk._gen.chalk.server.v1.builder_pb2 import (
     UpdateClusterTimescaleDBResponse,
     UpdateClusterWorkflowOrchestratorRequest,
     UpdateClusterWorkflowOrchestratorResponse,
-    UpdateEnvironmentVariablesRequest,
-    UpdateEnvironmentVariablesResponse,
     UpdateKarpenterNodepoolRequest,
     UpdateKarpenterNodepoolResponse,
     UpdateNodepoolRequest,
     UpdateNodepoolResponse,
-    UpdateStreamingKafkaKedaConfigRequest,
-    UpdateStreamingKafkaKedaConfigResponse,
     UpdateTelemetryDeploymentRequest,
     UpdateTelemetryDeploymentResponse,
     UploadSourceRequest,
@@ -333,10 +331,6 @@ class BuilderServiceStub:
         ListClusterBackgroundPersistenceDeploymentsRequest,
         ListClusterBackgroundPersistenceDeploymentsResponse,
     ]
-    ListStreamingKafkaKedaConfigs: UnaryUnaryMultiCallable[
-        ListStreamingKafkaKedaConfigsRequest,
-        ListStreamingKafkaKedaConfigsResponse,
-    ]
     CreateClusterTimescaleDB: UnaryUnaryMultiCallable[
         CreateClusterTimescaleDBRequest,
         CreateClusterTimescaleDBResponse,
@@ -400,14 +394,6 @@ class BuilderServiceStub:
     CreateClusterBackgroundPersistence: UnaryUnaryMultiCallable[
         CreateClusterBackgroundPersistenceRequest,
         CreateClusterBackgroundPersistenceResponse,
-    ]
-    UpdateStreamingKafkaKedaConfig: UnaryUnaryMultiCallable[
-        UpdateStreamingKafkaKedaConfigRequest,
-        UpdateStreamingKafkaKedaConfigResponse,
-    ]
-    UpdateEnvironmentVariables: UnaryUnaryMultiCallable[
-        UpdateEnvironmentVariablesRequest,
-        UpdateEnvironmentVariablesResponse,
     ]
     StartBranch: UnaryUnaryMultiCallable[
         StartBranchRequest,
@@ -593,6 +579,14 @@ class BuilderServiceStub:
     GetClusterNodepools: UnaryUnaryMultiCallable[
         GetClusterNodepoolsRequest,
         GetClusterNodepoolsResponse,
+    ]
+    StartClickhouseSystemLogCleanup: UnaryUnaryMultiCallable[
+        StartClickhouseSystemLogCleanupRequest,
+        StartClickhouseSystemLogCleanupResponse,
+    ]
+    GetClickhouseSystemLogCleanup: UnaryUnaryMultiCallable[
+        GetClickhouseSystemLogCleanupRequest,
+        GetClickhouseSystemLogCleanupResponse,
     ]
 
 class BuilderServiceServicer(metaclass=ABCMeta):
@@ -788,12 +782,6 @@ class BuilderServiceServicer(metaclass=ABCMeta):
         context: ServicerContext,
     ) -> ListClusterBackgroundPersistenceDeploymentsResponse: ...
     @abstractmethod
-    def ListStreamingKafkaKedaConfigs(
-        self,
-        request: ListStreamingKafkaKedaConfigsRequest,
-        context: ServicerContext,
-    ) -> ListStreamingKafkaKedaConfigsResponse: ...
-    @abstractmethod
     def CreateClusterTimescaleDB(
         self,
         request: CreateClusterTimescaleDBRequest,
@@ -887,18 +875,6 @@ class BuilderServiceServicer(metaclass=ABCMeta):
         request: CreateClusterBackgroundPersistenceRequest,
         context: ServicerContext,
     ) -> CreateClusterBackgroundPersistenceResponse: ...
-    @abstractmethod
-    def UpdateStreamingKafkaKedaConfig(
-        self,
-        request: UpdateStreamingKafkaKedaConfigRequest,
-        context: ServicerContext,
-    ) -> UpdateStreamingKafkaKedaConfigResponse: ...
-    @abstractmethod
-    def UpdateEnvironmentVariables(
-        self,
-        request: UpdateEnvironmentVariablesRequest,
-        context: ServicerContext,
-    ) -> UpdateEnvironmentVariablesResponse: ...
     @abstractmethod
     def StartBranch(
         self,
@@ -1168,6 +1144,18 @@ class BuilderServiceServicer(metaclass=ABCMeta):
         request: GetClusterNodepoolsRequest,
         context: ServicerContext,
     ) -> GetClusterNodepoolsResponse: ...
+    @abstractmethod
+    def StartClickhouseSystemLogCleanup(
+        self,
+        request: StartClickhouseSystemLogCleanupRequest,
+        context: ServicerContext,
+    ) -> StartClickhouseSystemLogCleanupResponse: ...
+    @abstractmethod
+    def GetClickhouseSystemLogCleanup(
+        self,
+        request: GetClickhouseSystemLogCleanupRequest,
+        context: ServicerContext,
+    ) -> GetClickhouseSystemLogCleanupResponse: ...
 
 def add_BuilderServiceServicer_to_server(servicer: BuilderServiceServicer, server: Server) -> None: ...
 

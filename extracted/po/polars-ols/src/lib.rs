@@ -1,10 +1,6 @@
 extern crate core;
 
-use pyo3::types::PyModule;
-use pyo3::{pymodule, PyResult, Python};
-
-#[cfg(target_os = "linux")]
-use jemallocator::Jemalloc;
+use pyo3::prelude::*;
 
 mod expressions;
 pub mod least_squares;
@@ -13,7 +9,6 @@ mod statistics;
 #[cfg(test)]
 mod tests {
     use ndarray::prelude::*;
-    use ndarray_linalg::assert_close_l2;
     use ndarray_rand::rand_distr::Normal;
     use ndarray_rand::RandomExt;
     use polars::datatypes::DataType::Float64;
@@ -28,20 +23,43 @@ mod tests {
     fn make_data(null_policy: Option<NullPolicy>) -> (Array1<f64>, Array2<f64>) {
         let null_policy = null_policy.unwrap_or(NullPolicy::Ignore);
         let x1 = Series::from_vec(
-            "x1",
+            "x1".into(),
             Array::random(10_000, Normal::new(0., 1.).unwrap()).to_vec(),
         )
         .cast(&Float64)
         .unwrap();
         let x2 = Series::from_vec(
-            "x2",
+            "x2".into(),
             Array::random(10_000, Normal::new(0., 1.).unwrap()).to_vec(),
         )
         .cast(&Float64)
         .unwrap();
-        let y = (&x1 + &x2).with_name("y");
+        let y = (&x1 + &x2).unwrap().with_name("y".into());
 
         convert_polars_to_ndarray(&[y.clone(), x1, x2], &null_policy, None)
+    }
+
+    fn assert_close_l2<S1, S2, D>(left: &ArrayBase<S1, D>, right: &ArrayBase<S2, D>, tolerance: f64)
+    where
+        S1: ndarray::Data<Elem = f64>,
+        S2: ndarray::Data<Elem = f64>,
+        D: ndarray::Dimension,
+    {
+        assert_eq!(
+            left.shape(),
+            right.shape(),
+            "array shapes must match for L2 comparison"
+        );
+        let l2_norm = left
+            .iter()
+            .zip(right.iter())
+            .map(|(left, right)| (left - right).powi(2))
+            .sum::<f64>()
+            .sqrt();
+        assert!(
+            l2_norm <= tolerance,
+            "L2 norm {l2_norm} exceeded tolerance {tolerance}; left={left:?}; right={right:?}"
+        );
     }
 
     #[test]
@@ -50,8 +68,8 @@ mod tests {
         let coefficients_1 = solve_ols(&targets, &features, None, None);
         let coefficients_2 = solve_ols(&targets, &features, Some(SolveMethod::SVD), None);
         let expected = array![1., 1.];
-        assert_close_l2!(&coefficients_1, &coefficients_2, 0.001);
-        assert_close_l2!(&coefficients_1, &expected, 0.001);
+        assert_close_l2(&coefficients_1, &coefficients_2, 0.001);
+        assert_close_l2(&coefficients_1, &expected, 0.001);
     }
 
     #[test]
@@ -60,8 +78,8 @@ mod tests {
         let coefficients_1 = solve_ridge(&targets, &features, 10.0, None, None);
         let coefficients_2 = solve_ridge(&targets, &features, 10.0, Some(SolveMethod::SVD), None);
         let expected = array![0.999, 0.999];
-        assert_close_l2!(&coefficients_1, &coefficients_2, 0.001);
-        assert_close_l2!(&coefficients_1, &expected, 0.001);
+        assert_close_l2(&coefficients_1, &coefficients_2, 0.001);
+        assert_close_l2(&coefficients_1, &expected, 0.001);
     }
 
     #[test]
@@ -78,7 +96,7 @@ mod tests {
             None,
         );
         let expected = array![0.999, 0.999];
-        assert_close_l2!(&coefficients, &expected, 0.001);
+        assert_close_l2(&coefficients, &expected, 0.001);
     }
 
     #[test]
@@ -97,7 +115,7 @@ mod tests {
         let expected = array![1.0, 1.0];
         println!("{:?}", coefficients.slice(s![0, ..]));
         println!("{:?}", coefficients.slice(s![-1, ..]));
-        assert_close_l2!(&coefficients.slice(s![-1, ..]), &expected, 0.0001);
+        assert_close_l2(&coefficients.slice(s![-1, ..]), &expected, 0.0001);
     }
 
     #[test]
@@ -112,13 +130,14 @@ mod tests {
             Some(100usize),
             Some(false),
             None,
+            false,
             &is_valid,
             NullPolicy::DropWindow,
         );
         let expected: Array1<f64> = array![1.0, 1.0];
         println!("{:?}", coefficients.slice(s![0, ..]));
         println!("{:?}", coefficients.slice(s![-1, ..]));
-        assert_close_l2!(&coefficients.slice(s![-1, ..]), &expected, 0.0001);
+        assert_close_l2(&coefficients.slice(s![-1, ..]), &expected, 0.0001);
     }
 
     #[test]
@@ -139,7 +158,7 @@ mod tests {
         // test confirms: inv(A + UCV) == A{-1} - A^{-1} U (C^{-1} + V A^{-1} U)^{-1} V A^{-1}
 
         // Compare with expected result
-        assert_close_l2!(&result, &expected_result, 0.00001);
+        assert_close_l2(&result, &expected_result, 0.00001);
     }
 
     #[test]
@@ -167,17 +186,13 @@ mod tests {
             &(&xtx - &outer_product(&x_old, &x_old) + &outer_product(&x_new, &x_new)),
             true,
         );
-        assert_close_l2!(&xtx_inv, &expected, 0.00001);
+        assert_close_l2(&xtx_inv, &expected, 0.00001);
     }
 }
 
-#[global_allocator]
-#[cfg(target_os = "linux")]
-static ALLOC: Jemalloc = Jemalloc;
-
 #[pymodule]
 #[pyo3(name = "_polars_ols")]
-fn _internal(_py: Python, m: &PyModule) -> PyResult<()> {
+fn _internal(_py: Python, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
     Ok(())
 }

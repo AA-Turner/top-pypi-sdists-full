@@ -6,7 +6,7 @@ import threading
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
-from typing import Any, Awaitable, Callable, Iterable, Mapping, NoReturn, Sequence
+from typing import Any, Awaitable, Callable, Iterable, Mapping, NoReturn, Sequence, TypedDict
 
 from temporalio import activity as temporal_activity
 from temporalio import workflow as temporal_workflow
@@ -397,6 +397,10 @@ async def connect_workflow_orchestrator(
     )
 
 
+class _WorkerShutdownOptions(TypedDict, total=False):
+    graceful_shutdown_timeout: timedelta
+
+
 def create_worker(
     client: Client,
     *,
@@ -405,12 +409,16 @@ def create_worker(
     tasks: Iterable[TaskDefinition[Any, Any]] | None = None,
     task_runners: Iterable[TaskDefinition[Any, Any]] = (),
     max_concurrent_tasks: int = 16,
+    graceful_shutdown_timeout: timedelta | None = None,
 ) -> Worker:
     """Create a Temporal worker hosting the given (default: all registered)
     Chalk workflows and tasks, plus the child workflows that run `task_runners`
     routed to this worker's queue."""
     workflow_definitions = list(workflows) if workflows is not None else list(WORKFLOW_REGISTRY.values())
     task_definitions = list(tasks) if tasks is not None else list(TASK_REGISTRY.values())
+    shutdown_options: _WorkerShutdownOptions = (
+        {"graceful_shutdown_timeout": graceful_shutdown_timeout} if graceful_shutdown_timeout is not None else {}
+    )
     return Worker(
         client,
         task_queue=task_queue,
@@ -422,6 +430,7 @@ def create_worker(
         activity_executor=ThreadPoolExecutor(max_workers=max_concurrent_tasks),
         # Applies to tasks without a heartbeat_timeout; see _MAX_HEARTBEAT_INTERVAL.
         default_heartbeat_throttle_interval=_MAX_HEARTBEAT_INTERVAL,
+        **shutdown_options,
     )
 
 

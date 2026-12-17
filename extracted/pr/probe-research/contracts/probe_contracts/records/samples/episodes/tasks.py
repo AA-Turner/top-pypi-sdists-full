@@ -1,6 +1,8 @@
-"""The step breakdown and one page of task headers, independent of episode list pages."""
+"""The step breakdown and one page of task headers, independent of episode list pages; one part's tasks run-wide."""
 
 from pydantic import BaseModel, Field, SerializerFunctionWrapHandler, model_serializer
+
+from ....compat import StrEnum
 
 
 class EpisodeStepSummary(BaseModel):
@@ -62,3 +64,95 @@ class EpisodeTaskPage(BaseModel):
     #: Each scored step of this page's tasks and `selected_task`, as `episode-task-coverage` answers for them (a task
     #: left out scored at none), so opening the tab skips that read. None when no built coverage was at hand: ask it.
     scored_steps: dict[str, list[int]] | None = None
+
+
+class EpisodeTaskPart(StrEnum):
+    """Which pass a run-wide task read counts: training rollouts or eval (validation) episodes."""
+
+    TRAIN = "train"
+    EVAL = "eval"
+
+
+class EpisodeTaskSort(StrEnum):
+    """A run-wide task list's order. `worst` (default): train by learning signal, lowest first, then most
+    episodes; eval failed first (last validation failed, then most failed validations, then lowest pass rate)."""
+
+    WORST = "worst"
+    NAME = "name"
+    EPISODES = "episodes"
+    RATE = "rate"
+    SCORED_STEPS = "scored_steps"
+
+
+class EpisodeTrendAxis(StrEnum):
+    """What a trend point's `at` counts: the trainer's 0-based data pass, or the lineage step."""
+
+    EPOCH = "epoch"
+    STEP = "step"
+
+
+class EpisodeOutcomeCounts(BaseModel):
+    """Episodes by outcome, as a step's task headers count them (`selection.OUTCOMES`)."""
+
+    episodes: int = 0
+    passed: int = 0
+    failed: int = 0
+    no_verdict: int = 0
+    no_score: int = 0
+
+
+class EpisodeTaskLast(EpisodeOutcomeCounts):
+    """A task's newest step in the part: its episodes, every writing counted."""
+
+    step: int
+    #: The newest data pass among the step's episodes; None when the trainer did not say.
+    data_epoch: int | None = None
+
+
+class EpisodeTrendPoint(BaseModel):
+    """One mini-graph point: an epoch's or a step's episodes of the task (`at` per the list's `trend_axis`)."""
+
+    at: int
+    episodes: int
+    passed: int
+    failed: int
+
+
+class EpisodeTaskTotal(EpisodeOutcomeCounts):
+    """One task over the whole run, one part: what its row shows."""
+
+    key: str
+    name: str
+    #: The group of tasks it belongs to (`Task.family`), when the task named one.
+    family: str | None = None
+    #: Episodes' mean rewards, summed and counted (a mean is `reward_sum / reward_count`, never a mean of means).
+    reward_sum: float = 0.0
+    reward_count: int = 0
+    #: Steps where an episode passed or failed / steps the task ran at.
+    scored_steps: int = 0
+    total_steps: int = 0
+    #: Train only: steps where its episodes disagreed (some passed and some failed, or rewards differed), the steps
+    #: GRPO learns from; out of `total_steps`. None on eval.
+    signal_steps: int | None = None
+    #: Eval only: validation steps where an episode failed and none passed.
+    failed_steps: int | None = None
+    last: EpisodeTaskLast | None = None
+    #: The newest points, oldest first, at most 32.
+    trend: list[EpisodeTrendPoint] = Field(default_factory=list)
+
+
+class EpisodeTaskTotals(BaseModel):
+    """`GET /v1/runs/{id}/episode-task-totals`: one part's tasks over the whole run, sorted and paged on the server."""
+
+    part: EpisodeTaskPart
+    sort: EpisodeTaskSort = EpisodeTaskSort.WORST
+    #: `epoch` when the run's episodes carry a data pass, else `step` (eval's points are validation steps).
+    trend_axis: EpisodeTrendAxis = EpisodeTrendAxis.STEP
+    tasks: list[EpisodeTaskTotal] = Field(default_factory=list)
+    #: The part's tasks, and those the filters keep.
+    total_tasks: int = 0
+    matching_tasks: int = 0
+    #: False when some steps are not counted (an archived step cut short or past the archive's bound).
+    is_complete: bool = True
+    next_cursor: str | None = None
+    evidence_snapshot: str

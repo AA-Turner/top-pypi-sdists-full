@@ -13,8 +13,9 @@ from __future__ import annotations
 import pprint
 import re
 import json
-from pydantic import BaseModel, ConfigDict
-from typing import Any, ClassVar, Dict, List
+from datetime import datetime
+from pydantic import BaseModel, ConfigDict, Field
+from typing import Any, ClassVar, Dict, List, Optional
 from typing import Optional, Set
 from typing_extensions import Self
 from connector_sdk_types.oai.fingerprint import request_fingerprint
@@ -22,10 +23,14 @@ from connector_sdk_types.oai.fingerprint import request_fingerprint
 
 class GetNonHumanAccountLastActivity(BaseModel):
     """
-    Request parameters for retrieving non-human account last-activity data. Intentionally has no id filter - the connector bulk-fetches and paginates.
+    Request parameters for retrieving non-human account last-activity data. Intentionally has no id filter - the connector bulk-fetches and paginates. The only parameter is an optional `since` hint that can bound how far back the connector reads.
     """
 
-    __properties: ClassVar[List[str]] = []
+    since: Optional[datetime] = Field(
+        default=None,
+        description="Start time of the caller's last sync whose results for this capability were fully ingested. The caller already holds every record this capability returned for activity before this instant.  This is a hint, not a filter. A connector may ignore it and return everything. A connector that uses it may limit how far back it reads its source, but must still return all activity at or after `since`. It is responsible for subtracting its source's ingestion or reporting lag (event logs often land late) and for clamping to its source's retention.  Absent when the caller has no trustworthy anchor (first sync, or one it could not verify): do the full lookback.",
+    )
+    __properties: ClassVar[List[str]] = ["since"]
     model_config = ConfigDict(
         populate_by_name=True,
         validate_assignment=True,
@@ -67,7 +72,7 @@ class GetNonHumanAccountLastActivity(BaseModel):
             return None
         if not isinstance(obj, dict):
             return cls.model_validate(obj)
-        _obj = cls.model_validate({})
+        _obj = cls.model_validate({"since": obj.get("since")})
         return _obj
 
     def fingerprint(self) -> str:

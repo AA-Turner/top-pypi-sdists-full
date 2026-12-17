@@ -56,13 +56,13 @@ class VerlRecorder:
             self._failed.add(step)
 
     # -- training ----------------------------------------------------------------------------------------
-    def record_train(self, step: int, rows: Sequence[VerlRow]) -> list[str]:
-        """Rows ``step`` is about to train on, before it trains: consumed by ``step`` (RL plan §3.3). Returns each
-        row's sample key, in order (the per-sample metrics name their rows with them)."""
+    def record_train(self, step: int, rows: Sequence[VerlRow], *, data_epoch: int | None = None) -> list[str]:
+        """Rows ``step`` is about to train on, before it trains: consumed by ``step`` (RL plan §3.3), drawn in pass
+        ``data_epoch``. Returns each row's sample key, in order (the per-sample metrics name their rows with them)."""
         with self._lock:
             self._consumed_at.setdefault(step, datetime.now(timezone.utc))
             try:
-                parts = self._get_mapper().map_train(rows, step)
+                parts = self._get_mapper().map_train(rows, step, data_epoch=data_epoch)
                 taken = self._samples.log(parts, step=step)
                 self._record_hardware(rows, parts)
             except Exception:
@@ -81,12 +81,12 @@ class VerlRecorder:
                 self._samples.weights(step, after_step=step)
             self._send_seals_through(step)
 
-    def record_dropped(self, step: int, rows: Sequence[VerlRow], reason: str) -> None:
+    def record_dropped(self, step: int, rows: Sequence[VerlRow], reason: str, *, data_epoch: int | None = None) -> None:
         """Rows ``step`` generated and did not train the actor on (critic warmup): stored as drops, then the step is
         sealed (no commit: the actor did not change)."""
         with self._lock:
             try:
-                parts = self._get_mapper().map_dropped(rows, step, reason)
+                parts = self._get_mapper().map_dropped(rows, step, reason, data_epoch=data_epoch)
                 self._samples.log(parts, step=step)
                 self._record_hardware(rows, parts)
             except Exception:
@@ -119,11 +119,12 @@ class VerlRecorder:
                 self._samples.seal(step, dropped=self._drops.pop(step))
 
     # -- validation and checkpoints ----------------------------------------------------------------------
-    def record_eval(self, step: int, rows: Sequence[VerlRow]) -> None:
-        """A validation pass at ``step`` (0 before training): eval samples, then the step re-sealed with them."""
+    def record_eval(self, step: int, rows: Sequence[VerlRow], *, data_epoch: int | None = None) -> None:
+        """A validation pass at ``step`` (0 before training), on weights trained in pass ``data_epoch``: eval samples,
+        then the step re-sealed with them."""
         with self._lock:
             try:
-                parts = self._get_mapper().map_eval(rows, step)
+                parts = self._get_mapper().map_eval(rows, step, data_epoch=data_epoch)
                 self._samples.log(parts, step=step)
                 self._record_hardware(rows, parts)
             except Exception:

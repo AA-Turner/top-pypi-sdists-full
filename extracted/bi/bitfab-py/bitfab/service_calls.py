@@ -137,6 +137,10 @@ def holds_back(integration: str) -> bool:
     return replaying() or seeding_with(integration)
 
 
+def held_back_in_context(integration: str) -> bool:
+    return _replay_context.get() is not None or seeding_with(integration)
+
+
 def replaying_without_context() -> bool:
     return _replay_context.get() is None and replay_item_is_running()
 

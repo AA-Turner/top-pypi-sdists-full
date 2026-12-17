@@ -123,11 +123,15 @@ def sync_detailed(
     `refusal.rename.domainInOtherDnsAccountUnchanged` before any run starts, while the name still does
     not reach the site AND that DNS provider still positively refuses the zone; once either changes (the
     name is pointed, or its zone was deleted from the other account) the retry starts. An unknown answer
-    from the provider never blocks (P4-006). A different name while it waits retargets that run (its
-    prepared zones are undone); `in_progress` means a run already past its DNS wait finishes first. A
-    name in a zone the SAME org holds on our DNS, delegated to us, whose target carries only the holder
-    page needs no record: the saga points it itself (apex and `www`) through that domain's own DNS
-    placement, and its undo puts the holder page back (s1014 F10).
+    from the provider never blocks (P4-006). A name whose registry says it is NOT registered (RDAP 404
+    for its registrable domain) is refused with `422` `DOMAIN_NOT_REGISTERED` and
+    `refusal.rename.domainNotRegistered` (param `domain`) before any run starts, so the dashboard can
+    offer to register it; a registry with no RDAP service, a timeout or any failure never refuses
+    (SIGNUP422 r8). A different name while it waits retargets that run (its prepared zones are undone);
+    `in_progress` means a run already past its DNS wait finishes first. A name in a zone the SAME org
+    holds on our DNS, delegated to us, whose target carries only the holder page needs no record: the
+    saga points it itself (apex and `www`) through that domain's own DNS placement, and its undo puts
+    the holder page back (s1014 F10).
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -182,11 +186,15 @@ def sync(
     `refusal.rename.domainInOtherDnsAccountUnchanged` before any run starts, while the name still does
     not reach the site AND that DNS provider still positively refuses the zone; once either changes (the
     name is pointed, or its zone was deleted from the other account) the retry starts. An unknown answer
-    from the provider never blocks (P4-006). A different name while it waits retargets that run (its
-    prepared zones are undone); `in_progress` means a run already past its DNS wait finishes first. A
-    name in a zone the SAME org holds on our DNS, delegated to us, whose target carries only the holder
-    page needs no record: the saga points it itself (apex and `www`) through that domain's own DNS
-    placement, and its undo puts the holder page back (s1014 F10).
+    from the provider never blocks (P4-006). A name whose registry says it is NOT registered (RDAP 404
+    for its registrable domain) is refused with `422` `DOMAIN_NOT_REGISTERED` and
+    `refusal.rename.domainNotRegistered` (param `domain`) before any run starts, so the dashboard can
+    offer to register it; a registry with no RDAP service, a timeout or any failure never refuses
+    (SIGNUP422 r8). A different name while it waits retargets that run (its prepared zones are undone);
+    `in_progress` means a run already past its DNS wait finishes first. A name in a zone the SAME org
+    holds on our DNS, delegated to us, whose target carries only the holder page needs no record: the
+    saga points it itself (apex and `www`) through that domain's own DNS placement, and its undo puts
+    the holder page back (s1014 F10).
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -236,11 +244,15 @@ async def asyncio_detailed(
     `refusal.rename.domainInOtherDnsAccountUnchanged` before any run starts, while the name still does
     not reach the site AND that DNS provider still positively refuses the zone; once either changes (the
     name is pointed, or its zone was deleted from the other account) the retry starts. An unknown answer
-    from the provider never blocks (P4-006). A different name while it waits retargets that run (its
-    prepared zones are undone); `in_progress` means a run already past its DNS wait finishes first. A
-    name in a zone the SAME org holds on our DNS, delegated to us, whose target carries only the holder
-    page needs no record: the saga points it itself (apex and `www`) through that domain's own DNS
-    placement, and its undo puts the holder page back (s1014 F10).
+    from the provider never blocks (P4-006). A name whose registry says it is NOT registered (RDAP 404
+    for its registrable domain) is refused with `422` `DOMAIN_NOT_REGISTERED` and
+    `refusal.rename.domainNotRegistered` (param `domain`) before any run starts, so the dashboard can
+    offer to register it; a registry with no RDAP service, a timeout or any failure never refuses
+    (SIGNUP422 r8). A different name while it waits retargets that run (its prepared zones are undone);
+    `in_progress` means a run already past its DNS wait finishes first. A name in a zone the SAME org
+    holds on our DNS, delegated to us, whose target carries only the holder page needs no record: the
+    saga points it itself (apex and `www`) through that domain's own DNS placement, and its undo puts
+    the holder page back (s1014 F10).
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -293,11 +305,15 @@ async def asyncio(
     `refusal.rename.domainInOtherDnsAccountUnchanged` before any run starts, while the name still does
     not reach the site AND that DNS provider still positively refuses the zone; once either changes (the
     name is pointed, or its zone was deleted from the other account) the retry starts. An unknown answer
-    from the provider never blocks (P4-006). A different name while it waits retargets that run (its
-    prepared zones are undone); `in_progress` means a run already past its DNS wait finishes first. A
-    name in a zone the SAME org holds on our DNS, delegated to us, whose target carries only the holder
-    page needs no record: the saga points it itself (apex and `www`) through that domain's own DNS
-    placement, and its undo puts the holder page back (s1014 F10).
+    from the provider never blocks (P4-006). A name whose registry says it is NOT registered (RDAP 404
+    for its registrable domain) is refused with `422` `DOMAIN_NOT_REGISTERED` and
+    `refusal.rename.domainNotRegistered` (param `domain`) before any run starts, so the dashboard can
+    offer to register it; a registry with no RDAP service, a timeout or any failure never refuses
+    (SIGNUP422 r8). A different name while it waits retargets that run (its prepared zones are undone);
+    `in_progress` means a run already past its DNS wait finishes first. A name in a zone the SAME org
+    holds on our DNS, delegated to us, whose target carries only the holder page needs no record: the
+    saga points it itself (apex and `www`) through that domain's own DNS placement, and its undo puts
+    the holder page back (s1014 F10).
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

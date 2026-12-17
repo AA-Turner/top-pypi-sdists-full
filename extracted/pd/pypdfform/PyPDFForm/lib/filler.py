@@ -1,4 +1,6 @@
 # -*- coding: utf-8 -*-
+# pyright: reportArgumentType=error, reportIndexIssue=error, reportOperatorIssue=error
+# pyright: reportGeneralTypeIssues=error, reportAttributeAccessIssue=error
 """
 Module containing functions to fill PDF forms.
 
@@ -8,19 +10,20 @@ checkboxes, radio buttons, dropdowns, images, and signatures. The module also
 supports making the filled form read-only to prevent further modifications.
 """
 
-from io import BytesIO
-from typing import Dict, List, Set, cast
+from itertools import pairwise
+from typing import Dict, List, Set, TypedDict, cast
 
 from pypdf import PdfWriter
-from pypdf.generic import DictionaryObject
+from pypdf.generic import ArrayObject, DictionaryObject, NameObject
 
-from .constants import Subtype, Widget
+from .constants import Annots, Fields, Kids, Parent, T
 from .errors import (
     InvalidInputError,
     UnsupportedFeatureValueError,
     field_label,
     translating,
 )
+from .field_graph import FieldGraph, WidgetOccurrence
 from .field_tree import detach_field
 from .hooks import update_field_readonly
 from .image import get_draw_image_resolutions, get_image_dimensions
@@ -33,21 +36,31 @@ from .middleware.signature import Signature
 from .middleware.text import Text
 from .patterns import (
     get_on_state,
-    get_widget_field,
-    get_widget_key,
     get_widget_type,
-    is_pushbutton,
     is_unchanged,
     update_checkbox_value,
     update_dropdown_value,
     update_radio_value,
     update_text_value,
 )
+from .pypdf_adapter import add_object, field_writer, get_array, write_pdf
 from .watermark import create_watermarks_and_draw, merge_watermarks_with_pdf
 
 
+class _ImagePlacement(TypedDict):
+    """Decoded image input and its rectangle on the target page."""
+
+    stream: bytes
+    x: float
+    y: float
+    width: float
+    height: float
+
+
 def signature_image_handler(
-    widget: dict, middleware: Signature | Image, images_to_draw: list
+    widget: DictionaryObject,
+    middleware: Signature | Image,
+    images_to_draw: list[_ImagePlacement],
 ) -> None:
     """Handles signature and image widgets by extracting image data and preparing it for drawing.
 
@@ -59,9 +72,9 @@ def signature_image_handler(
     adds an image.
 
     Args:
-        widget (dict): The widget dictionary representing the signature or image field.
+        widget (DictionaryObject): The widget dictionary representing the signature or image field.
         middleware (Signature | Image): The middleware object containing the image data and properties.
-        images_to_draw (list): A list to store image data for drawing.
+        images_to_draw (list[_ImagePlacement]): A list to store image data for drawing.
 
     Raises:
         InvalidInputError: If the image can't be read, such as a path that
@@ -97,10 +110,11 @@ def _is_filled_by(widget: WIDGET_TYPES, annot: DictionaryObject) -> bool:
     A key can name fields of different types, such as a checkbox and a radio
     group with the same short name. An annotation of another type than the
     widget, from `get_widget_type`, which doesn't depend on its appearance
-    state, keeps its value. A radio group fills only radio options, so no
-    other annotation takes an option index; other widgets also fill
-    annotations that aren't a supported widget, except pushbuttons, which have
-    no value.
+    state, keeps its value, as do annotations that aren't a supported widget,
+    such as a field with an unknown `/FT`, a pushbutton, or a button without
+    an appearance state, so a key fills only the fields it gives access to,
+    as `apply_widget_hooks` changes them. A radio group fills only radio
+    options, so no other annotation takes an option index.
 
     Args:
         widget (WIDGET_TYPES): The widget under the annotation's key.
@@ -109,21 +123,15 @@ def _is_filled_by(widget: WIDGET_TYPES, annot: DictionaryObject) -> bool:
     Returns:
         bool: True if filling the widget changes the annotation.
     """
-    _type = get_widget_type(annot)
-    if isinstance(widget, Radio):
-        return _type is Radio
-    if _type is None:
-        return not is_pushbutton(annot)
-
-    return _type is type(widget)
+    return get_widget_type(annot) is type(widget)
 
 
 def update_widget(
-    annot: DictionaryObject,
+    occurrence: WidgetOccurrence,
     widget: WIDGET_TYPES,
-    key: str,
-    radio_options: Dict[str, List[DictionaryObject]],
-    images_to_draw_page: list,
+    key: str | None,
+    radio_options: Dict[str | None, List[WidgetOccurrence]],
+    images_to_draw_page: list[_ImagePlacement],
     generate_appearance_streams: bool,
     readonly: bool,
     write_value: bool = True,
@@ -133,21 +141,21 @@ def update_widget(
     This function updates the value of a single PDF form widget based on its type. It sets
     the read-only flag first when requested, skips value updates when the
     middleware value is ``None`` or filling the widget doesn't change the
-    annotation, such as a checkbox with the short name of a radio group,
-    collects the options of each radio group in order, which `fill` selects
-    once every page is visited, and
+    annotation, such as a checkbox with the short name of a radio group or a
+    field that isn't a supported widget, collects the options of each radio
+    group in order, which `fill` selects once every page is visited, and
     prepares images or signatures for later drawing instead of writing image data directly
     into the annotation. A text field or dropdown it writes loses its
     appearance unless appearance streams are generated, as
     `remove_appearance` describes.
 
     Args:
-        annot (DictionaryObject): The annotation object representing the widget in the PDF.
+        occurrence (WidgetOccurrence): The widget and the field it belongs to.
         widget (WIDGET_TYPES): The widget middleware object containing the new value.
-        key (str): The unique key identifying the widget.
-        radio_options (Dict[str, List[DictionaryObject]]): The options of
+        key (str | None): The unique key identifying the widget.
+        radio_options (Dict[str | None, List[WidgetOccurrence]]): The options of
             each radio group so far, by key, in the order they are filled.
-        images_to_draw_page (list): A list to store image data for the current page.
+        images_to_draw_page (list[_ImagePlacement]): A list to store image data for the current page.
         generate_appearance_streams (bool): If True, keeps the appearance of
             a text field or dropdown it writes, for the generator to draw in.
         readonly (bool): Whether to make the widget read-only to prevent further editing.
@@ -158,6 +166,7 @@ def update_widget(
     Returns:
         bool: True if an image or signature was prepared for drawing, False otherwise.
     """
+    annot = occurrence.widget.obj
     if readonly:
         update_field_readonly(annot, True)
     if widget.value is None or not write_value or not _is_filled_by(widget, annot):
@@ -170,7 +179,7 @@ def update_widget(
     elif type(widget) is Checkbox:
         update_checkbox_value(annot, widget.value)
     elif isinstance(widget, Radio):
-        radio_options.setdefault(key, []).append(annot)
+        radio_options.setdefault(key, []).append(occurrence)
     elif isinstance(widget, Dropdown):
         update_dropdown_value(annot, widget, generate_appearance_streams)
     elif isinstance(widget, Text):
@@ -181,7 +190,7 @@ def update_widget(
 
 def handle_image_drawing(
     result: bytes,
-    images_to_draw: Dict[int, list],
+    images_to_draw: Dict[int, list[_ImagePlacement]],
 ) -> bytes:
     """Merges prepared images and signatures with the filled PDF.
 
@@ -191,7 +200,7 @@ def handle_image_drawing(
 
     Args:
         result (bytes): The filled PDF as bytes.
-        images_to_draw (Dict[int, list]): A dictionary mapping page numbers to lists of image data.
+        images_to_draw (Dict[int, list[_ImagePlacement]]): A dictionary mapping page numbers to lists of image data.
 
     Returns:
         bytes: The PDF with images and signatures merged.
@@ -206,22 +215,23 @@ def handle_image_drawing(
 
 
 def fill(
-    template: bytes,
-    widgets: Dict[str, WIDGET_TYPES],
+    template: bytes | PdfWriter,
+    widgets: Dict[str | None, WIDGET_TYPES],
     generate_appearance_streams: bool,
     use_full_widget_name: bool,
-    supplied: Set[str],
+    supplied: Set[str | None],
     readonly: bool = False,
-) -> tuple:
+) -> tuple[bytes, bytes | None]:
     """Fills a PDF template with the given widgets.
 
     This function fills a PDF template with the provided widget values. It iterates through the
     widgets on each page of the PDF and updates their values based on the provided `widgets`
     dictionary. The function supports text fields, checkboxes, radio buttons, dropdowns,
     images, and signatures. A field of another type than the widget under its key,
-    such as a checkbox with the short name of a radio group, keeps its value, and a
-    radio group fills only its own options. Once every page is visited, the
-    option at a radio group's index is selected, and the other options of its
+    such as a checkbox with the short name of a radio group, keeps its value, as
+    does a field that isn't a supported widget, so an image or signature fill
+    doesn't remove it, and a radio group fills only its own options. Once
+    every page is visited, the option at a radio group's index is selected, and the other options of its
     key are cleared, with the other widgets of their fields, including those
     that a field's `/Kids` doesn't list. Radio fields that share a short name
     are one group, so the fields of the other options get the value /Off,
@@ -240,19 +250,19 @@ def fill(
     their existing references.
 
     Args:
-        template (bytes): The PDF template as bytes.
-        widgets (Dict[str, WIDGET_TYPES]): A dictionary of widgets to fill, where the keys are the
+        template (bytes | PdfWriter): The template or a writer with styles applied.
+        widgets (Dict[str | None, WIDGET_TYPES]): A dictionary of widgets to fill, where the keys are the
                                             widget names and the values are the widget objects.
         generate_appearance_streams (bool): If True, keeps the appearances of
             the text fields and dropdowns it writes, for the generator to
             draw in.
         use_full_widget_name (bool): Whether to use the full widget name when looking up widgets
                                       in the `widgets` dictionary.
-        supplied (Set[str]): The keys whose values the caller supplied.
+        supplied (Set[str | None]): The keys whose values the caller supplied.
         readonly (bool): Whether to make form fields read-only. Defaults to False.
 
     Returns:
-        tuple: A tuple containing the filled PDF as bytes and the image-drawn
+        tuple[bytes, bytes | None]: A tuple containing the filled PDF as bytes and the image-drawn
                stream as bytes when an image or signature was drawn. The second
                tuple item is None when no image drawing is needed.
 
@@ -260,48 +270,33 @@ def fill(
         UnsupportedFeatureError: If the radio option to select has no on
             state. The error names the field and is also a `ValueError`.
     """
-    out = PdfWriter(BytesIO(template))
+    out = field_writer(template) if isinstance(template, bytes) else template
     write_values = {
         key: key in supplied or not is_unchanged(widget)
         for key, widget in widgets.items()
     }
 
-    radio_options = {}
-    images_to_draw = {}
-    any_image_to_draw = False
-
-    for page_num, page in enumerate(out.pages):
-        images_to_draw[page_num + 1] = []
-        annotations = page.annotations
-        if annotations is None:
+    radio_options: Dict[str | None, List[WidgetOccurrence]] = {}
+    images_to_draw: Dict[int, list[_ImagePlacement]] = {}
+    graph = FieldGraph.discover(out)
+    consumed = {}
+    for occurrence in graph.widgets:
+        node = occurrence.widget
+        key = node.full_key if use_full_widget_name else node.short_key
+        widget = widgets.get(key)
+        if widget is None:
             continue
-        # Keep a snapshot because consumed widgets are removed during iteration.
-        for reference in annotations.copy():
-            annot = cast(DictionaryObject, reference.get_object())
-            if annot.get(Subtype) != Widget:
-                continue
-            key = get_widget_key(annot.get_object(), use_full_widget_name)
-
-            widget = widgets.get(key)
-            if widget is None:
-                continue
-
-            consumed = update_widget(
-                annot,
-                widget,
-                key,
-                radio_options,
-                images_to_draw[page_num + 1],
-                generate_appearance_streams,
-                readonly,
-                write_values[key],
-            )
-            if consumed:
-                any_image_to_draw = True
-                annotations[:] = [
-                    item for item in annotations if item.get_object() is not annot
-                ]
-                detach_field(out, annot)
+        if update_widget(
+            occurrence,
+            widget,
+            key,
+            radio_options,
+            images_to_draw.setdefault(occurrence.page, []),
+            generate_appearance_streams,
+            readonly,
+            write_values[key],
+        ):
+            consumed[id(node.obj)] = node.obj
 
     # every option is known now, so the other options of the key, and the
     # other widgets of their fields, are cleared on any page
@@ -309,7 +304,7 @@ def fill(
         widget = widgets[key]
         index = cast(int, widget.value)
         if index < len(options):
-            selected = options[index]
+            selected = options[index].widget.obj
             state = get_on_state(selected)
             if state is None:
                 msg = (
@@ -320,16 +315,81 @@ def fill(
             if key not in supplied and widget.value == widget.held_value:
                 # the caller left the selection as the PDF holds it, so the
                 # other fields with the key keep theirs
-                field = get_widget_field(selected)
-                options = [each for each in options if get_widget_field(each) is field]
-            update_radio_value(selected, state, options)
+                field = options[index].field
+                options = [each for each in options if each.field is field]
+            update_radio_value(selected, state, [each.widget.obj for each in options])
 
-    with BytesIO() as f:
-        out.write(f)
-        f.seek(0)
-        result = f.read()
+    if consumed:
+        _detach_consumed(out, graph, consumed)
 
-    if not any_image_to_draw:
+    result = write_pdf(out)
+
+    if not consumed:
         return result, None
 
     return result, handle_image_drawing(result, images_to_draw)
+
+
+def _detach_consumed(
+    writer: PdfWriter, graph: FieldGraph, consumed: dict[int, DictionaryObject]
+) -> None:
+    """Detach images after all lookups, retaining names needed by surviving children."""
+    for page in writer.pages:
+        annotations = get_array(page, Annots)
+        annotations[:] = [
+            ref for ref in annotations if id(ref.get_object()) not in consumed
+        ]
+
+    # Find every consumed ancestor needed by a surviving field. Work from
+    # the original links so adjacent consumed widgets can share a branch.
+    children: dict[int, dict[int, DictionaryObject]] = {}
+    for key, node in graph.nodes.items():
+        if key in consumed or node.parent not in consumed:
+            continue
+        for child, ancestor in pairwise(graph.lineage(node)):
+            parent = id(ancestor.obj)
+            if parent not in consumed:
+                break
+            children.setdefault(parent, {})[id(child.obj)] = child.obj
+
+    replacements = {key: _replacement_parent(writer, graph, key) for key in children}
+    for widget in consumed.values():
+        detach_field(writer, widget)
+
+    for key, kids in children.items():
+        replacement = replacements[key]
+        # Preserve /Kids order and include children linked only by /Parent.
+        for child_key in dict.fromkeys((*graph.nodes[key].children, *kids)):
+            if child_key in kids:
+                obj = replacements.get(child_key, kids[child_key])
+                ref = add_object(writer, obj)
+                get_array(replacement, Kids).append(ref)
+                obj[NameObject(Parent)] = replacement.indirect_reference
+
+
+def _replacement_parent(
+    writer: PdfWriter, graph: FieldGraph, key: int
+) -> DictionaryObject:
+    """Keep a consumed field's place in the tree without its widget data."""
+    node = graph.nodes[key]
+    parent = DictionaryObject({NameObject(Kids): ArrayObject()})
+    if T in node.obj:
+        parent[NameObject(T)] = node.obj.raw_get(T)
+    reference = add_object(writer, parent)
+
+    # Replace the original before detaching it, so an only child doesn't
+    # leave an empty ancestor. A cycle must end at the replacement instead.
+    if node.parent is None:
+        siblings = (
+            get_array(graph.acroform, Fields) if graph.acroform is not None else []
+        )
+    elif graph.last_in_lineage(node).parent != key:
+        parent[NameObject(Parent)] = node.obj.raw_get(Parent)
+        siblings = get_array(graph.nodes[node.parent].obj, Kids)
+    else:
+        return parent
+
+    for index, sibling in enumerate(siblings):
+        if sibling.get_object() is node.obj:
+            siblings[index] = reference
+    return parent

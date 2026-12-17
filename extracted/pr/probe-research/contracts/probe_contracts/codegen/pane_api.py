@@ -29,13 +29,18 @@ _ENUMS = (
     ("PaneFileCall", "file_calls", "`PROBE.<value>(file)`: a file read through the host bridge."),
     ("PaneFileError", "file_errors", "What a rejected file call's error says."),
     ("PanePageCall", "page_calls", "`PROBE.<value>(...)`: a call that reads no recipe entry and no file."),
+    ("PaneAudioView", "audio_views", "`PROBE.audio(el, row, {view})`: a view of Probe's audio view."),
     ("PaneOpenRef", "open_refs", "The one key of a `PROBE.open` ref: what it opens."),
     ("PaneOpenError", "open_errors", "What a refused `PROBE.open` rejects with."),
+    ("PaneChartKind", "chart_kinds", "What `PROBE.chart` draws (`spec.kind`)."),
+    ("PaneChartError", "chart_errors", "What a refused `PROBE.chart` rejects with."),
     ("PaneSourceState", "states", "A resolved entry's `state`."),
     ("PanePartialReason", "reasons", "Why a resolved entry is `partial`."),
     ("PaneCheckStatus", "check_statuses", "What the render check at push answered."),
     ("PaneCheckState", "check_states", "A state the render check draws the pane in."),
     ("PaneCheckErrorKind", "check_error_kinds", "What kind of error a check state saw."),
+    ("PaneWidth", "widths", "How much of the middle column a pane takes."),
+    ("PaneShowsOn", "shows_on", "Which page lists a pane: its own, or each of its runs'."),
 )
 #: Server-only: project previews have no dashboard (Richard, 2026-11-12), so the TS target skips them.
 _SERVER_ENUMS = (

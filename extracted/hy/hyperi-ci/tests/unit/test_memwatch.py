@@ -16,6 +16,7 @@ from hyperi_ci import memwatch
 from hyperi_ci.config import CIConfig
 from hyperi_ci.memory import Refaults
 from hyperi_ci.memwatch import MemoryWatch, WatchSettings, processes, tree
+from hyperi_ci.swap import MODE_ENV
 
 _HEARTBEAT = 30.0
 
@@ -36,10 +37,15 @@ def _proc(root: Path, rows: list[tuple[int, int, str, int | None]]) -> Path:
 
 
 class TestSettings:
+    @pytest.fixture(autouse=True)
+    def _paid_runner(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.delenv(MODE_ENV, raising=False)
+
     @pytest.mark.parametrize(
         ("watch", "expected"),
         [
             ({}, None),
+            ({"enabled": "auto"}, None),
             ({"enabled": False, "abort_stall_percent": 7}, None),
             ({"enabled": True}, WatchSettings(50, 4)),
             (
@@ -61,6 +67,26 @@ class TestSettings:
     ) -> None:
         monkeypatch.setattr(memwatch, "is_linux", lambda: True)
         assert WatchSettings.from_config(_config(watch)) == expected
+
+    @pytest.mark.parametrize(
+        ("mode", "expected"), [("free", WatchSettings(50, 4)), ("arc", None)]
+    )
+    def test_auto_is_on_for_a_free_runner_only(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        mode: str,
+        expected: WatchSettings | None,
+    ) -> None:
+        monkeypatch.setattr(memwatch, "is_linux", lambda: True)
+        monkeypatch.setenv(MODE_ENV, mode)
+        assert WatchSettings.from_config(_config({})) == expected
+
+    @pytest.mark.parametrize("enabled", ["on", "yes", 1, None])
+    def test_rejects_an_enabled_that_is_not_true_false_or_auto(
+        self, enabled: object
+    ) -> None:
+        with pytest.raises(ValueError, match="enabled must be true, false or auto"):
+            WatchSettings.from_config(_config({"enabled": enabled}))
 
     def test_off_away_from_linux(self, monkeypatch: pytest.MonkeyPatch) -> None:
         said: list[str] = []
@@ -324,15 +350,36 @@ class TestWatch:
             " refaults unknown; largest: nextest 4.0 GiB, cargo 0.0 GiB",
         ]
 
+    @pytest.mark.parametrize(
+        ("change", "expected"),
+        [
+            pytest.param("root-gone", [11], id="root-gone"),
+            pytest.param("child-gone", [10], id="child-gone"),
+            pytest.param("child-pid-reused", [10], id="child-pid-reused"),
+            pytest.param(None, [10, 11], id="unchanged"),
+        ],
+    )
     def test_a_process_gone_before_the_signal_is_skipped(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        change: str | None,
+        expected: list[int],
     ) -> None:
+        """A child pid reused after the listing never gets the signal."""
         proc = _proc(tmp_path, [(10, 1, "cargo", 1), (11, 10, "t", 1)])
+        child = proc / "11" / "stat"
+        # Fields 5-21 sit between ppid and starttime (field 22).
+        child.write_text("11 (t) S 10" + " 0" * 17 + " 5000 0", encoding="utf-8")
         sent: list[int] = []
 
         def kill(pid: int, _signum: int) -> None:
-            if pid == 10:
+            if pid == 10 and change == "root-gone":
                 raise ProcessLookupError
+            if pid == 10 and change == "child-gone":
+                child.unlink()
+            if pid == 10 and change == "child-pid-reused":
+                child.write_text("11 (u) S 1" + " 0" * 17 + " 9000 0", encoding="utf-8")
             sent.append(pid)
 
         monkeypatch.setattr(memwatch, "info", lambda _m: None)
@@ -348,4 +395,4 @@ class TestWatch:
             kill=kill,
         )
         watch(_HEARTBEAT, 10)
-        assert (watch.aborted, sent) == (True, [11])
+        assert (watch.aborted, sent) == (True, expected)

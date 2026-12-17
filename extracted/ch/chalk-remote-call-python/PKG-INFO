@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: chalk-remote-call-python
-Version: 1.11.2
+Version: 1.11.4
 Summary: Chalk remote call Python runtime interface client
 Author: Chalk AI, Inc.
 Project-URL: Homepage, https://chalk.ai
@@ -70,7 +70,8 @@ def handler(event: dict[str, pa.Array], context: dict) -> pa.Array:
 
     Args:
         event: dict mapping column names to pyarrow.Array values.
-        context: dict with request metadata
+        context: dict with request metadata. For zero-column batches,
+            context["input_num_rows"] is the original input row count.
 
     Returns:
         A pyarrow.Array, pyarrow.RecordBatch, pyarrow.Table, list, dict, or scalar.
@@ -240,21 +241,56 @@ extensions. This context boundary does not reset process globals or
 
 ## Local Testing
 
-Use `grpcurl` to verify the server is running:
+From the monorepo root, run all Python suites and the native metrics regressions:
 
-```bash
-# Check health
-grpcurl -plaintext localhost:6666 grpc.health.v1.Health/Check
+```sh
+nix develop -c bazel test //chalk-remote-call-python:tests //rust-crates/chalk-remote-call-rs/chalk-remote-call-server:metrics_test
+```
 
-# List services via reflection
-grpcurl -plaintext localhost:6666 list
+Every `tests/test_*.py` module gets an individual Bazel target, such as
+`//chalk-remote-call-python:test_servicer`. The Python suites include the real-server
+end-to-end tests and use the source-built Rust extension. `:unit_tests` remains an
+alias for the Python suite. Tests run on Bazel's default Python 3.12.
+
+The `//chalk-remote-call-python:runtime` library includes the source-built extension at
+`chalk_remote_call._native`. Downstream Python targets can depend on it directly.
+From this package directory, `just test-unit`, `just test-e2e`, and `just test-rust`
+remain available after installing the extension. The queue API integration test
+retains its explicit `FNQ_TEST_SERVER` and `REDIS_URL` setup below; it skips without
+those services, as in the standalone repository's CI.
+
+Shim-related changes also run five Buildkite wheel lanes for Python 3.11–3.15.
+Each lane builds a Linux x86_64 Bazel wheel, installs it into a clean managed
+interpreter, verifies the native import and console entry point, and runs a
+native gRPC round-trip smoke test outside the checkout. The full Python suite
+stays in the normal Bazel path on Python 3.12. Python 3.15 uses a stable-ABI wheel and the
+registered 3.15.0 runtime, with `abi3audit` checking its wheel. Wheels and JUnit results are retained as build
+artifacts; nothing is published. The existing Bazel lane runs the Rust metrics
+regressions on Python 3.12.
+
+For example, build an unpublished test wheel locally with:
+
+```sh
+nix develop -c bazel build //chalk-remote-call-python:test_wheel_cp314 --//tools/python:all_abis=true
+```
+
+These `0.0.0+ci` wheels validate the Bazel package and interpreter boundary.
+Release wheels continue through the separate Cargo/setuptools publication path.
+The internal CI variable `CHALK_BAZEL_REMOTE_CALL_WHEEL_TARGET` selects each
+lane's wheel target. Source and exact local Rust dependency paths trigger the
+matrix; affected Bazel targets cover changes to transitive inputs.
+
+From the repository root, check server health with the checked-in service definition.
+
+```sh
+grpcurl -plaintext -import-path protos/protos -proto grpc/health/v1/health.proto localhost:6666 grpc.health.v1.Health/Check
 ```
 
 ## Architecture
 
 The server uses a Rust backend via PyO3:
 
-- **tonic** — gRPC server with health checking and reflection
+- **tonic** — gRPC server with health checking
 - **prost** — protobuf message handling
 - **arrow-rs** — Arrow IPC validation
 - **PyO3** — FFI bridge to call Python handler functions
@@ -262,6 +298,56 @@ The server uses a Rust backend via PyO3:
 The Rust server runs on a tokio async runtime. When a request arrives, Arrow IPC bytes are passed to Python via PyO3 (`spawn_blocking` + GIL acquisition), where the handler is invoked. Results are passed back as IPC bytes.
 
 ## Development
+
+### Source shim in the local dataplane
+
+On the Linux host running the local dataplane, use an existing function image as
+the base. Its `chalkcompute` pin and dependencies stay installed. The helper builds
+the Rust extension for that image's Python ABI and copies the checkout's Python
+package and extension over the installed shim. It does not build or publish a wheel.
+
+For an existing `add_3` function, run from the repository root:
+
+```bash
+kubeconfig=/tmp/chalk-local-data-plane.kubeconfig
+base_image="$(kubectl --kubeconfig "$kubeconfig" get deployment -n chalk-local \
+  -l chalk.ai/scaling-group-name=add-3 \
+  -o jsonpath='{.items[0].spec.template.spec.containers[0].image}')"
+base_image="${base_image/k3d-chalk-registry.localhost:5000/127.0.0.1:5000}"
+
+# Trust the local gateway certificate for HTTPS function-queue connections.
+kubectl --kubeconfig "$kubeconfig" get secret chalk-gw-tls-cert -n chalk-envoy \
+  -o jsonpath='{.data.ca\.crt}' | base64 -d > /tmp/chalk-local-gateway.crt
+
+CHALK_LOCAL_CA_CERT=/tmp/chalk-local-gateway.crt \
+  chalk-remote-call-python/local-dataplane-image.sh \
+  "$base_image" 127.0.0.1:5000/chalk/remote-call-source:local
+docker push 127.0.0.1:5000/chalk/remote-call-source:local
+image="$(docker image inspect 127.0.0.1:5000/chalk/remote-call-source:local \
+  --format '{{index .RepoDigests 0}}')"
+image="${image/127.0.0.1:5000/k3d-chalk-registry.localhost:5000}"
+
+nix develop -c bazel run //chalk-remote-call-python:local_dataplane_deploy -- add_3 "$image"
+```
+
+The deploy helper creates and selects a new function version, preserving the
+schemas, handler mounts, configuration, and scaling settings. Pass `--state-dir`
+if the local stack uses a state directory other than this checkout's default.
+It prints the previous version so you can select it again in the dashboard.
+
+After editing Python or Rust, repeat the build, push, and deploy steps, then invoke
+the function. Bazel reuses unchanged compilation results; the image retains the
+base layers. Both `chalk_remote_call.__version__`
+and `importlib.metadata.version("chalk-remote-call-python")` report a version such as
+`1.11.1+source.g050898e4c942.h0123456789ab.dirty`. The release prefix retains the base
+wheel's SDK constraint compatibility; the suffix identifies the source commit,
+package/native content hash, and any uncommitted shim changes. `source-build.json`
+records the full provenance and the original wheel and SDK versions.
+
+To test another SDK version, first build a base function image with the desired
+`chalkcompute==X.Y.Z`, then pass that image to the same helper. A later SDK-driven
+redeployment can select its original image again, so reapply the source overlay
+afterward when continuing local shim development.
 
 ### Setup
 
@@ -280,7 +366,7 @@ pytest tests/ -v
 The Linux metrics shutdown regression tests use an in-memory bus publisher:
 
 ```bash
-PYO3_PYTHON=python3 cargo test --manifest-path chalk-remote-call-rs/chalk-remote-call-server/Cargo.toml --no-default-features --lib metrics::tests
+PYO3_PYTHON=python3 cargo test --manifest-path ../rust-crates/chalk-remote-call-rs/chalk-remote-call-server/Cargo.toml --no-default-features --lib metrics::tests
 ```
 
 `--no-default-features` links Python into the test executable; wheel builds retain
@@ -288,13 +374,18 @@ the default `extension-module` feature.
 
 ### Rust code
 
-Rust source lives in `chalk-remote-call-rs/`:
+Rust source lives in `../rust-crates/chalk-remote-call-rs/`. The crates share the monorepo Cargo
+workspace, lockfile, and PyO3 version, and consume local queue and metrics crates.
 
 To check the Rust code independently:
 
 ```bash
-PYO3_PYTHON=python3 cargo check --manifest-path chalk-remote-call-rs/chalk-remote-call-server/Cargo.toml
+PYO3_PYTHON=python3 cargo check --manifest-path ../rust-crates/chalk-remote-call-rs/chalk-remote-call-server/Cargo.toml
 ```
+
+The standalone repository's release workflow is retained here for reference. Before publishing from
+`chalk-private`, configure a top-level publishing workflow. Source distributions also need a
+self-contained Cargo workspace with the required local dependencies.
 
 ## Remote exception transport
 

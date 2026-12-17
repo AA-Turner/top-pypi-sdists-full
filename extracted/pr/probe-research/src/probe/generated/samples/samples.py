@@ -52,6 +52,15 @@ FailureReasonText = Annotated[str, BeforeValidator(cut_failure_reason), Field(ma
 Verdict = Annotated[bool | None, BeforeValidator(to_verdict)]
 
 
+def drop_naive_time(value: datetime | None) -> datetime | None:
+    """Dropped, never refused (D20): a time with no zone names no instant."""
+    return None if value is None or value.tzinfo is None or value.utcoffset() is None else value
+
+
+#: A producer's own clock reading, zoned.
+ZonedTime = Annotated[datetime | None, AfterValidator(drop_naive_time)]
+
+
 def check_log_tail(value: str) -> str:
     """Cut, never refused (D20): the last 4 KiB (the full log goes in the bundle)."""
     return keep_text_end(value, MAX_LOG_TAIL_BYTES)
@@ -279,6 +288,10 @@ class Sample(Record):
     branch_started_by: BranchCause | None = None
     parent_branch: int | None = Field(default=None, ge=0)
     parent_turn: int | None = Field(default=None, ge=0)
+    #: The 0-based pass over the training data this rollout's task was drawn in; none when the trainer did not say.
+    data_epoch: int | None = Field(default=None, ge=0)
+    #: The producer's own time for this rollout (e.g. the GPU host's clock), for a run that plots by its own clock.
+    timestamp: ZonedTime = None
 
     # Steps: three coordinates, never merged (DESIGN.md "Provenance").
     #: read: the lineage step, `consumed_step` when a trainer consumed it, else `scheduled_step`.

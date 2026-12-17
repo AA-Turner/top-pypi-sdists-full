@@ -25,6 +25,7 @@ PROCESS_SERVER_HOST = "127.0.0.1"
 PROCESS_SERVER_TOKEN_ENV = "MISTRAL_HARNESS_PROCESS_SERVER_TOKEN"
 # One whole argument of every server command line: another project's process census matches it.
 PROCESS_SERVER_MARKER = "--mistral-harness-process-server"
+POSIX_PTY_BOOTSTRAP_MARKER = "--mistral-harness-posix-pty-bootstrap"
 PROCESS_STOP_GRACE_SECONDS = 2.0
 PROCESS_FINALIZE_SECONDS = 1.0
 PROCESS_CLIENT_STARTUP_TIMEOUT_SECONDS = 10.0

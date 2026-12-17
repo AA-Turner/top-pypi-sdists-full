@@ -200,9 +200,13 @@ class RunnerOverride:
     ) -> t.Callable:
         """Wrap `adapter.execute` to report on-run-end statements to the hooks handler."""
 
+        installing_thread = threading.get_ident()
+
         def execute(sql: t.Any, *args: t.Any, **kwargs: t.Any) -> t.Any:
             matched: t.Any = None
-            if isinstance(sql, str):
+            # The wrapper is visible to all threads; skip dbt-state's own metadata queries from other
+            # threads, which would otherwise recurse into baselining and deadlock
+            if isinstance(sql, str) and threading.get_ident() == installing_thread:
                 try:
                     matched = before_on_run_end_statement(sql)
                 except Exception as e:

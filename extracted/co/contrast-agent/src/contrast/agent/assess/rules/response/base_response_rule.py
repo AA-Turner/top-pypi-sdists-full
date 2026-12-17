@@ -6,13 +6,18 @@ from contrast.agent.assess.rules.base_rule import BaseRule
 
 class BaseResponseRule(BaseRule):
     EXCLUDED_RESPONSE_CODES = [301, 302, 307, 404, 410, 500]
-    EXCLUDED_CONTENT_TYPES = ["json", "xml"]
+    EXCLUDED_CONTENT_TYPES = ["json", "xml", "text/event-stream"]
+
+    # Whether this rule examines the response body (form or meta tags). When the body
+    # can't be fully analyzed, these rules are skipped rather than risk inaccurate
+    # results.
+    inspects_body = False
 
     @property
     def name(self):
         raise NotImplementedError
 
-    def is_violated(self, header, body, form_tags, meta_tags):
+    def is_violated(self, headers, form_tags, meta_tags):
         raise NotImplementedError
 
     def is_valid(self, status_code, content_type):

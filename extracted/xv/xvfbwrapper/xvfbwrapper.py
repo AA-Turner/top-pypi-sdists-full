@@ -60,7 +60,9 @@ class Xvfb:
         self._tempdir: Path | str = tempdir or tempfile.gettempdir()
         self._timeout: float | None = timeout
         self.new_display: int | None = display
-        self.environ: MutableMapping[str, str] = environ or os.environ
+        self.environ: MutableMapping[str, str] = (
+            environ if environ is not None else os.environ
+        )
         if set_xdg_session_type:
             os.environ["XDG_SESSION_TYPE"] = "x11"
             self.environ["XDG_SESSION_TYPE"] = "x11"
@@ -118,15 +120,23 @@ class Xvfb:
             self.new_display = self._get_next_unused_display()
         display_var = f":{self.new_display}"
         self.xvfb_cmd = ["Xvfb", display_var, *self.extra_xvfb_args]
-        self.proc = subprocess.Popen(
-            self.xvfb_cmd,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            close_fds=True,
-            env=dict(self.environ),
-        )
+        try:
+            self.proc = subprocess.Popen(
+                self.xvfb_cmd,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                close_fds=True,
+                env=dict(self.environ),
+            )
+        except Exception:
+            self._cleanup_lock_file()
+            raise
         start = time.monotonic()
         while not self._local_display_exists(self.new_display):
+            ret_code = self.proc.poll()
+            if ret_code is not None:
+                self.stop()
+                raise RuntimeError(f"Xvfb display did not open: {self.xvfb_cmd}")
             time.sleep(1e-3)
             elapsed = time.monotonic() - start
             if self._timeout is not None and elapsed > self._timeout:

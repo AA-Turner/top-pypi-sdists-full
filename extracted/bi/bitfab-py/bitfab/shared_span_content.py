@@ -4,7 +4,7 @@ import json
 from dataclasses import dataclass
 from typing import Any
 
-from bitfab.span_meta import InputMeta
+from bitfab.span_meta import MAX_META_NODES, InputMeta
 
 
 @dataclass(frozen=True)
@@ -44,6 +44,31 @@ def _arranged(values: list[Any], names: list[str]) -> list[Any]:
 
 def _size_around_values(count: int, names: list[str]) -> int:
     return len(json.dumps(_arranged([0] * count, names))) - count
+
+
+def plain_json_input(
+    values: list[Any], names: list[str], nodes: int, max_size: int
+) -> InputContent | None:
+    text = _json_text(_arranged(values, names), max_size)
+    meta = InputMeta.of_plain_json(len(values) - len(names), names, nodes)
+    if text is None or meta is None:
+        return None
+    return InputContent(json.loads(text), len(text), meta)
+
+
+def plain_json_output(result: Any, nodes: int, max_size: int) -> OutputContent | None:
+    text = _json_text(result, max_size)
+    if text is None or nodes > MAX_META_NODES:
+        return None
+    return OutputContent(json.loads(text), len(text), None)
+
+
+def _json_text(value: Any, max_size: int) -> str | None:
+    try:
+        text = json.dumps(value, allow_nan=False)
+    except Exception:
+        return None
+    return text if len(text) <= max_size else None
 
 
 @dataclass(frozen=True)

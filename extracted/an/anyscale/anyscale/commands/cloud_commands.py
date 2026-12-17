@@ -1314,6 +1314,103 @@ def cloud_resource_uncordon(cloud: str, resource: str, yes: bool) -> None:
 
 
 @command_metadata(
+    status=ReleaseStatus.BETA,
+    since="0.0.0",
+    output_formats=[OutputFormat.TEXT],
+    examples=[
+        CommandExample(
+            description="Allow workloads to run in a namespace of a Kubernetes cloud resource.",
+            command="anyscale cloud resource add-namespace --cloud my-cloud --resource my-resource --namespace team-b",
+            output_raw=command_examples.CLOUD_RESOURCE_ADD_NAMESPACE_EXAMPLE,
+        ),
+    ],
+)
+@cloud_resource_group.command(
+    name="add-namespace",
+    short_help="Allow workloads to run in a namespace of a Kubernetes cloud resource.",
+    help=(
+        "Allow workloads to run in a namespace of a Kubernetes cloud resource, without "
+        "changing its other settings. Adding a namespace that is already allowed does "
+        "nothing. A later `anyscale cloud update` replaces the allowed namespaces with "
+        "the ones in its file. Only KubeRay cloud resources are supported. For workloads "
+        "created with kubectl, the connector installation must also be set up to handle "
+        "the namespace."
+    ),
+    cls=AnyscaleCommand,
+    is_beta=True,
+)
+@click.option(
+    "--cloud",
+    help="The name of the cloud the resource belongs to.",
+    type=str,
+    required=True,
+)
+@click.option(
+    "--resource",
+    help="The name of the cloud resource.",
+    type=str,
+    required=True,
+)
+@click.option(
+    "--namespace",
+    help="The Kubernetes namespace to allow.",
+    type=str,
+    required=True,
+)
+def cloud_resource_add_namespace(cloud: str, resource: str, namespace: str) -> None:
+    CloudController().change_cloud_resource_namespace(cloud, resource, namespace, add=True)
+
+
+@command_metadata(
+    status=ReleaseStatus.BETA,
+    since="0.0.0",
+    output_formats=[OutputFormat.TEXT],
+    examples=[
+        CommandExample(
+            description="Stop allowing workloads to run in a namespace of a Kubernetes cloud resource.",
+            command="anyscale cloud resource remove-namespace --cloud my-cloud --resource my-resource --namespace team-b",
+            output_raw=command_examples.CLOUD_RESOURCE_REMOVE_NAMESPACE_EXAMPLE,
+        ),
+    ],
+)
+@cloud_resource_group.command(
+    name="remove-namespace",
+    short_help="Stop allowing workloads to run in a namespace of a Kubernetes cloud resource.",
+    help=(
+        "Stop allowing workloads to run in a namespace of a Kubernetes cloud resource, "
+        "without changing its other settings. Workloads still running in the namespace "
+        "are shown as terminated in Anyscale, so let them finish or delete them first. "
+        "Removing a namespace that is not allowed "
+        "does nothing. The namespace the connector is installed in is always allowed and "
+        "cannot be removed. A later `anyscale cloud update` replaces the allowed "
+        "namespaces with the ones in its file. Only KubeRay cloud resources are supported."
+    ),
+    cls=AnyscaleCommand,
+    is_beta=True,
+)
+@click.option(
+    "--cloud",
+    help="The name of the cloud the resource belongs to.",
+    type=str,
+    required=True,
+)
+@click.option(
+    "--resource",
+    help="The name of the cloud resource.",
+    type=str,
+    required=True,
+)
+@click.option(
+    "--namespace",
+    help="The Kubernetes namespace to stop allowing.",
+    type=str,
+    required=True,
+)
+def cloud_resource_remove_namespace(cloud: str, resource: str, namespace: str) -> None:
+    CloudController().change_cloud_resource_namespace(cloud, resource, namespace, add=False)
+
+
+@command_metadata(
     status=ReleaseStatus.GA,
     since="0.0.0",
     output_formats=[OutputFormat.TEXT],

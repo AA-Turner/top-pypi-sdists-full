@@ -10,7 +10,7 @@ from pydantic import Field, JsonValue, TypeAdapter, ValidationError
 
 from ....core import protocol as core_protocol
 from ...errors import ToolNameCollisionError
-from ...logging import bound_log_ids
+from ...logging import bound_log_ids, get_logger
 from ...model import RuntimeModel
 from ..callables import CapabilityCallableAdapter
 from ..identifiers import normalize_core_tool_identifier, normalize_source_identifier
@@ -56,6 +56,8 @@ from ..models import (
 )
 from ..tool_input_schemas import type_is_not_object
 from .dynamic import DynamicCapabilityRequest, DynamicMcpToolRoute
+
+logger = get_logger(__name__)
 
 _MCP_TOOL_CATALOG_ADAPTER = TypeAdapter(McpToolCatalog)
 _MCP_TOOL_CALL_RESULT_ADAPTER = TypeAdapter(McpToolCallResult)
@@ -427,23 +429,20 @@ async def prepare_mcp_sources(
     )
 
 
-async def list_failed_mcp_sources(
-    snapshots: list[McpSourceSnapshotResult],
+async def list_mcp_sources(
+    sources: Sequence[McpSourceConfiguration],
     host: McpCapabilityHost | None,
     *,
-    timeout: float,
+    timeout: float | None,
 ) -> dict[str, McpSourceListing]:
-    """List the failed sources again, each on its own, and return each listing that finished
-    within `timeout`, by source id: the catalog, or the error listing it raised. A source that
-    hangs does not hide one that answered; listings still running at the timeout are cancelled
-    and left out."""
+    """List the sources again, each on its own, and return each listing that finished within
+    `timeout`, by source id: the catalog, or the error listing it raised. A source that hangs
+    does not hide one that answered; listings still running at the timeout are cancelled and
+    left out. With no `timeout`, each listing ends within the host's own listing timeout."""
 
-    failed = [
-        snapshot.source for snapshot in snapshots if isinstance(snapshot, FailedMcpSourceSnapshot)
-    ]
-    if not failed or host is None:
+    if not sources or host is None:
         return {}
-    listings = {asyncio.ensure_future(host.list_tools(source)): source for source in failed}
+    listings = {asyncio.ensure_future(host.list_tools(source)): source for source in sources}
     try:
         done, pending = await asyncio.wait(listings, timeout=timeout)
     except BaseException:
@@ -496,15 +495,20 @@ def known_mcp_listings(
     relisted: Mapping[str, McpSourceListing],
     notices: Sequence[CapabilitySourceNotice] = (),
 ) -> dict[str, McpSourceListing]:
-    """Every source's listing as already known: the saved catalog of a listed source, with
-    its notice for the tools left out of it, the new listing of a failed one listed again,
-    and still unavailable for the rest, with the source's notice from `notices`."""
+    """Every source's listing as already known: a new catalog from `relisted` first; else the
+    saved catalog of a listed source, with its notice for the tools left out of it, since a
+    new listing that failed says nothing about the tools it mounted; else a failed source's
+    new error from `relisted`; else still unavailable, with the source's notice from
+    `notices`."""
 
     notices_by_source = {notice.source_id: notice for notice in notices}
     listings: dict[str, McpSourceListing] = {}
     for snapshot in snapshots:
         source_id = snapshot.source.id
-        if isinstance(snapshot, McpSourceSnapshot):
+        listing = relisted.get(source_id)
+        if listing is not None and not isinstance(listing, Exception):
+            listings[source_id] = listing
+        elif isinstance(snapshot, McpSourceSnapshot):
             listings[source_id] = SavedMcpToolCatalog(
                 tools=snapshot.tools,
                 instructions=snapshot.instructions,
@@ -522,6 +526,30 @@ def known_mcp_listings(
                 source_id, notices_by_source.get(source_id)
             )
     return listings
+
+
+def unchanged_mcp_listings(
+    previous: SessionMaterialization,
+    sources: Sequence[McpSourceConfiguration],
+) -> dict[str, McpSourceListing]:
+    """Saved listings of healthy `http`/`stdio` `sources` whose listing inputs match `previous`."""
+
+    snapshots_by_id = {
+        snapshot.source.id: snapshot
+        for snapshot in previous.source_snapshots
+        if isinstance(snapshot, McpSourceSnapshot)
+    }
+    matching: list[McpSourceSnapshotResult] = [
+        snapshot
+        for source in sources
+        if (key := source._listing_inputs_key) is not None
+        and (snapshot := snapshots_by_id.get(source.id)) is not None
+        and snapshot.source._listing_inputs_key == key
+    ]
+    reused = known_mcp_listings(matching, {}, previous.source_notices)
+    if reused:
+        logger.debug("mcp_listings_reused", reused_source_ids=sorted(reused))
+    return reused
 
 
 def _validate_mcp_listing(result: object) -> McpToolCatalog:
@@ -1030,8 +1058,8 @@ __all__ = [
     "McpSourceListing",
     "McpSourceStillUnavailableError",
     "known_mcp_listings",
-    "list_failed_mcp_sources",
     "mcp_failures_changed",
     "prepare_mcp_sources",
     "restore_mcp_callable_adapters",
+    "unchanged_mcp_listings",
 ]

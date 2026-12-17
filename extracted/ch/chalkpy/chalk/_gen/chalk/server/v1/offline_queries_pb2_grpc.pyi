@@ -26,6 +26,8 @@ from chalk._gen.chalk.server.v1.offline_queries_pb2 import (
     GetOfflineQueryResponse,
     GetOfflineQueryShardsAggregatedRequest,
     GetOfflineQueryShardsAggregatedResponse,
+    GetOfflineQueryUtilizationOverviewRequest,
+    GetOfflineQueryUtilizationOverviewResponse,
     GetOfflineQueryUtilizationSummariesRequest,
     GetOfflineQueryUtilizationSummariesResponse,
     GetResourceGroupEfficiencyTimeseriesRequest,
@@ -134,6 +136,11 @@ class OfflineQueryMetadataServiceStub:
         ListOfflineQueryNamesRequest,
         ListOfflineQueryNamesResponse,
     ]
+    GetOfflineQueryUtilizationOverview: UnaryUnaryMultiCallable[
+        GetOfflineQueryUtilizationOverviewRequest,
+        GetOfflineQueryUtilizationOverviewResponse,
+    ]
+    """CPU and memory utilization of the offline queries created in a window, rolled up by resource group, query name and day."""
 
 class OfflineQueryMetadataServiceServicer(metaclass=ABCMeta):
     @abstractmethod
@@ -250,6 +257,13 @@ class OfflineQueryMetadataServiceServicer(metaclass=ABCMeta):
         request: ListOfflineQueryNamesRequest,
         context: ServicerContext,
     ) -> ListOfflineQueryNamesResponse: ...
+    @abstractmethod
+    def GetOfflineQueryUtilizationOverview(
+        self,
+        request: GetOfflineQueryUtilizationOverviewRequest,
+        context: ServicerContext,
+    ) -> GetOfflineQueryUtilizationOverviewResponse:
+        """CPU and memory utilization of the offline queries created in a window, rolled up by resource group, query name and day."""
 
 def add_OfflineQueryMetadataServiceServicer_to_server(
     servicer: OfflineQueryMetadataServiceServicer, server: Server

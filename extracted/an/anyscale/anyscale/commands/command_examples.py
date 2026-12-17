@@ -540,6 +540,14 @@ CLOUD_RESOURCE_UNCORDON_EXAMPLE = """\
 Uncordoned resource my-resource in cloud my-cloud.
 """
 
+CLOUD_RESOURCE_ADD_NAMESPACE_EXAMPLE = """\
+Added namespace team-b to the allowed namespaces of resource my-resource in cloud my-cloud.
+"""
+
+CLOUD_RESOURCE_REMOVE_NAMESPACE_EXAMPLE = """\
+Removed namespace team-b from the allowed namespaces of resource my-resource in cloud my-cloud.
+"""
+
 CLOUD_GET_CLOUD_EXAMPLE = """\
 name: my-cloud
 id: cld_abc123

@@ -7,7 +7,6 @@ from pydantic import Field, ValidationError, model_validator
 from ...core import protocol as core_protocol
 from ..model import RuntimeModel
 from ..processes import (
-    BACKGROUND_PROCESS_CHANGE_WAIT_MS,
     DEFAULT_BACKGROUND_PROCESS_LIMIT,
     DEFAULT_PROCESS_OUTPUT_PAGE_BYTES,
     AbandonedProcessStart,
@@ -84,6 +83,11 @@ _EXPECTED_TOOL_FAILURE_CODES = {
     "tool_execution_unavailable",
     # The sandbox could not carry the operation, or its helper failed: it may have run.
     "process_transport_error",
+    # Process server failed to start or accept a connection before running the operation.
+    "process_server_connect_timeout",
+    "process_server_shutting_down",
+    "process_server_start_failed",
+    "process_server_startup_lock_timeout",
     "process_not_running",
     "unknown_process",
 }
@@ -93,10 +97,8 @@ class _OutputArguments(RuntimeModel):
     process_id: Annotated[str, Field(min_length=1, alias="processId")]
     from_: Literal["start", "end"] = Field(default="start", alias="from")
     cursor: Annotated[int, Field(ge=0)] = 0
-    wait_ms: Annotated[
-        int,
-        Field(ge=0, le=BACKGROUND_PROCESS_CHANGE_WAIT_MS, alias="waitMs"),
-    ] = 0
+    # Core checks `waitMs` against its cap before the call reaches the Runtime.
+    wait_ms: Annotated[int, Field(ge=0, alias="waitMs")] = 0
     max_bytes: Annotated[int, Field(ge=1, alias="maxBytes")] = DEFAULT_PROCESS_OUTPUT_PAGE_BYTES
 
 

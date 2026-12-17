@@ -299,8 +299,9 @@ def _send_http(client, op: dict, run_ids: dict[str, str]) -> dict | None:
     queued_kind = routes.classify(op["method"], op["path"]).op
     is_queued = queued_kind in (routes.WriteOp.METRICS, routes.WriteOp.SAMPLES, routes.WriteOp.SAMPLE_POINTS)
     ack = build_async_ack_kwargs(client) if is_queued and op["method"].upper() == "POST" else {}
-    ack = build_samples_kwargs(client, op["method"], op["path"], _attempts(op), ack)
+    # The body's gate first: it may learn the server's features, which the resend header reads.
     body = gate_write_body(client, op["method"], op["path"], op.get("body"))
+    ack = build_samples_kwargs(client, op["method"], op["path"], _attempts(op), ack)
     _refuse_unkept_key(client, op, body)
     # Lazily: the transport package loads httpx and rich, and the machine service imports this module
     # through the journal (`test_rss_after_a_hundred_requests_is_under_budget`).

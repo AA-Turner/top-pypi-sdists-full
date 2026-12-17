@@ -3,21 +3,29 @@
 from __future__ import annotations
 
 import collections
+import csv
 import functools
 import hashlib
+import importlib.metadata
+import inspect
 import itertools
 import os
 import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from contrast_vendor import importlib_metadata
 from contrast_vendor import structlog as logging
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
     from types import ModuleType
 
 logger = logging.getLogger("contrast")
+
+# Added in Python 3.15. Earlier versions return an empty message from
+# `Distribution.metadata` instead of raising, which `_read_core_metadata` handles
+# through its missing-name check. An empty tuple makes the `except` clause a no-op.
+_MetadataNotFound = getattr(importlib.metadata, "MetadataNotFound", ())
 
 # General note:
 # Talking about a "package" in python is a delicate matter. This module is generally
@@ -28,7 +36,7 @@ logger = logging.getLogger("contrast")
 @dataclass(frozen=True)
 class LightDistribution:
     """
-    A wrapper around importlib-metadata's Distribution that's less useful but faster.
+    A wrapper around importlib.metadata's Distribution that's less useful but faster.
     Requires minimal metadata parsing to be initialized.
 
     It's easy to accidentally perform slow operations with a Distribution object,
@@ -37,7 +45,7 @@ class LightDistribution:
     less likely for us to accidentally write slow code.
     """
 
-    _dist: importlib_metadata.Distribution
+    _dist: importlib.metadata.Distribution
     name: str
     version: str
 
@@ -53,8 +61,8 @@ def distribution_from_dist_name(name: str) -> LightDistribution | None:
     distribution name, not an import name!
     """
     try:
-        heavy_dist = importlib_metadata.distribution(name)
-    except importlib_metadata.PackageNotFoundError:
+        heavy_dist = importlib.metadata.distribution(name)
+    except importlib.metadata.PackageNotFoundError:
         return None
 
     return _read_core_metadata(heavy_dist)
@@ -71,7 +79,7 @@ def all_distributions() -> list[LightDistribution]:
     """
     seen_names = set()
     distributions = []
-    for dist in importlib_metadata.distributions():
+    for dist in importlib.metadata.distributions():
         light_dist = _read_core_metadata(dist)
         if (
             light_dist
@@ -84,13 +92,13 @@ def all_distributions() -> list[LightDistribution]:
 
 
 def _read_core_metadata(
-    dist: importlib_metadata.Distribution,
+    dist: importlib.metadata.Distribution,
 ) -> LightDistribution | None:
     """
     Read the agent's wanted metadata fields from a distribution.
 
     Uses a fast targeted parser for the common case (a METADATA/PKG-INFO file with a
-    standard header block), falling back to importlib_metadata's full email-based parser
+    standard header block), falling back to importlib.metadata's full email-based parser
     for any distribution whose layout the fast path can't handle. Returns `None` if no
     usable metadata is available.
     """
@@ -118,7 +126,7 @@ def _read_core_metadata(
 
     try:
         metadata = dist.metadata
-    except importlib_metadata.MetadataNotFound:
+    except _MetadataNotFound:
         logger.debug(
             "WARNING: failed to find dist metadata even with the default parser"
         )
@@ -218,7 +226,7 @@ def distribution_from_module(module: ModuleType) -> LightDistribution | None:
 def _distributions_by_top_level_import() -> dict[str, set[LightDistribution]]:
     """
     Return a mapping of top-level import package names to their LightDistribution.
-    Approximately a reimplementation of `importlib_metadata.packages_distributions` with
+    Approximately a reimplementation of `importlib.metadata.packages_distributions` with
     LightDistribution.
 
     Most commonly, each top-level import corresponds to a single distribution package.
@@ -245,13 +253,84 @@ def _distributions_by_top_level_import() -> dict[str, set[LightDistribution]]:
     """
     pkg_to_dist = collections.defaultdict(set)
     for dist in all_distributions():
-        for pkg in importlib_metadata._top_level_declared(
-            dist._dist,
-        ) or importlib_metadata._top_level_inferred(
-            dist._dist,
-        ):
+        for pkg in _top_level_declared(dist._dist) or _top_level_inferred(dist._dist):
             pkg_to_dist[pkg].add(dist)
     return dict(pkg_to_dist)
+
+
+def _top_level_declared(dist: importlib.metadata.Distribution) -> list[str]:
+    return (dist.read_text("top_level.txt") or "").split()
+
+
+def _top_level_inferred(dist: importlib.metadata.Distribution) -> Iterable[str]:
+    """
+    Infer a distribution's top-level import names from the files it installed.
+    Equivalent to `_top_level_inferred_from_files`, but much faster for the common case
+    of a distribution with a RECORD file.
+
+    PERF: The general implementation goes through `Distribution.files`, which builds a
+    path object for every installed file and checks that each one exists on disk. With
+    hundreds of distributions that's tens of thousands of `stat` calls, all of which
+    land on agent startup. A name is inferred as soon as one of its recorded files is
+    found to exist, so we read paths directly from RECORD and stop checking a name's
+    files after the first hit. That's one `stat` per name in the common case. RECORD
+    can list files that aren't there, such as scripts that were installed to a
+    different location, so the existence check can't be skipped entirely.
+    """
+    record = dist.read_text("RECORD")
+    if not record:
+        # Not a standard dist-info distribution (e.g. egg-info).
+        return _top_level_inferred_from_files(dist)
+
+    inferred = set()
+    # Top-level path components that need no further checking, either because one of
+    # their files exists or because they can't produce an importable name.
+    settled = set()
+    for line in record.splitlines():
+        if line.startswith('"'):
+            # Quoted path, which may contain commas. This is very rare.
+            path = next(csv.reader([line]), [""])[0]
+        else:
+            path = line.partition(",")[0]
+        while path.startswith("./"):
+            path = path[2:]
+
+        top, is_nested, _ = path.partition("/")
+        if not top or top in settled:
+            continue
+
+        name = top if is_nested else inspect.getmodulename(top) or top
+        if "." in name:
+            settled.add(top)
+        elif _is_installed(dist, path):
+            settled.add(top)
+            inferred.add(name)
+
+    return list(inferred)
+
+
+def _top_level_inferred_from_files(dist: importlib.metadata.Distribution) -> list[str]:
+    """
+    Infer a distribution's top-level import names from `Distribution.files`.
+
+    This matches `importlib.metadata._top_level_inferred` from Python 3.13+. We don't
+    call the private stdlib function because Python 3.11 only considers `.py` files,
+    which misses packages made up of extension modules.
+    """
+    names = set()
+    for path in dist.files or []:
+        top, *rest = path.parts
+        name = top if rest else inspect.getmodulename(top) or top
+        if "." not in name:
+            names.add(name)
+    return list(names)
+
+
+def _is_installed(dist: importlib.metadata.Distribution, path: str) -> bool:
+    try:
+        return dist.locate_file(path).exists()
+    except OSError:
+        return False
 
 
 @functools.cache

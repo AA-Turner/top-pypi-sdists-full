@@ -61,6 +61,17 @@ def get_instruction_id() -> str:
     step = _current_step.get(None)
     return getattr(step, "instruction_id", "") or _current_instruction_id.get()
 
+# Failures a step swallowed (on_failure continue policies), counted for the whole process.
+# The Test Inbox email block compares it before and after its body: a read whose step
+# swallowed the error must not claim the email.
+_swallowed_failures: int = 0
+
+
+def swallowed_failures() -> int:
+    """How many step failures on_failure routing has swallowed so far."""
+    return _swallowed_failures
+
+
 # Module-level step counter — reset by run() at session start.
 _step_counter: int = 0
 
@@ -126,7 +137,7 @@ def step(
     instruction_id: Optional[str] = None,
 ) -> Any:
     """Wrap a logical test step with reporting, heal scope and failure routing."""
-    global _step_counter
+    global _step_counter, _swallowed_failures
     _step_counter += 1
 
     if on_failure is not None and on_failure not in _KNOWN_ON_FAILURE:
@@ -171,9 +182,11 @@ def step(
     # would make the suite unstoppable.
     if isinstance(error, Exception):
         if on_failure == FAIL_CONTINUE:
+            _swallowed_failures += 1
             mark_step_failed(description, error)
             return
         if on_failure == WARN_CONTINUE:
+            _swallowed_failures += 1
             _log.warning(
                 "step %r failed (on_failure=warn-continue): %s", description, error
             )

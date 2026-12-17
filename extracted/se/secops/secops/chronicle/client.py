@@ -358,6 +358,14 @@ from secops.chronicle.parser import (
     get_analysis_report as _get_analysis_report,
     trigger_github_checks as _trigger_github_checks,
 )
+from secops.chronicle.utils.url_utils import (
+    build_instance_id,
+    get_allowed_hosts,
+    get_domain_for_region,
+    validate_customer_id,
+    validate_project_id,
+    validate_region,
+)
 from secops.exceptions import SecOpsError
 from secops.chronicle.soar import SOARService
 
@@ -387,11 +395,12 @@ class BaseUrl(str):
     """
 
     def __new__(cls, version: APIVersion, region: str = "us"):
+        selected_version = APIVersion(version)
         domain = cls._get_domain(region)
-        return super().__new__(cls, f"https://{domain}/{version}")
+        return super().__new__(cls, f"https://{domain}/{selected_version}")
 
     def __init__(self, version: APIVersion, region: str = "us"):
-        self._default = version
+        self._default = APIVersion(version)
         self._region = region
 
     @staticmethod
@@ -404,13 +413,11 @@ class BaseUrl(str):
 
         Returns:
             str: Domain name for the region
+
+        Raises:
+            ValueError: If region is not a valid lowercase region identifier.
         """
-        if region == "dev":
-            return "autopush-chronicle.sandbox.googleapis.com"
-        elif region == "staging":
-            return "staging-chronicle.sandbox.googleapis.com"
-        else:
-            return f"{region}-chronicle.googleapis.com"
+        return get_domain_for_region(region)
 
     def __call__(
         self, version: APIVersion = None, allowed: list[APIVersion] = None
@@ -519,6 +526,10 @@ class ChronicleClient:
                 If set to false, retry will be disabled.
             default_api_version: Default API version to use for requests.
         """
+        validate_project_id(project_id)
+        validate_customer_id(customer_id)
+        validate_region(region)
+
         self.project_id = project_id
         self.customer_id = customer_id
         self.region = region
@@ -527,21 +538,11 @@ class ChronicleClient:
         self._cached_default_forwarder_id: str | None = None
         self.soar = SOARService(self)
 
-        # Format the instance ID to match the expected format
-        if region in ["dev", "staging"]:
-            # Dev and staging use 'us' as the location
-            self.instance_id = (
-                f"projects/{project_id}/locations/us/instances/{customer_id}"
-            )
-        else:
-            # Standard production regions use the normal format
-            self.instance_id = (
-                f"projects/{project_id}/locations/{region}/"
-                f"instances/{customer_id}"
-            )
+        self.instance_id = build_instance_id(project_id, region, customer_id)
 
         # Set up base URLs using BaseUrl for all regions
         self.base_url = BaseUrl(self.default_api_version, self.region)
+        self._allowed_hosts = frozenset(get_allowed_hosts(self.region))
 
         # Create a session with authentication
         if session:

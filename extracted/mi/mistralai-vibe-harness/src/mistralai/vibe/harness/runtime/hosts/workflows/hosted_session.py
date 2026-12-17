@@ -195,6 +195,13 @@ class WorkflowHostedSession:
             await settle_inbound()
         # Signals may buffer input while resource cleanup awaits. Snapshot last.
         runtime = self._runtime.state.without_model_input()
+        durability = self._sandbox.durability
+        if runtime.pending_session_commands and durability is not None:
+            # The next run answers them without counting them, and one buffered once the Runtime
+            # closed was never counted: count them, so the next idle period checkpoints their work.
+            durability.activity()
+        # A command settled while closing counts in the checkpoints' state: read it last.
+        sandbox = sandbox.model_copy(update={"checkpoints": self._sandbox.carried_checkpoints})
         return ContinuationState(runtime=runtime, sandbox=sandbox).model_copy(
             update=self._carried_fields
         )

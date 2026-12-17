@@ -16,6 +16,7 @@ from postgast.pg_query_pb2 import (
     OBJECT_FUNCTION,
     OBJECT_INDEX,
     OBJECT_MATVIEW,
+    OBJECT_POLICY,
     OBJECT_PROCEDURE,
     OBJECT_SCHEMA,
     OBJECT_SEQUENCE,
@@ -28,6 +29,7 @@ from postgast.pg_query_pb2 import (
     ColumnRef,
     CreateExtensionStmt,
     CreateFunctionStmt,
+    CreatePolicyStmt,
     CreateSchemaStmt,
     CreateSeqStmt,
     CreateStmt,
@@ -104,6 +106,34 @@ class ViewIdentity(typing.NamedTuple):
     name: str
 
 
+class MatviewIdentity(typing.NamedTuple):
+    """Identity parts of a ``CREATE MATERIALIZED VIEW`` statement.
+
+    Attributes:
+        schema: Schema name, or ``None`` for unqualified materialized views.
+        name: Materialized view name.
+    """
+
+    schema: str | None
+    name: str
+
+
+class PolicyIdentity(typing.NamedTuple):
+    """Identity parts of a ``CREATE POLICY`` statement.
+
+    A policy name is unique only on its table, so the identity holds the table too.
+
+    Attributes:
+        policy: Policy name.
+        schema: Schema of the table, or ``None`` when the statement does not qualify the table.
+        table: Table name.
+    """
+
+    policy: str
+    schema: str | None
+    table: str
+
+
 class IndexIdentity(typing.NamedTuple):
     """Identity parts of a ``CREATE INDEX`` statement.
 
@@ -175,6 +205,9 @@ def extract_tables(tree: Message) -> Generator[str, None, None]:
     schema-qualified, ``"table"`` otherwise).
 
     Results preserve encounter order and include duplicates. Use ``set()`` on the result to get unique table names.
+
+    A reference to a CTE is also a ``RangeVar``, so this helper yields CTE names too. Use ``summary`` to get only the
+    real tables, each with how the statement uses it.
 
     Args:
         tree: Any protobuf ``Message`` (``ParseResult``, ``SelectStmt``, etc.).
@@ -341,6 +374,54 @@ def extract_view_identity(tree: Message) -> ViewIdentity | None:
     """
     for node in find_nodes(tree, ViewStmt):
         return ViewIdentity(schema=node.view.schemaname or None, name=node.view.relname)
+    return None
+
+
+def extract_matview_identity(tree: Message) -> MatviewIdentity | None:
+    """Return the identity of the first ``CREATE MATERIALIZED VIEW`` statement in a parse tree.
+
+    The parser stores ``CREATE MATERIALIZED VIEW`` as a ``CreateTableAsStmt``. The helper reads only the statements
+    with the materialized view object type, so ``CREATE TABLE ... AS`` does not match.
+
+    Args:
+        tree: Any protobuf ``Message`` (``ParseResult``, ``CreateTableAsStmt``, etc.).
+
+    Returns:
+        A :class:`MatviewIdentity` or ``None`` if no matching node is found.
+
+    Example:
+        >>> from postgast import extract_matview_identity, parse
+        >>> sql = "CREATE MATERIALIZED VIEW reports.daily AS SELECT 1"
+        >>> extract_matview_identity(parse(sql))
+        MatviewIdentity(schema='reports', name='daily')
+    """
+    for node in find_nodes(tree, CreateTableAsStmt):
+        if node.objtype == OBJECT_MATVIEW:
+            return MatviewIdentity(schema=node.into.rel.schemaname or None, name=node.into.rel.relname)
+    return None
+
+
+def extract_policy_identity(tree: Message) -> PolicyIdentity | None:
+    """Return the identity of the first ``CREATE POLICY`` statement in a parse tree.
+
+    Args:
+        tree: Any protobuf ``Message`` (``ParseResult``, ``CreatePolicyStmt``, etc.).
+
+    Returns:
+        A :class:`PolicyIdentity` or ``None`` if no matching node is found.
+
+    Example:
+        >>> from postgast import extract_policy_identity, parse
+        >>> sql = "CREATE POLICY own_rows ON app.orders USING (owner = current_user)"
+        >>> extract_policy_identity(parse(sql))
+        PolicyIdentity(policy='own_rows', schema='app', table='orders')
+    """
+    for node in find_nodes(tree, CreatePolicyStmt):
+        return PolicyIdentity(
+            policy=node.policy_name,
+            schema=node.table.schemaname or None,
+            table=node.table.relname,
+        )
     return None
 
 
@@ -633,6 +714,19 @@ def _drop_trigger(stmt: CreateTrigStmt) -> DropStmt:
     return drop
 
 
+def _drop_policy(stmt: CreatePolicyStmt) -> DropStmt:
+    """Build a DropStmt for a CREATE POLICY."""
+    drop = DropStmt()
+    drop.remove_type = OBJECT_POLICY
+
+    lst = drop.objects.add().list
+    if stmt.table.schemaname:
+        lst.items.add().string.sval = stmt.table.schemaname
+    lst.items.add().string.sval = stmt.table.relname
+    lst.items.add().string.sval = stmt.policy_name
+    return drop
+
+
 def _drop_view(stmt: ViewStmt) -> DropStmt:
     """Build a DropStmt for a CREATE VIEW."""
     drop = DropStmt()
@@ -722,6 +816,7 @@ def to_drop(sql: str) -> str:
 
     - ``CREATE FUNCTION`` / ``CREATE PROCEDURE``
     - ``CREATE TRIGGER``
+    - ``CREATE POLICY``
     - ``CREATE VIEW``
     - ``CREATE TABLE``
     - ``CREATE INDEX``
@@ -765,6 +860,8 @@ def to_drop(sql: str) -> str:
         drop = _drop_function(node.create_function_stmt)
     elif which == "create_trig_stmt":
         drop = _drop_trigger(node.create_trig_stmt)
+    elif which == "create_policy_stmt":
+        drop = _drop_policy(node.create_policy_stmt)
     elif which == "view_stmt":
         drop = _drop_view(node.view_stmt)
     elif which == "create_stmt":
@@ -814,7 +911,7 @@ class StatementInfo(typing.NamedTuple):
     node_name: str
 
 
-# Mapping from protobuf oneof field name to (action, object_type).
+#: Mapping from protobuf oneof field name to (action, object_type).
 _STATEMENT_CLASSIFICATION: Final[Mapping[str, tuple[str, str | None]]] = {
     # DML
     "select_stmt": ("SELECT", None),
@@ -940,7 +1037,7 @@ _STATEMENT_CLASSIFICATION: Final[Mapping[str, tuple[str, str | None]]] = {
     "replica_identity_stmt": ("ALTER", "TABLE"),
 }
 
-# Mapping from DropStmt.remove_type to human-readable object type.
+#: Mapping from DropStmt.remove_type to human-readable object type.
 _DROP_OBJECT_TYPES: Final[Mapping[int, str]] = {
     OBJECT_TABLE: "TABLE",
     OBJECT_VIEW: "VIEW",

@@ -12,6 +12,7 @@ import json
 import sys
 from collections import Counter
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from contextlib import (
     AbstractAsyncContextManager,
     AbstractContextManager,
@@ -19,7 +20,7 @@ from contextlib import (
     nullcontext,
     suppress,
 )
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import timedelta
 from itertools import groupby
 from operator import itemgetter
@@ -86,8 +87,10 @@ from ..capabilities.execution import (
 )
 from ..capabilities.manager import (
     CapabilityManager,
+    CapabilityRefreshOutcome,
+    CapabilityRelistResult,
+    ListedSources,
     PreparedCapabilities,
-    RecoveredSources,
     requests_same_capabilities,
 )
 from ..capabilities.models import (
@@ -111,6 +114,7 @@ from ..capabilities.partial_results import ActionResultPublisher
 from ..capabilities.plugins.mcp import (
     McpSourceListing,
     known_mcp_listings,
+    unchanged_mcp_listings,
     without_mcp_tools_not_taking_objects,
 )
 from ..capabilities.plugins.mistral_connectors import (
@@ -150,12 +154,13 @@ from ..genai import (
     ToolOperationFinished,
 )
 from ..http import shown_origin
-from ..logging import error_stack, get_logger, session_log_ids
+from ..logging import error_stack, get_logger, session_log_ids, workflow_code_runs
 from ..observability import (
     COMMAND_REJECTION_CLASSIFICATION,
     ContextCompactionFinished,
     HarnessApiClassification,
     HarnessCommandApi,
+    HarnessHost,
     ObservabilitySink,
     SessionCommandFinished,
     TurnFinished,
@@ -173,6 +178,7 @@ from ..processes import (
     ProcessStateUpdate,
 )
 from ..task_ownership import wait_for_owned_task
+from ..telemetry_metrics_sink import hold_session
 from ..tools.processes import BackgroundProcessToolHandler
 from ..turn_failures import INTERNAL_ERROR_CODE, HarnessApiOutcome, report_unlisted_turn_failure
 from .actions.approvals import ApprovalActionExecutor
@@ -225,7 +231,11 @@ from .determinism import DeterminismSource
 from .events.completion import build_completion_delta_batch, restart_completion_events
 from .events.model_retries import build_model_retry_batch
 from .events.partial_results import build_tool_partial_result_batch
-from .events.production import SessionRelocation, build_turn_termination
+from .events.production import (
+    TOOL_CALL_CANCELLED_CODE,
+    SessionRelocation,
+    build_turn_termination,
+)
 from .events.publisher import SessionEventPublisher
 from .events.state import (
     CompletionEventState,
@@ -302,7 +312,11 @@ from .turns import (
     TurnInterrupted,
     TurnRunResult,
 )
-from .warning_log import log_command_refused, log_unended_turn_failure
+from .warning_log import (
+    LargeSessionLog,
+    log_command_refused,
+    log_unended_turn_failure,
+)
 
 if TYPE_CHECKING:
     # The sandbox package imports Session commands, so a runtime import would be a cycle.
@@ -541,6 +555,19 @@ class SessionRuntime(SessionCommandHandler):
         is_cancellation: Callable[[Exception], bool] | None = None,
     ) -> None:
         self._transaction = transaction
+        # Only the Workflows host opens a Runtime in Workflow code.
+        self._harness_host: HarnessHost = "workflow" if workflow_code_runs() else "local"
+        # Its reads close over the transaction, not the Runtime: a cycle back to the Runtime
+        # would keep a closed one alive until Python's next cyclic garbage collection.
+        self._large_session_log = LargeSessionLog(
+            session_id=transaction.committed_state.session_id,
+            harness_host=self._harness_host,
+            threshold_bytes=turn_policy.large_session_log_bytes,
+            message_count=lambda: transaction.inspection.message_count,
+            conversation_json=lambda: transaction.export_conversation_json(
+                ForkedContext(mode="forked", turns="all")
+            ),
+        )
         self._turn_times = turn_times
         # Exceptions the Host raises to cancel a Turn's driver; asyncio's own are not `Exception`.
         self._is_cancellation = is_cancellation or _never_a_cancellation
@@ -766,6 +793,7 @@ class SessionRuntime(SessionCommandHandler):
         is_cancellation: Callable[[Exception], bool] | None = None,
         keep_saved_agent: bool = False,
         known_connector_listing: MistralConnectorListing | None = None,
+        on_created_at: Callable[[int], None] | None = None,
     ) -> "SessionRuntime":
         """Create or restore a Session from private Host-owned preparation inputs.
 
@@ -882,6 +910,13 @@ class SessionRuntime(SessionCommandHandler):
                     restored_state.base_config, bash_timeout
                 )
                 restored_state.config = _with_bash_timeout(restored_state.config, bash_timeout)
+                # The command environment is the Host's current shell profile; a restored
+                # Session adopts an enabled profile while preserving the enabled-vs-disabled
+                # boundary.
+                restored_state.base_config = _with_command_environment_of(
+                    restored_state.base_config, config
+                )
+                restored_state.config = _with_command_environment_of(restored_state.config, config)
                 # Whether a message starts an idle child, or a child's input or process end wakes
                 # this idle agent, is the tree policy's choice; a restored Session adopts it, as
                 # Core does.
@@ -1144,6 +1179,8 @@ class SessionRuntime(SessionCommandHandler):
                     ].configuration,
                     start_new_actions=start_new_actions,
                 )
+            if on_created_at is not None and restored_state is None:
+                on_created_at(transaction.committed_state.event_producer.session_created_at)
             await runtime._after_state_commit(start_new_actions=start_new_actions)
         except BaseException as error:
             try:
@@ -1151,11 +1188,27 @@ class SessionRuntime(SessionCommandHandler):
             except BaseException as cleanup_error:
                 error.add_note(f"Runtime cleanup also failed: {cleanup_error!r}")
             raise
+        # Counted by the held-Session gauges until it closes or Python frees it.
+        hold_session(runtime, runtime._harness_host)
         return runtime
 
     @property
     def state(self) -> RuntimeSessionState:
         return self._transaction.build_state_snapshot()
+
+    @property
+    def held_state_bytes(self) -> int | None:
+        """The size of the committed Core checkpoint this Runtime holds, in characters of its
+        JSON: its UTF-8 size for ASCII text, up to 3 times less for CJK text. None once closed.
+
+        Core serializes the checkpoint at every commit, so reading its length adds no
+        serialization and does not grow with it. The metrics exporter reads it from its own
+        thread: the read takes one reference, so it never sees a commit half done.
+        """
+
+        if self._closed:
+            return None
+        return len(self._transaction.committed_state.core_checkpoint)
 
     @property
     def session_id(self) -> str:
@@ -1452,6 +1505,8 @@ class SessionRuntime(SessionCommandHandler):
             return None
 
         async def invoke(effective_arguments: dict[str, JsonValue]) -> CapabilityInvocationResult:
+            nonlocal invoked
+            invoked = True
             return await handler.invoke(
                 ProvidedToolInvocation(
                     action_id=action_id,
@@ -1471,6 +1526,27 @@ class SessionRuntime(SessionCommandHandler):
         self._sandbox_app_call_received()
         self._app_calls_in_flight[materialization.revision] += 1
         self._condition_waiter.notify_changed()
+        result: core_protocol.ToolResult | None = None
+        invoked = False
+        in_flight = True
+
+        def end_in_flight() -> None:
+            """Stop counting the call as in flight, once: when its entry is in the Session's
+            state, or when the call ends without one.
+
+            The commit's follow-up work then runs without the call, so it retires the call's Hook
+            callbacks and any capability revision only the call still held. The Session still
+            does not read as safely idle until that work is done: it holds the Session's input,
+            and the entry waits in the outbox until it is published.
+            """
+            nonlocal in_flight
+            if not in_flight:
+                return
+            in_flight = False
+            self._app_calls_in_flight[materialization.revision] -= 1
+            self._app_calls_in_flight += Counter()  # Drops the revisions no call holds now.
+            self._condition_waiter.notify_changed()
+
         try:
             result = await run_app_tool_call(
                 materialization,
@@ -1487,6 +1563,17 @@ class SessionRuntime(SessionCommandHandler):
                 session_inputs=self._transaction.committed_state.session_inputs,
                 time_unix_ms=self._determinism.time_unix_ms,
             )
+            # Written while the call still counts as in flight, so the Session is not safely idle
+            # until the call's entry is in its history.
+            await self._record_app_tool_call(
+                group_name,
+                tool_name,
+                call_id=call_id,
+                arguments=ran_with,
+                result=result,
+                on_written=end_in_flight,
+            )
+            return result
         except AppToolCallRefusedError as refusal:
             # The permission re-check in `admit` refused the arguments a `pre_tool_call` Hook
             # left. Those Hooks have run and the tool has not, so without the entry and this line
@@ -1514,20 +1601,48 @@ class SessionRuntime(SessionCommandHandler):
                             code="app_tool_call_refused", message=str(refusal), retryable=False
                         ),
                     ),
+                    on_written=end_in_flight,
                 )
             raise
+        except asyncio.CancelledError as cancelled:
+            # The caller went away before the call's entry was written. The entry is still
+            # written, as for a refused call: with the call's result when it had ended, else as a
+            # failure that says whether the tool may have run, and its side effects happened.
+            if in_flight:
+                if invoked:
+                    message = (
+                        f"The app's call of {group_name}.{tool_name} was cancelled before it "
+                        "ended: the tool may have run, and its result is not known."
+                    )
+                else:
+                    message = (
+                        f"The app's call of {group_name}.{tool_name} was cancelled before the "
+                        "tool ran."
+                    )
+                try:
+                    await self._record_app_tool_call(
+                        group_name,
+                        tool_name,
+                        call_id=call_id,
+                        arguments=ran_with,
+                        result=result
+                        if result is not None
+                        else core_protocol.ToolFailureResult(
+                            content=[core_protocol.TextContentBlock(text=message)],
+                            error=core_protocol.ProtocolError(
+                                code=TOOL_CALL_CANCELLED_CODE, message=message, retryable=False
+                            ),
+                        ),
+                        on_written=end_in_flight,
+                    )
+                except Exception as error:
+                    # The cancellation still ends the call, as `asyncio.timeout` and
+                    # `Task.cancelled()` expect; a Session that closed meanwhile keeps no entry.
+                    if not isinstance(error, AppToolCallNotRecordedError):
+                        cancelled.add_note(f"Recording the cancelled call also failed: {error!r}")
+            raise
         finally:
-            self._app_calls_in_flight[materialization.revision] -= 1
-            self._app_calls_in_flight += Counter()  # Drops the revisions no call holds now.
-            self._condition_waiter.notify_changed()
-        # The `finally` above dropped the in-flight count before this line writes the call's entry,
-        # so the Session looks idle for that span. That costs nothing: the drop restarts the idle
-        # clock, so a full idle period must pass before either limit fires, and this line runs in
-        # the Session, not in the sandbox.
-        await self._record_app_tool_call(
-            group_name, tool_name, call_id=call_id, arguments=ran_with, result=result
-        )
-        return result
+            end_in_flight()
 
     async def _record_app_tool_call(
         self,
@@ -1537,8 +1652,14 @@ class SessionRuntime(SessionCommandHandler):
         call_id: str,
         arguments: dict[str, JsonValue],
         result: core_protocol.ToolResult,
+        on_written: Callable[[], None] | None = None,
     ) -> None:
         """Write the `app_tool_call` history entry of one app's call, whatever ended it.
+
+        Calls `on_written` once the entry is in the Session's state, before the commit's follow-up
+        work. The record runs to its end even when the caller is cancelled, so the entry and its
+        publication are not cut in half; the cancellation is raised once it is done, and a
+        failure of the record meanwhile is noted on it.
 
         Raises `AppToolCallNotRecordedError` when the Session closed while the tool ran: the caller
         has earned a result that the history cannot keep. Each host answers that with its own
@@ -1547,19 +1668,29 @@ class SessionRuntime(SessionCommandHandler):
         carries its own retry verdict.
         """
 
-        async with self._input_lock:
-            try:
-                self._ensure_open()
-            except RuntimeError as closed:
-                raise AppToolCallNotRecordedError(str(closed)) from closed
-            await self._transaction.record_app_tool_call(
-                tool=f"{group_name}.{tool_name}",
-                call_id=call_id,
-                arguments=arguments,
-                result=result,
-                emitted_at=self._determinism.time_unix_ms(),
-            )
-            await self._after_state_commit(start_new_actions=False)
+        async def record() -> None:
+            async with self._input_lock:
+                try:
+                    self._ensure_open()
+                except RuntimeError as closed:
+                    raise AppToolCallNotRecordedError(str(closed)) from closed
+                await self._transaction.record_app_tool_call(
+                    tool=f"{group_name}.{tool_name}",
+                    call_id=call_id,
+                    arguments=arguments,
+                    result=result,
+                    emitted_at=self._determinism.time_unix_ms(),
+                )
+                if on_written is not None:
+                    on_written()
+                await self._after_state_commit(start_new_actions=False)
+
+        _, cancellation = await wait_for_owned_task(
+            asyncio.ensure_future(record()),
+            failure_note="Recording the app's tool call also failed",
+        )
+        if cancellation is not None:
+            raise cancellation
 
     def _check_app_tool_permission(
         self, group_name: str, tool_name: str, arguments: dict[str, JsonValue]
@@ -3512,6 +3643,7 @@ class SessionRuntime(SessionCommandHandler):
             cancelled = await self._transaction.rewind_context(
                 plan, emitted_at=self._determinism.time_unix_ms()
             )
+            self._large_session_log.forget()
             await self._after_state_commit(start_new_actions=True)
             await self._save_published_outbox()
         if cancelled:
@@ -3603,14 +3735,17 @@ class SessionRuntime(SessionCommandHandler):
         completion_config: CompletionConfig | None = None,
         compaction_route: CompactionRoute | None = None,
         only_from_revision: int | None = None,
+        skip_unchanged: bool = False,
         known_mcp_listings: Mapping[str, McpSourceListing] | None = None,
+        reuse_unchanged_mcp_listings: bool = False,
         known_connector_listing: MistralConnectorListing | None = None,
         relocation: SessionRelocation | None = None,
         on_install: Callable[[], None] | None = None,
         context_messages: Sequence[ContextMessage] = (),
         agents: AgentRuntimeBinding | None = None,
-    ) -> list[McpStdioSourceConfiguration]:
-        """Atomically install a prepared catalog; return the stdio sources it replaced.
+    ) -> "_CatalogRefresh":
+        """Atomically install a prepared catalog; return what it did and the stdio sources it
+        replaced.
 
         A `completion_config` that names another provider than the committed one (its type,
         endpoint or credential variable) is refused with `RefreshTurnActiveError` when a Turn
@@ -3629,9 +3764,16 @@ class SessionRuntime(SessionCommandHandler):
         call on the new catalog reads them.
 
         With `only_from_revision`, nothing is installed once another revision has
-        replaced that one: the configuration given was read from it. MCP sources in
-        `known_mcp_listings`, and the connectors when `known_connector_listing` is
-        given, are prepared from those listings instead of listed again.
+        replaced that one: the configuration given was read from it. With `skip_unchanged`,
+        nothing is installed when the install would change nothing: the prepared catalog and
+        base configuration equal the active ones, and no definition, route, completion
+        catalogue or warning, relocation, agents or context message comes with it. A new
+        revision would then only break the model's cached prompt. MCP sources in
+        `known_mcp_listings`, and the connectors when `known_connector_listing` is given, are
+        prepared from those listings instead of listed again. When `known_mcp_listings` is
+        omitted and `reuse_unchanged_mcp_listings` is set, healthy `http` and `stdio` MCP
+        sources whose `_listing_inputs_key` matches the active revision reuse their saved
+        listings instead of listing again; `host` and failed sources still list live.
 
         A new completion route switches with the catalog: Core first checks that
         the Session's context fits the new model's facts, and the executor moves
@@ -3659,7 +3801,16 @@ class SessionRuntime(SessionCommandHandler):
             base_config, self._transaction.committed_state.event_producer.id_epoch
         )
         keeps_definition = agent_definition is None
-        replaced: list[McpStdioSourceConfiguration] = []
+        changes_only_catalog = (
+            keeps_definition
+            and completion_config is None
+            and completion_catalogue is None
+            and not completion_warnings
+            and relocation is None
+            and agents is None
+            and not context_messages
+        )
+        refresh = _CatalogRefresh(outcome="superseded")
         try:
             async with self._refresh_lock:
                 self._ensure_open()
@@ -3672,7 +3823,7 @@ class SessionRuntime(SessionCommandHandler):
                     and only_from_revision
                     != self._transaction.committed_state.active_capability_revision
                 ):
-                    return replaced
+                    return refresh
                 state = self._transaction.committed_state
                 if keeps_definition:
                     # A refresh given no definition keeps the active one, which a reopen reads
@@ -3706,14 +3857,33 @@ class SessionRuntime(SessionCommandHandler):
                     or configuration.sandbox_access != previous.configuration.sandbox_access
                 ):
                     raise ValueError("refresh cannot change AgentConfig builtins or sandbox_access")
+                effective_known_mcp_listings = known_mcp_listings
+                if (
+                    effective_known_mcp_listings is None
+                    and reuse_unchanged_mcp_listings
+                    and previous is not None
+                ):
+                    effective_known_mcp_listings = unchanged_mcp_listings(
+                        previous, configuration.mcps
+                    )
                 candidate = await capability_manager.prepare(
                     configuration=configuration,
                     base_config=prepared_base_config,
                     revision=revision,
                     previous=previous,
-                    known_mcp_listings=known_mcp_listings,
+                    known_mcp_listings=effective_known_mcp_listings,
                     known_connector_listing=known_connector_listing,
                 )
+                if (
+                    skip_unchanged
+                    and changes_only_catalog
+                    and previous is not None
+                    and prepared_base_config == state.base_config
+                    and _same_catalog(candidate.materialization, previous)
+                ):
+                    await candidate.close()
+                    refresh = _CatalogRefresh(outcome="unchanged")
+                    return refresh
                 installed = False
                 try:
                     async with self._input_lock:
@@ -3774,11 +3944,16 @@ class SessionRuntime(SessionCommandHandler):
                     if not installed:
                         await candidate.close()
                     raise
-                replaced = _replaced_stdio_sources(previous, candidate.materialization)
+                refresh = _CatalogRefresh(
+                    outcome="installed",
+                    replaced_stdio_sources=_replaced_stdio_sources(
+                        previous, candidate.materialization
+                    ),
+                )
         finally:
             # The commit wake can run while refresh still prevents safe unloading.
             self._condition_waiter.notify_changed()
-        return replaced
+        return refresh
 
     def _build_child_controller(self, agents: AgentRuntimeBinding) -> ChildSessionController:
         return ChildSessionController(
@@ -4653,40 +4828,90 @@ class SessionRuntime(SessionCommandHandler):
         except Exception as error:  # noqa: BLE001
             self._log_failed_source_retry_error(error, turn_id=turn_id)
 
+    async def _relist_capability_sources(
+        self, source_ids: AbstractSet[str], *, connectors: bool = False
+    ) -> CapabilityRelistResult:
+        """List the MCP sources `source_ids` names again, and the connectors when `connectors`
+        is set, then install what they list now; return what happened to the catalog.
+
+        Every other source keeps the catalog it has. A source whose listing fails keeps what
+        the catalog holds for it, and the result's `failures` names it. Nothing is installed
+        when the sources list what the catalog holds, so the model's cached prompt stays, nor
+        when another refresh installed a catalog while they listed. During a Turn, the new
+        catalog takes effect at the Turn's next step, as the refresh tool's does; an Action
+        already dispatched keeps the revision it started on. Raises
+        `CapabilitySourceNotFoundError` when the Session has no source with one of the ids, or
+        no connectors.
+        """
+
+        self._ensure_open()
+        state = self._transaction.committed_state
+        active = state.capability_materializations.get(state.active_capability_revision)
+        if active is None:
+            raise RuntimeError("the Session has no capability catalog to list again")
+        relisted, failures = await self._capability_manager.list_sources_again(
+            active, source_ids, connectors=connectors
+        )
+        outcome = await self._install_listed_sources(active, relisted, start_new_actions=True)
+        if outcome == "superseded":
+            with suppress(Exception):
+                logger.info(
+                    "capability_relist_superseded",
+                    session_id=self._session_id_for_logs(),
+                    revision=active.revision,
+                )
+        return CapabilityRelistResult(outcome=outcome, failures=failures)
+
     async def _install_recovered_sources(
         self,
         active: SessionMaterialization,
-        recovered: RecoveredSources,
+        recovered: ListedSources,
         *,
         turn_id: str | None,
         start_new_actions: bool,
     ) -> None:
-        state = self._transaction.committed_state
         try:
-            replaced = await self._refresh_from_host(
-                active.configuration,
-                base_config=state.base_config,
-                capability_manager=self._capability_manager,
-                start_new_actions=start_new_actions,
-                only_from_revision=active.revision,
-                # The install lists nothing again: a source that hangs would stall it.
-                known_mcp_listings=known_mcp_listings(
-                    [
-                        snapshot
-                        for snapshot in active.source_snapshots
-                        if isinstance(snapshot, McpSourceSnapshot | FailedMcpSourceSnapshot)
-                    ],
-                    recovered.mcp,
-                    # A source the probe did not hear back from keeps the notice saying why.
-                    active.source_notices,
-                ),
-                known_connector_listing=_known_connector_listing(active, recovered.connectors),
+            await self._install_listed_sources(
+                active, recovered, start_new_actions=start_new_actions
             )
-            await self._stop_stdio_mcp_sources(replaced)
         except asyncio.CancelledError:
             raise
         except Exception as error:  # noqa: BLE001
             self._log_failed_source_retry_error(error, turn_id=turn_id)
+
+    async def _install_listed_sources(
+        self,
+        active: SessionMaterialization,
+        listed: ListedSources,
+        *,
+        start_new_actions: bool,
+    ) -> CapabilityRefreshOutcome:
+        """Install `active`'s catalog with the sources `listed` holds, as they listed now,
+        unless another revision replaced `active` meanwhile or nothing changed."""
+
+        state = self._transaction.committed_state
+        refresh = await self._refresh_from_host(
+            active.configuration,
+            base_config=state.base_config,
+            capability_manager=self._capability_manager,
+            start_new_actions=start_new_actions,
+            only_from_revision=active.revision,
+            skip_unchanged=True,
+            # The install lists nothing again: a source that hangs would stall it.
+            known_mcp_listings=known_mcp_listings(
+                [
+                    snapshot
+                    for snapshot in active.source_snapshots
+                    if isinstance(snapshot, McpSourceSnapshot | FailedMcpSourceSnapshot)
+                ],
+                listed.mcp,
+                # A source not heard back from keeps the notice saying why it failed.
+                active.source_notices,
+            ),
+            known_connector_listing=_known_connector_listing(active, listed.connectors),
+        )
+        await self._stop_stdio_mcp_sources(refresh.replaced_stdio_sources)
+        return refresh.outcome
 
     def _log_failed_source_retry_error(self, error: Exception, *, turn_id: str | None) -> None:
         with suppress(Exception):
@@ -4720,14 +4945,14 @@ class SessionRuntime(SessionCommandHandler):
         last_error: BaseException | None = None
         for _ in range(3):
             try:
-                replaced = await self._refresh_from_host(
+                refresh = await self._refresh_from_host(
                     configuration,
                     base_config=self._transaction.committed_state.base_config,
                     capability_manager=self._capability_manager,
                     start_new_actions=start_new_actions,
                 )
                 self._emit_refreshed_tool_finished(pending, staged.command)
-                await self._stop_stdio_mcp_sources(replaced)
+                await self._stop_stdio_mcp_sources(refresh.replaced_stdio_sources)
                 return
             except asyncio.CancelledError:
                 raise
@@ -4941,6 +5166,12 @@ class SessionRuntime(SessionCommandHandler):
         self,
         transitions: list[core_protocol.SessionTransition],
     ) -> None:
+        if any(
+            isinstance(observation, core_protocol.ContextCompactedObservation)
+            for transition in transitions
+            for observation in transition.observations
+        ):
+            self._large_session_log.forget()
         self._emit_agent_events(transitions)
         self._emit_turn_outcomes(transitions)
         self._emit_compaction_outcomes(transitions)
@@ -5003,6 +5234,7 @@ class SessionRuntime(SessionCommandHandler):
         if sink is None:
             return
         ended_turn_times = self._transaction.ended_turn_times
+        state_bytes = self.held_state_bytes
         for transition in transitions:
             for observation in transition.observations:
                 if not isinstance(
@@ -5012,6 +5244,7 @@ class SessionRuntime(SessionCommandHandler):
                     | core_protocol.TurnInterruptedObservation,
                 ):
                     continue
+                self._large_session_log.turn_ended(state_bytes)
                 times = ended_turn_times.get(observation.turn_id)
                 # A Turn started before its Session recorded start times has no known start.
                 if times is None:
@@ -5030,6 +5263,7 @@ class SessionRuntime(SessionCommandHandler):
                             else None
                         ),
                         time_split=self._take_time_split(observation.turn_id, outcome, times),
+                        state_bytes=state_bytes,
                     )
                 )
 
@@ -5065,6 +5299,8 @@ class SessionRuntime(SessionCommandHandler):
             )
         started_at_unix_ms = self._transaction.committed_state.turn_started_at_unix_ms.get(turn_id)
         self._turn_times.forget(turn_id)
+        state_bytes = self.held_state_bytes
+        self._large_session_log.turn_ended(state_bytes)
         if self._sink is None or started_at_unix_ms is None:
             return
         classification: HarnessApiClassification = (
@@ -5080,6 +5316,7 @@ class SessionRuntime(SessionCommandHandler):
                 duration_seconds=_elapsed_seconds(
                     started_at_unix_ms, self._determinism.time_unix_ms()
                 ),
+                state_bytes=state_bytes,
             )
         )
 
@@ -6053,6 +6290,22 @@ def _with_bash_timeout(
     return config.model_copy(update={"settings": settings})
 
 
+def _with_command_environment_of(
+    config: core_protocol.HarnessConfig, requested: core_protocol.HarnessConfig
+) -> core_protocol.HarnessConfig:
+    current = config.settings.tools.command_environment
+    wanted = requested.settings.tools.command_environment
+    if (
+        isinstance(current, core_protocol.DisabledCommandEnvironment)
+        or isinstance(wanted, core_protocol.DisabledCommandEnvironment)
+        or current == wanted
+    ):
+        return config
+    tools = config.settings.tools.model_copy(update={"command_environment": wanted})
+    settings = config.settings.model_copy(update={"tools": tools})
+    return config.model_copy(update={"settings": settings})
+
+
 def _journal_agent_types(
     state: RuntimeSessionState, requested: core_protocol.HarnessConfig
 ) -> list[core_protocol.AgentTypeDefinition]:
@@ -6561,6 +6814,21 @@ def _known_connector_listing(
     return None
 
 
+@dataclass(frozen=True, slots=True)
+class _CatalogRefresh:
+    """What `SessionRuntime._refresh_from_host` did, and the stdio sources whose processes
+    its caller stops once its own post-commit work is done."""
+
+    outcome: CapabilityRefreshOutcome
+    replaced_stdio_sources: list[McpStdioSourceConfiguration] = field(default_factory=list)
+
+
+def _same_catalog(candidate: SessionMaterialization, active: SessionMaterialization) -> bool:
+    """Whether `candidate` holds what `active` holds, apart from its revision number."""
+
+    return candidate.model_copy(update={"revision": active.revision}) == active
+
+
 def _replaced_stdio_sources(
     previous: SessionMaterialization | None, current: SessionMaterialization
 ) -> list[McpStdioSourceConfiguration]:
@@ -6593,7 +6861,7 @@ class _RecoveredListing(NamedTuple):
     """What a probe heard back from the failed sources of the catalog at `revision`."""
 
     revision: int
-    sources: RecoveredSources
+    sources: ListedSources
 
 
 class _FailedSourcesDecision(NamedTuple):

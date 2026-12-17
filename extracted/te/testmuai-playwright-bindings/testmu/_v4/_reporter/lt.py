@@ -88,6 +88,10 @@ class LTReporter:
         # so one step's reads cannot leak into the next step's payload.
         from testmu._v4._step_variables import pop_step_variables
         step_variables = pop_step_variables()
+        from testmu._v4._step_variables import pop_step_db_name
+        db_name = pop_step_db_name()
+        if db_name:
+            step_variables["db_name"] = db_name
         if step_variables:
             args["variables"] = step_variables
             _log.info("  [STEP %d] variables=%s", self._step_num, sorted(step_variables))

@@ -3,6 +3,15 @@
 isort:skip_file
 """
 
+from chalk._gen.chalk.graph.v1.bloom_filters_pb2 import (
+    BLOOM_FILTER_MODE_SERVING as BLOOM_FILTER_MODE_SERVING,
+    BLOOM_FILTER_MODE_SHADOW as BLOOM_FILTER_MODE_SHADOW,
+    BLOOM_FILTER_MODE_UNSPECIFIED as BLOOM_FILTER_MODE_UNSPECIFIED,
+    BLOOM_FILTER_MODE_WRITE_ONLY as BLOOM_FILTER_MODE_WRITE_ONLY,
+    BloomFilterConfig as BloomFilterConfig,
+    BloomFilterMode as BloomFilterMode,
+    BloomFilterTarget as BloomFilterTarget,
+)
 from chalk._gen.chalk.graph.v1.source_file_reference_pb2 import (
     SourceFileReference as SourceFileReference,
 )

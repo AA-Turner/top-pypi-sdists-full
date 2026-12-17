@@ -22,12 +22,18 @@
 import os
 
 from importlib.util import spec_from_file_location, module_from_spec
+from textwrap import dedent
+
 
 from . import logger
 
 
-__all__ = ['CodesignPlugin', 'MultiPythonPlugin', 'PlatformTagPlugin',
-           'PycPlugin', 'DarwinUniversalPlugin']
+__all__ = [
+    'CodesignPlugin', 'MultiPythonPlugin', 'PlatformTagPlugin',
+    'PycPlugin', 'DarwinUniversalPlugin',
+    # Pyarmor 9 plugins
+    'ExtensionPlugin', 'BootPlugin', 'MiniPlugin',
+]
 
 
 class Plugin(object):
@@ -290,3 +296,230 @@ class DarwinUniversalPlugin:
 
             # Clean old files
             [rmtree(os.path.join(rtpath, x)) for x in plats]
+
+
+class Plugin9(Plugin):
+    """Plugin prototype for Pyarmor v9."""
+
+    installed_plugins = {}
+    plugin_names = 'mix_const', 'post_script', 'post_build'
+
+    @staticmethod
+    def install(ctx, env):
+        ctx.Plugin9 = Plugin9
+
+        plugins = {x: [] for x in Plugin9.plugin_names}
+        namelist = env['project'].get('plugins', [])
+
+        for name in namelist:
+            if name in __all__:
+                cls = globals().get(name)
+                Plugin9._install_plugin(plugins, cls, name)
+                continue
+
+            if name.endswith('.py'):
+                path = name
+                if os.path.exists(path):
+                    logger.debug('plugin script "%s"', path)
+                    Plugin9._import_plugins(plugins, path)
+                    continue
+
+            logger.warning(f'no plugin "{name}" found')
+
+        Plugin9.installed_plugins.update(plugins)
+        if not Plugin9.installed_plugins['mix_const']:
+            Plugin9.install_biltin_mix_str(env)
+
+    @staticmethod
+    def _import_plugins(plugins, path):
+        pkg = 'pyarmor.cli.plugins'
+        name = os.path.basename(path)[:-3]
+        spec = spec_from_file_location(f'{pkg}.{name}', path)
+        module = module_from_spec(spec)
+        spec.loader.exec_module(module)
+
+        allnames = getattr(module, '__all__', [])
+        logger.debug('import plugins: %s', ' '.join(allnames))
+        for cls in [getattr(module, x, None) for x in allnames]:
+            Plugin9._install_plugin(plugins, cls, name)
+
+    @staticmethod
+    def _install_plugin(plugins, cls, name):
+        logger.debug('find plugin: %s', name)
+        for x in Plugin9.plugin_names:
+            if hasattr(cls, x):
+                logger.debug('install %s plugin: %s', x, name)
+                plugins[x].append(getattr(cls, x))
+
+    @staticmethod
+    def check_script_rev(code):
+        lines = code.splitlines()
+        prev = None
+        marker = 'from pyarmor.mini.pyarmor_mini'
+        for line in lines:
+            if line.startswith(marker):
+                if prev:
+                    rev = prev.rsplit(None, 1)[-1]
+                    if rev and len(rev.split('.')) == 2:
+                        return rev
+            prev = line
+
+    @staticmethod
+    def install_biltin_mix_str(env):
+        opt = env['project'].get('mix_str')
+        if opt is None or opt == '0':
+            Plugin9.mix_const = False
+            return
+
+        value = [int(x) for x in opt.split()]
+        if len(value) == 1:
+            n = value[0]
+
+            def mix_const(s):
+                return isinstance(s, str) and len(s) > n
+
+        else:
+            n1, n2 = value[:2]
+
+            def mix_const(s):
+                return isinstance(s, str) and n1 < len(s) < n2
+
+        Plugin9.mix_const = mix_const
+
+    @staticmethod
+    def mix_const(value):
+        """Filter string constant to be mixed.
+
+        Builder calls this plugin when handling ast.Constant
+
+        If this plugin return True, the builder will reform ast.Constant
+
+        Otherwise no touch it.
+
+        Args:
+            value (str): value of ast.Constant
+
+        Returns:
+            bool: True if this value need to be mixed
+        """
+        for plugin in Plugin9.installed_plugins['mix_const']:
+            logger.debug('call plugin %s', plugin.__qualname__)
+            if plugin(value):
+                return True
+
+    @staticmethod
+    def post_script(path, code, **kwargs):
+        """Patch final code.
+
+        After obfuscated code is generated, pass it to this plugin
+
+        And write return value of this plugin to output file
+
+        It could be used to patch final code if necessary
+
+        Args:
+            path (str): full path of obfuscated script
+            code (str): obfuscated script code
+
+        Return:
+            str: patched code
+        """
+        for plugin in Plugin9.installed_plugins['post_script']:
+            logger.debug('call plugin %s', plugin.__qualname__)
+            code = plugin(path, code, **kwargs)
+        return code
+
+    @staticmethod
+    def post_build(ctx, output):
+        for plugin in Plugin9.installed_plugins['post_build']:
+            logger.debug('call plugin %s', plugin.__qualname__)
+            plugin(ctx, output=output)
+
+
+class LockPlugin:
+    """Pyarmor v9 lock plugin."""
+
+    @staticmethod
+    def post_script(path, code, **kwargs):
+        """Patch code with extension `pyarmor_lock`.
+
+        For example:
+
+        from pyarmor.mini.pyarmor_mini import __pyarmor__
+        from pyarmor_lock import unlock
+        __pyarmor__(__name__, unlock(data))
+        """
+        from pyarmor_lock import lock
+        return lock(code)
+
+
+class BootPlugin:
+    """Install bootstrap code for obfuscated scripts."""
+
+    @staticmethod
+    def post_script(path, code, **kwargs):
+        miniver = Plugin9.check_script_rev(code)
+        logger.debug('BoostrapPlugin got miniver: %s', miniver)
+        if not miniver:
+            logger.debug('BoostrapPlugin ignore "%s"', path)
+            return code
+
+        lines = code.splitlines()
+        for n, line in enumerate(lines):
+            if line.startswith('from pyarmor.mini.pyarmor_mini'):
+                break
+        lines[n:n+1] = [dedent("""\
+        # Patched by BootPlugin:
+        try:
+            from pyarmor.mini.pyarmor_mini import __pyarmor__
+        except ModuleNotFoundError:
+            import pip
+            pip.main(['install', 'pyarmor.mini~=%s'])
+            from pyarmor.mini.pyarmor_mini import __pyarmor__
+        # Patched end""") % miniver]
+        logger.debug('BoostrapPlugin patch "%s" OK', path)
+        return '\n'.join(lines)
+
+
+class ExtensionPlugin:
+    """Pyarmor v9 build script to extension."""
+
+    obf_scripts = []
+
+    def post_script(path, code, **kwargs):
+        ExtensionPlugin.obf_scripts.append(path)
+        return code
+
+    @staticmethod
+    def post_build(ctx, **kwargs):
+        """Call pyarmor.cli.buildext to build extensions."""
+        from pyarmor.cli import buildext
+        buildext.logger = logger
+
+        output = kwargs.get('output')
+        if not output:
+            logger.warning('ExtensionPlugin no find output')
+            return
+
+        for path in ExtensionPlugin.obf_scripts:
+            if not path.endswith('.py'):
+                continue
+            buildext.build_extension(path)
+
+
+class MiniPlugin:
+
+    @staticmethod
+    def post_script(path, code, **kwargs):
+        return code.replace(
+            'from pyarmor.mini.pyarmor_mini import __pyarmor__',
+            'from pyarmor_mini import __pyarmor__'
+        )
+
+    @staticmethod
+    def post_build(ctx, **kwargs):
+        """Copy extension pyarmor_mini to output."""
+        from shutil import copyfile
+        output = kwargs.get('output')
+        from pyarmor.mini import pyarmor_mini
+        copyfile(pyarmor_mini.__path__, output)

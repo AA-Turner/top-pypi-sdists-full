@@ -36,7 +36,7 @@ Async REST API access:
 # Must stay the first import: it records when SDK import began.
 from render import _startup
 
-__version__ = "1.15.0"
+__version__ = "1.16.0"
 
 # Render/RenderAsync are lazy-loaded so the workflow worker path stays fast.
 from typing import TYPE_CHECKING
@@ -104,8 +104,5 @@ def __dir__() -> list[str]:
 # Direct client access available via:
 #   render.client  # Access from existing Render instance
 #   from render.client import Client  # Or import directly
-#
-# Raw API access available via:
-#   from render.public_api import AuthenticatedClient
 
 _startup.mark_import_finished()

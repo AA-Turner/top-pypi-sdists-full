@@ -195,10 +195,11 @@ class TestLigrec(PlotTester, metaclass=PlotTesterMeta):
         pl.ligrec(ligrec_result, dendrogram="both")
 
     def test_plot_swap_axes(self, ligrec_result: Mapping[str, pd.DataFrame]):
-        pl.ligrec(ligrec_result, swap_axes=True)
+        # Automatic width depends on font metrics. Match the baseline canvas at 40 dpi.
+        pl.ligrec(ligrec_result, swap_axes=True, figsize=(5.125, 9.75))
 
     def test_plot_swap_axes_dedrogram(self, ligrec_result: Mapping[str, pd.DataFrame]):
-        pl.ligrec(ligrec_result, swap_axes=True, dendrogram="interacting_molecules")
+        pl.ligrec(ligrec_result, swap_axes=True, dendrogram="interacting_molecules", figsize=(5.125, 11.35))
 
     def test_plot_alpha(self, ligrec_result: Mapping[str, pd.DataFrame]):
         pl.ligrec(ligrec_result, alpha=1)
@@ -226,6 +227,14 @@ def dotplot_adata(adata: AnnData) -> AnnData:
     gr.spatial_neighbors_grid(adata)
     gr.nhood_enrichment(adata, cluster_key=C_KEY, normalization="conditional", n_perms=20, rng=0)
     return adata
+
+
+def test_co_occurrence_unused_category(adata: AnnData):
+    cats = adata.obs[C_KEY].cat.categories
+    adata.obs[C_KEY] = adata.obs[C_KEY].cat.add_categories("unused").cat.reorder_categories(["unused", *cats])
+    gr.co_occurrence(adata, cluster_key=C_KEY)
+    pl.co_occurrence(adata, cluster_key=C_KEY, clusters=[cats[-1]])
+    plt.close("all")
 
 
 def test_dotplot_dpi_reaches_the_saved_file(dotplot_adata: AnnData, tmp_path):

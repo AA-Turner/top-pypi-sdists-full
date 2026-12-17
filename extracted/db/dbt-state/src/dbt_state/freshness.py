@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 import typing as t
+from functools import cached_property
 
 from dbt.adapters.base.relation import BaseRelation
 from dbt.clients.jinja import get_rendered
 from dbt.config.runtime import RuntimeConfig
 from dbt.context.providers import RuntimeProvider
 from dbt.contracts.graph.manifest import Manifest, SourceDefinition
-from dbt.contracts.graph.nodes import ModelNode
 from sqlglot import exp
 
 from dbt_state import events
@@ -130,38 +130,26 @@ class Freshness:
             )
         return last_modified_epoch
 
-    def resolve_dbt_source_freshness_overrides(
-        self, node: ModelNode | SourceDefinition
-    ) -> t.Dict[str, t.Callable[[], int]]:
+    @cached_property
+    def source_freshness_overrides(self) -> t.Dict[str, t.Callable[[], int]]:
         """Users can configure source freshness in their project by adding a `freshness:` block to the source
         definitions. They can either specify a timestamp column to use or a custom query to run.
 
         In normal dbt, these only get invoked if the user runs `dbt source freshness`.
         However in run-cache we want to treat this logic as an override to our default method of determining source freshness.
 
-        So, given a model node, this function packages up any freshness overrides on its sources into functions that,
-        when executed, return a run-cache compatible last_modified_epoch.
+        This covers every source in the project, not just the direct sources of one node, so that an override
+        still applies when its source is only reached through views. It is built once per run.
 
         Docs: https://docs.getdbt.com/reference/resource-properties/freshness?version=1.12
-
-        params:
-            node: a ModelNode that may or may not have {{ source() }} blocks in it
 
         returns:
             A dict of source fqn -> function to call that will run dbt freshness and return a run-cache compatible last_modified_epoch.
             Only sources with freshness overrides specified in user config are returned.
+            The fqns are normalized, like the tables found by a view traversal.
         """
-
-        if isinstance(node, ModelNode):
-            _, source_ids = self._node_resolution.resolve_deps(node)
-            source_definitions = list(
-                filter(None, [self._manifest.sources.get(source_id) for source_id in source_ids])
-            )
-        else:
-            source_definitions = [node]
-
         overrides = {}
-        for defn in source_definitions:
+        for defn in self._manifest.sources.values():
             if hasattr(defn, "loaded_at_query"):
                 # loaded_at_query doesnt exist until dbt 1.10 and takes precedence over loaded_at_field
                 if defn.loaded_at_query is None and defn.loaded_at_field is None:
@@ -225,7 +213,14 @@ class Freshness:
 
                 return user_last_modified_epoch
 
-            source_fqn = self._node_resolution.sql(self._node_resolution.node_to_table(defn))
-            overrides[source_fqn] = _run_freshness
+            table = self._node_resolution.node_to_table(defn)
+            overrides[self._node_resolution.sql(self._adapter_ext._to_fqn(table))] = _run_freshness  # noqa: SLF001
 
         return overrides
+
+    def source_freshness_overrides_for(
+        self, fqns: t.Iterable[str]
+    ) -> t.Dict[str, t.Callable[[], int]]:
+        """The freshness overrides of the given tables, for those that have one."""
+        overrides = self.source_freshness_overrides
+        return {fqn: overrides[fqn] for fqn in fqns if fqn in overrides}

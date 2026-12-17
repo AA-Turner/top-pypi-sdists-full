@@ -21,7 +21,7 @@ class EmailMarketingColdReply:
     """
     Attributes:
         id (UUID):
-        mailbox_id (UUID):
+        mailbox_id (None | UUID): The mailbox the reply reached; null on a live-chat reply (it reached no mailbox).
         kind (EmailMarketingColdReplyKind):
         from_email (str):
         received_at (datetime.datetime):
@@ -43,7 +43,7 @@ class EmailMarketingColdReply:
     """
 
     id: UUID
-    mailbox_id: UUID
+    mailbox_id: None | UUID
     kind: EmailMarketingColdReplyKind
     from_email: str
     received_at: datetime.datetime
@@ -63,7 +63,11 @@ class EmailMarketingColdReply:
     def to_dict(self) -> dict[str, Any]:
         id = str(self.id)
 
-        mailbox_id = str(self.mailbox_id)
+        mailbox_id: None | str
+        if isinstance(self.mailbox_id, UUID):
+            mailbox_id = str(self.mailbox_id)
+        else:
+            mailbox_id = self.mailbox_id
 
         kind = self.kind.value
 
@@ -145,7 +149,20 @@ class EmailMarketingColdReply:
         d = dict(src_dict)
         id = UUID(d.pop("id"))
 
-        mailbox_id = UUID(d.pop("mailbox_id"))
+        def _parse_mailbox_id(data: object) -> None | UUID:
+            if data is None:
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                mailbox_id_type_0 = UUID(data)
+
+                return mailbox_id_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | UUID, data)
+
+        mailbox_id = _parse_mailbox_id(d.pop("mailbox_id"))
 
         kind = EmailMarketingColdReplyKind(d.pop("kind"))
 

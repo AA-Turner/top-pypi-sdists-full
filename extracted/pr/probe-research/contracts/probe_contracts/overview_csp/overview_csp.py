@@ -13,5 +13,5 @@ ALLOWLIST_PATH = Path(__file__).with_name("allowlist.json")
 
 
 def load_allowlist() -> dict[str, list[str]]:
-    """The raw allowlist: `script_src`, `style_src`, `font_src` host lists."""
+    """The raw allowlist: `script_src`, `style_src`, `font_src` host lists and `media_src` schemes."""
     return json.loads(ALLOWLIST_PATH.read_text(encoding="utf-8"))

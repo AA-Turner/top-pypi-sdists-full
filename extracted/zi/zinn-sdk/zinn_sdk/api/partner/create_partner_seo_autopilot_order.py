@@ -10,6 +10,7 @@ from ...client import AuthenticatedClient, Client
 from ...models.error import Error
 from ...models.partner_seo_autopilot_order import PartnerSeoAutopilotOrder
 from ...models.partner_seo_autopilot_order_create import PartnerSeoAutopilotOrderCreate
+from ...models.partner_seo_autopilot_order_preview import PartnerSeoAutopilotOrderPreview
 from ...types import UNSET, Response, Unset
 
 
@@ -40,9 +41,25 @@ def _get_kwargs(
 
 def _parse_response(
     *, client: AuthenticatedClient | Client, response: httpx.Response
-) -> Error | PartnerSeoAutopilotOrder | None:
+) -> Error | PartnerSeoAutopilotOrder | PartnerSeoAutopilotOrder | PartnerSeoAutopilotOrderPreview | None:
     if response.status_code == 200:
-        response_200 = PartnerSeoAutopilotOrder.from_dict(response.json())
+
+        def _parse_response_200(data: object) -> PartnerSeoAutopilotOrder | PartnerSeoAutopilotOrderPreview:
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                response_200_type_0 = PartnerSeoAutopilotOrder.from_dict(data)
+
+                return response_200_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            if not isinstance(data, dict):
+                raise TypeError()
+            response_200_type_1 = PartnerSeoAutopilotOrderPreview.from_dict(data)
+
+            return response_200_type_1
+
+        response_200 = _parse_response_200(response.json())
 
         return response_200
 
@@ -89,7 +106,7 @@ def _parse_response(
 
 def _build_response(
     *, client: AuthenticatedClient | Client, response: httpx.Response
-) -> Response[Error | PartnerSeoAutopilotOrder]:
+) -> Response[Error | PartnerSeoAutopilotOrder | PartnerSeoAutopilotOrder | PartnerSeoAutopilotOrderPreview]:
     return Response(
         status_code=HTTPStatus(response.status_code),
         content=response.content,
@@ -104,7 +121,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: PartnerSeoAutopilotOrderCreate,
     idempotency_key: UUID | Unset = UNSET,
-) -> Response[Error | PartnerSeoAutopilotOrder]:
+) -> Response[Error | PartnerSeoAutopilotOrder | PartnerSeoAutopilotOrder | PartnerSeoAutopilotOrderPreview]:
     """Place an SEO add-on order you sold as merchant of record, settled on your statement.
 
      For a partner that SELLS our SEO add-ons (link placements, paid site audit) to its own customer as
@@ -123,6 +140,23 @@ def sync_detailed(
     is refused too. Status changes are published on `/v1/partner/events` as `seo_order.<status>`, one
     event per status (served from 2026-12-14). Requires `partner.seo_autopilot`.
 
+    **AI site fixes** (`seo_fix_pack_small`, `seo_fix_pack_full`, `ai_site_speedup`, (g)): our AI
+    changes the files of a site WE host, so the order needs `consent_site_changes: true` (the buyer
+    ticked "Let our AI change my site's files (we back up every file first and undo any change that
+    breaks the site)"); the optional `consent_text_version` and `consent_at` are stored with the order
+    as its audit record. The site is `target.url`'s host when given (it must be on `brand.website`),
+    else `brand.website`'s, and it must be a site in this customer's account with us. Their own
+    refusals: `consent_required`, `consent_field_invalid`, `site_not_connected` (no site on that host in
+    this customer's account with us), `site_not_active` (suspended, restricted or still being built),
+    `site_not_supported` (its hosting cannot take AI fixes). They are open to every customer while the
+    `ZINN_PARTNER_SITE_FIX_OPEN` switch is on (on since 2026-12-16); when it is off they answer
+    `offer_not_sold_here` to every customer but a TEST customer (whose orders are never fulfilled nor
+    billed).
+
+    **`validate_only: true`** runs every check (no `Idempotency-Key` needed) and answers `200` with what
+    would be placed (`PartnerSeoAutopilotOrderPreview`): nothing is placed, nothing reaches your
+    statement.
+
     Args:
         external_id (str):
         idempotency_key (UUID | Unset):
@@ -133,7 +167,7 @@ def sync_detailed(
         httpx.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Response[Error | PartnerSeoAutopilotOrder]
+        Response[Error | PartnerSeoAutopilotOrder | PartnerSeoAutopilotOrder | PartnerSeoAutopilotOrderPreview]
     """
 
     kwargs = _get_kwargs(
@@ -155,7 +189,7 @@ def sync(
     client: AuthenticatedClient | Client,
     body: PartnerSeoAutopilotOrderCreate,
     idempotency_key: UUID | Unset = UNSET,
-) -> Error | PartnerSeoAutopilotOrder | None:
+) -> Error | PartnerSeoAutopilotOrder | PartnerSeoAutopilotOrder | PartnerSeoAutopilotOrderPreview | None:
     """Place an SEO add-on order you sold as merchant of record, settled on your statement.
 
      For a partner that SELLS our SEO add-ons (link placements, paid site audit) to its own customer as
@@ -174,6 +208,23 @@ def sync(
     is refused too. Status changes are published on `/v1/partner/events` as `seo_order.<status>`, one
     event per status (served from 2026-12-14). Requires `partner.seo_autopilot`.
 
+    **AI site fixes** (`seo_fix_pack_small`, `seo_fix_pack_full`, `ai_site_speedup`, (g)): our AI
+    changes the files of a site WE host, so the order needs `consent_site_changes: true` (the buyer
+    ticked "Let our AI change my site's files (we back up every file first and undo any change that
+    breaks the site)"); the optional `consent_text_version` and `consent_at` are stored with the order
+    as its audit record. The site is `target.url`'s host when given (it must be on `brand.website`),
+    else `brand.website`'s, and it must be a site in this customer's account with us. Their own
+    refusals: `consent_required`, `consent_field_invalid`, `site_not_connected` (no site on that host in
+    this customer's account with us), `site_not_active` (suspended, restricted or still being built),
+    `site_not_supported` (its hosting cannot take AI fixes). They are open to every customer while the
+    `ZINN_PARTNER_SITE_FIX_OPEN` switch is on (on since 2026-12-16); when it is off they answer
+    `offer_not_sold_here` to every customer but a TEST customer (whose orders are never fulfilled nor
+    billed).
+
+    **`validate_only: true`** runs every check (no `Idempotency-Key` needed) and answers `200` with what
+    would be placed (`PartnerSeoAutopilotOrderPreview`): nothing is placed, nothing reaches your
+    statement.
+
     Args:
         external_id (str):
         idempotency_key (UUID | Unset):
@@ -184,7 +235,7 @@ def sync(
         httpx.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Error | PartnerSeoAutopilotOrder
+        Error | PartnerSeoAutopilotOrder | PartnerSeoAutopilotOrder | PartnerSeoAutopilotOrderPreview
     """
 
     return sync_detailed(
@@ -201,7 +252,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: PartnerSeoAutopilotOrderCreate,
     idempotency_key: UUID | Unset = UNSET,
-) -> Response[Error | PartnerSeoAutopilotOrder]:
+) -> Response[Error | PartnerSeoAutopilotOrder | PartnerSeoAutopilotOrder | PartnerSeoAutopilotOrderPreview]:
     """Place an SEO add-on order you sold as merchant of record, settled on your statement.
 
      For a partner that SELLS our SEO add-ons (link placements, paid site audit) to its own customer as
@@ -220,6 +271,23 @@ async def asyncio_detailed(
     is refused too. Status changes are published on `/v1/partner/events` as `seo_order.<status>`, one
     event per status (served from 2026-12-14). Requires `partner.seo_autopilot`.
 
+    **AI site fixes** (`seo_fix_pack_small`, `seo_fix_pack_full`, `ai_site_speedup`, (g)): our AI
+    changes the files of a site WE host, so the order needs `consent_site_changes: true` (the buyer
+    ticked "Let our AI change my site's files (we back up every file first and undo any change that
+    breaks the site)"); the optional `consent_text_version` and `consent_at` are stored with the order
+    as its audit record. The site is `target.url`'s host when given (it must be on `brand.website`),
+    else `brand.website`'s, and it must be a site in this customer's account with us. Their own
+    refusals: `consent_required`, `consent_field_invalid`, `site_not_connected` (no site on that host in
+    this customer's account with us), `site_not_active` (suspended, restricted or still being built),
+    `site_not_supported` (its hosting cannot take AI fixes). They are open to every customer while the
+    `ZINN_PARTNER_SITE_FIX_OPEN` switch is on (on since 2026-12-16); when it is off they answer
+    `offer_not_sold_here` to every customer but a TEST customer (whose orders are never fulfilled nor
+    billed).
+
+    **`validate_only: true`** runs every check (no `Idempotency-Key` needed) and answers `200` with what
+    would be placed (`PartnerSeoAutopilotOrderPreview`): nothing is placed, nothing reaches your
+    statement.
+
     Args:
         external_id (str):
         idempotency_key (UUID | Unset):
@@ -230,7 +298,7 @@ async def asyncio_detailed(
         httpx.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Response[Error | PartnerSeoAutopilotOrder]
+        Response[Error | PartnerSeoAutopilotOrder | PartnerSeoAutopilotOrder | PartnerSeoAutopilotOrderPreview]
     """
 
     kwargs = _get_kwargs(
@@ -250,7 +318,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: PartnerSeoAutopilotOrderCreate,
     idempotency_key: UUID | Unset = UNSET,
-) -> Error | PartnerSeoAutopilotOrder | None:
+) -> Error | PartnerSeoAutopilotOrder | PartnerSeoAutopilotOrder | PartnerSeoAutopilotOrderPreview | None:
     """Place an SEO add-on order you sold as merchant of record, settled on your statement.
 
      For a partner that SELLS our SEO add-ons (link placements, paid site audit) to its own customer as
@@ -269,6 +337,23 @@ async def asyncio(
     is refused too. Status changes are published on `/v1/partner/events` as `seo_order.<status>`, one
     event per status (served from 2026-12-14). Requires `partner.seo_autopilot`.
 
+    **AI site fixes** (`seo_fix_pack_small`, `seo_fix_pack_full`, `ai_site_speedup`, (g)): our AI
+    changes the files of a site WE host, so the order needs `consent_site_changes: true` (the buyer
+    ticked "Let our AI change my site's files (we back up every file first and undo any change that
+    breaks the site)"); the optional `consent_text_version` and `consent_at` are stored with the order
+    as its audit record. The site is `target.url`'s host when given (it must be on `brand.website`),
+    else `brand.website`'s, and it must be a site in this customer's account with us. Their own
+    refusals: `consent_required`, `consent_field_invalid`, `site_not_connected` (no site on that host in
+    this customer's account with us), `site_not_active` (suspended, restricted or still being built),
+    `site_not_supported` (its hosting cannot take AI fixes). They are open to every customer while the
+    `ZINN_PARTNER_SITE_FIX_OPEN` switch is on (on since 2026-12-16); when it is off they answer
+    `offer_not_sold_here` to every customer but a TEST customer (whose orders are never fulfilled nor
+    billed).
+
+    **`validate_only: true`** runs every check (no `Idempotency-Key` needed) and answers `200` with what
+    would be placed (`PartnerSeoAutopilotOrderPreview`): nothing is placed, nothing reaches your
+    statement.
+
     Args:
         external_id (str):
         idempotency_key (UUID | Unset):
@@ -279,7 +364,7 @@ async def asyncio(
         httpx.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Error | PartnerSeoAutopilotOrder
+        Error | PartnerSeoAutopilotOrder | PartnerSeoAutopilotOrder | PartnerSeoAutopilotOrderPreview
     """
 
     return (

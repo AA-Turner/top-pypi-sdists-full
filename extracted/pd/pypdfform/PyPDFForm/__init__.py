@@ -16,10 +16,11 @@ PyPDFForm aims to make PDF form automation straightforward whether it is used
 from Python code or from the command line.
 """
 
-__version__ = "7.1.0"
+__version__ = "7.2.0"
 
 from .lib.annotations import Annotations
 from .lib.assets.blank import BlankPage
+from .lib.cache import CacheControl
 from .lib.errors import (
     InvalidInputError,
     InvalidOperationError,
@@ -35,6 +36,7 @@ from .lib.wrapper import PdfArray, PdfWrapper
 __all__ = [
     "PdfWrapper",
     "PdfArray",
+    "CacheControl",
     "Annotations",
     "Fields",
     "BlankPage",

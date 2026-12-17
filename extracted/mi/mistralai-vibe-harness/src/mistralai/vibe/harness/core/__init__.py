@@ -3,6 +3,9 @@
 - `HarnessSession`: create, advance, inspect, checkpoint, and restore Core.
 - `checkpoint_requires_newer_reader`: the `checkpoint_version` of a saved checkpoint that a newer
   build saved, in a version `HarnessSession.restore` does not read; `None` for any other.
+- `saved_versions_of_bytes`, `saved_versions_in`: the versions of a saved Runtime State, read in
+  bounded memory in any field order: a status (0 neither newer, 1 `state_version` newer, 2 the
+  checkpoint newer, 3 a document it cannot decide on) and a version.
 - `hook_tool_catalog`: derive hook-visible tools from a resolved Core config.
 - `direct_tool_key`: the tool a top-level model call reaches, by its model-facing name.
 - `process_tools_timeout_advice`, `process_tools_shell_guidance`: what the model is told
@@ -18,6 +21,9 @@
 - `skipped_tool_result`, `hook_failure_tool_result`: the results Core gives a tool call that a
   `pre_tool_call` Hook skipped, with the Hook's reason, and one whose Hook failed, with its error.
   Both take and give the protocol JSON, for a call a Runtime runs outside the Turns.
+- `post_tool_call_result_inconsistency`: the warning code and sentence Core reports when the
+  `post_tool_call` Hooks left a result whose content no longer holds its structured content, or
+  `None`, for a call a Runtime runs outside the Turns, which has no Turn to warn on.
 - `provided_tool_hook_arguments_rejection`: the error code and the sentence for arguments a
   `pre_tool_call` hook left that do not fit a provided tool's declared input schema, or `None`
   when they fit, as Core states them in a Turn, for a call a Runtime runs outside the Turns.
@@ -37,10 +43,13 @@ from ._native import (
     hook_tool_catalog,
     normalize_image,
     permission_tool_pattern_namespace,
+    post_tool_call_result_inconsistency,
     process_tools_shell_guidance,
     process_tools_timeout_advice,
     provided_tool_hook_arguments_rejection,
     provided_tool_permission_decision,
+    saved_versions_in,
+    saved_versions_of_bytes,
     skipped_tool_result,
     unmatched_permission_tool_patterns,
     validate_permission_pattern,
@@ -54,11 +63,14 @@ __all__ = [
     "hook_tool_catalog",
     "normalize_image",
     "permission_tool_pattern_namespace",
+    "post_tool_call_result_inconsistency",
     "process_tools_shell_guidance",
     "process_tools_timeout_advice",
     "protocol",
     "provided_tool_hook_arguments_rejection",
     "provided_tool_permission_decision",
+    "saved_versions_in",
+    "saved_versions_of_bytes",
     "skipped_tool_result",
     "unmatched_permission_tool_patterns",
     "validate_permission_pattern",

@@ -6,7 +6,6 @@
 from .asgi import *
 from .cgi import *
 from .django import *
-from .falcon import *
 from .flask import *
 from .quart import *
 from .webob import *

@@ -27,7 +27,11 @@ def _is_user_consequence(code: WarningCode) -> bool:
     match code:
         case WarningCode.WINDOW_GUESSED | WarningCode.CATALOGUE_UNAVAILABLE:
             return False
-        case WarningCode.IMAGES_REPLACED | WarningCode.REASONING_BUDGET_UNAVAILABLE:
+        case (
+            WarningCode.IMAGES_REPLACED
+            | WarningCode.REASONING_BUDGET_UNAVAILABLE
+            | WarningCode.SAMPLING_LEFT_OFF
+        ):
             return True
         case _:
             assert_never(code)

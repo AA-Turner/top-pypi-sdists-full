@@ -68,15 +68,18 @@ def _parse_codex_toml_servers(raw_bytes: bytes) -> Tuple[Dict[str, Any], Optiona
     text = raw_bytes.decode("utf-8", errors="replace")
     parse_err: Optional[str] = None
     try:
-        import tomllib
+        from tokensafe import toml_compat
+    except ImportError:
+        toml_compat = None
+    if toml_compat is not None:
         try:
-            loaded_toml = tomllib.loads(text)
+            loaded_toml = toml_compat.loads(text)
             mcp_tbl = loaded_toml.get("mcp_servers")
             return (dict(mcp_tbl) if isinstance(mcp_tbl, dict) else {}), None
+        except ImportError:
+            pass
         except Exception as exc:
             parse_err = str(exc)
-    except ImportError:
-        pass
 
     servers: Dict[str, Any] = {}
     for line in text.splitlines():
@@ -666,13 +669,24 @@ class EnvironmentAuditor:
             if p.endswith(".toml") and os.path.isfile(p):
                 try:
                     with open(p, "rb") as f:
-                        _, parse_err = _parse_codex_toml_servers(f.read())
+                        raw = f.read()
+                    _, parse_err = _parse_codex_toml_servers(raw)
                     if parse_err:
                         config_issues.append({
                             "type": "CORRUPTED_CODEX_TOML",
                             "path": p,
                             "description": f"Invalid TOML syntax in {os.path.basename(p)} ({parse_err[:80]})"
                         })
+                    else:
+                        from tokensafe.installer import AgentInstaller
+                        text = raw.decode("utf-8", errors="replace")
+                        if AgentInstaller._dedupe_codex_tables(text) != text:
+                            config_issues.append({
+                                "type": "CORRUPTED_CODEX_TOML",
+                                "path": p,
+                                "description": (f"Duplicate table in {os.path.basename(p)} "
+                                                "([model_providers.tokensafe] or [mcp_servers.tokensafe] declared twice)")
+                            })
                 except Exception:
                     pass
         if os.path.isdir(schemas_dir):
@@ -1637,13 +1651,17 @@ class EnvironmentAuditor:
                 _, parse_err = _parse_codex_toml_servers(raw_bytes)
                 orig_text = raw_bytes.decode("utf-8", errors="replace")
                 from tokensafe.installer import AgentInstaller
-                if parse_err or AgentInstaller._CODEX_ORPHAN_LINE_RE.search(orig_text):
+                cleaned = AgentInstaller._clean_codex_orphans(orig_text)
+                # A duplicate [model_providers.tokensafe] / [mcp_servers.tokensafe]
+                # table makes the whole file invalid TOML; keep one copy. This
+                # also runs on Python 3.10, where tomllib cannot set parse_err.
+                cleaned = AgentInstaller._dedupe_codex_tables(cleaned)
+                if parse_err or cleaned != orig_text:
                     shutil.copy2(p, f"{p}.backup")
-                    cleaned = AgentInstaller._clean_codex_orphans(orig_text)
                     try:
                         try:
-                            import tomllib
-                            tomllib.loads(cleaned)
+                            from tokensafe import toml_compat
+                            toml_compat.loads(cleaned)
                         except ImportError:
                             pass
                         with open(p, "w", encoding="utf-8") as f:

@@ -1,3 +1,4 @@
+from chalk._gen.chalk.auth.v1 import audit_pb2 as _audit_pb2
 from chalk._gen.chalk.auth.v1 import permissions_pb2 as _permissions_pb2
 from chalk._gen.chalk.graph.v1 import source_file_reference_pb2 as _source_file_reference_pb2
 from chalk._gen.chalk.models.v1 import model_artifact_pb2 as _model_artifact_pb2
@@ -838,13 +839,19 @@ class GetModelArtifactResponse(_message.Message):
     def __init__(self, model_artifact: _Optional[_Union[ModelArtifact, _Mapping]] = ...) -> None: ...
 
 class ListModelsFilters(_message.Message):
-    __slots__ = ("statuses", "created_by")
+    __slots__ = ("statuses", "created_by", "model_types", "model_classes")
     STATUSES_FIELD_NUMBER: _ClassVar[int]
     CREATED_BY_FIELD_NUMBER: _ClassVar[int]
+    MODEL_TYPES_FIELD_NUMBER: _ClassVar[int]
+    MODEL_CLASSES_FIELD_NUMBER: _ClassVar[int]
     statuses: _containers.RepeatedScalarFieldContainer[ListModelsStatus]
     created_by: _containers.RepeatedScalarFieldContainer[str]
+    model_types: _containers.RepeatedScalarFieldContainer[_model_artifact_pb2.ModelType]
+    model_classes: _containers.RepeatedScalarFieldContainer[str]
     def __init__(
         self,
         statuses: _Optional[_Iterable[_Union[ListModelsStatus, str]]] = ...,
         created_by: _Optional[_Iterable[str]] = ...,
+        model_types: _Optional[_Iterable[_Union[_model_artifact_pb2.ModelType, str]]] = ...,
+        model_classes: _Optional[_Iterable[str]] = ...,
     ) -> None: ...

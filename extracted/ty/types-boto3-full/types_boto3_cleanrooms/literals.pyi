@@ -302,7 +302,7 @@ ProtectedJobStatusType = Literal[
     "CANCELLED", "CANCELLING", "FAILED", "STARTED", "SUBMITTED", "SUCCESS"
 ]
 ProtectedJobTypeType = Literal["PYSPARK"]
-ProtectedJobWorkerComputeTypeType = Literal["CR.1X", "CR.4X"]
+ProtectedJobWorkerComputeTypeType = Literal["CR.1X", "CR.4X", "CR.8X"]
 ProtectedQueryStatusType = Literal[
     "CANCELLED", "CANCELLING", "FAILED", "STARTED", "SUBMITTED", "SUCCESS", "TIMED_OUT"
 ]

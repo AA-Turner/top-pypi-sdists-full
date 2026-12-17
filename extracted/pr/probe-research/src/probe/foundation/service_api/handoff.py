@@ -14,6 +14,13 @@ import threading
 import time
 import uuid
 
+# The outbox roots a machine service drains besides its own live in `outbox_root.job_roots` (stdlib only): the
+# service reads them without loading this door (~0.14 MB of RSS). Re-exported for the SDK's callers.
+from probe.foundation.outbox_root.job_roots import (  # noqa: F401
+    OWN_FALLBACK_ROOT_NAME, OWN_ROOT_NAME, RECORDED_ROOTS_DIRNAME, get_job_outbox_roots, get_recorded_outbox_roots,
+    record_outbox_root,
+)
+
 from .vocabularies import FENCED_SDK_METHODS, Cap
 
 #: What a start waits for the new service to answer (a cold start is 0.3 to 1 s).
@@ -30,10 +37,6 @@ TELEMETRY_CONFIRM_TIMEOUT_S = 8.0
 HOLD_RETRY_S = 5.0
 #: The state root under the outbox root, on a home nobody can write (`prepare_state_root`).
 FALLBACK_ROOT_NAME = ".probe-service"
-#: An SDK's own state root beside an older machine service (C1, the D13 pattern): under the
-#: state dir, else (a read-only home) under the outbox root, never the read-only fallback's name.
-OWN_ROOT_NAME = "sdk-service"
-OWN_FALLBACK_ROOT_NAME = ".probe-sdk-service"
 _log = logging.getLogger(__name__)
 
 #: The hello cap of a machine service that serves `FENCED_SDK_METHODS` to a fenced caller that drains
@@ -190,10 +193,9 @@ def env_credential() -> bool:
 
 
 def prepare_state_root(outbox_root: str | os.PathLike | None = None) -> None:
-    """Where no client can write the service's default folder (a read-only home in a container),
-    the state root moves under the outbox root, which the SDK writes anyway (plan D9 task 21):
-    this process's root (`paths.set_root`, never `os.environ` from a thread), which the service it
-    starts gets as PROBE_SERVICE_ROOT."""
+    """Where no client can write the service's default folder (a read-only home in a container), the state root moves
+    under the outbox root, which the SDK writes anyway (plan D9 task 21): this process's root (`paths.set_root`, never
+    `os.environ` from a thread), which the service it starts gets as PROBE_SERVICE_ROOT."""
     from . import paths
 
     if os.environ.get(paths.SERVICE_ROOT_ENV) or paths.get_root_override():
@@ -233,11 +235,10 @@ def is_older(hello: dict, needs: tuple = SDK_CAPS) -> bool:
 
 
 def use_own_service(reason: str = "the Probe service on this machine is older than this SDK") -> bool:
-    """The machine service cannot serve this SDK process (C1: it is older; T1: it would refuse it as
-    sandboxed): this process uses a delivery service of its own under its own state root
-    (`paths.set_root`, the D13 pattern; PROBE_SERVICE_ROOT for the service it starts), which its next
-    request starts. One stderr line names `reason` and the folder. True when it switched now; False
-    when it already uses one."""
+    """The machine service cannot serve this SDK process (C1: it is older; T1: it would refuse it as sandboxed): this
+    process uses a delivery service of its own under its own state root (`paths.set_root`, the D13 pattern;
+    PROBE_SERVICE_ROOT for the service it starts), which its next request starts. One stderr line names `reason` and the
+    folder. True when it switched now; False when it already uses one."""
     from probe.foundation.outbox_root import set_job_outbox_root
 
     from . import paths
@@ -252,6 +253,7 @@ def use_own_service(reason: str = "the Probe service on this machine is older th
     with _drain_hello_lock:
         _drain_hello.clear()  # N1: the machine service's answer was not this one's; ask its own when asked
     _drop_held()  # the keep-alive moves to the new service with the next request
+    _lift_silence()  # the machine service's back-off (a hung one moved it) never holds this process's own
     with contextlib.suppress(Exception):
         sys.stderr.write(f"probe: {reason}; this process uses a Probe service of its own in {root}\n")
     return True
@@ -280,79 +282,6 @@ def get_own_root():
     return root / job if job else root
 
 
-#: `<service dir>/outbox-roots/`: one file per outbox root a process on this machine queued in off the home (D12),
-#: so the machine's service finds one in a temp dir only that process named (a job's own `$TMPDIR`).
-RECORDED_ROOTS_DIRNAME = "outbox-roots"
-_recorded: set = set()
-
-
-def record_outbox_root(root) -> None:
-    """Note ``root`` for this machine's service (`get_recorded_outbox_roots`), once per process. Never raises."""
-    import hashlib
-
-    from probe.foundation.durable.durable import write_text_atomic
-
-    from . import paths
-
-    key = str(root)
-    if key in _recorded:
-        return
-    _recorded.add(key)
-    try:
-        folder = paths.service_dir() / RECORDED_ROOTS_DIRNAME
-        folder.mkdir(parents=True, exist_ok=True, mode=0o700)
-        write_text_atomic(folder / hashlib.sha256(key.encode()).hexdigest()[:16], key + "\n", mode=0o600)
-    except Exception:  # noqa: BLE001 -- a note for the service's sweep, never a failed write
-        pass
-
-
-def get_recorded_outbox_roots() -> list:
-    """The outbox roots processes on this machine noted (`record_outbox_root`) that are still there; the note of
-    one gone (a job's temp dir, removed with the job) is dropped."""
-    from pathlib import Path
-
-    from . import paths
-
-    found = []
-    try:
-        notes = sorted((paths.service_dir() / RECORDED_ROOTS_DIRNAME).iterdir())
-    except OSError:
-        return found
-    for note in notes:
-        try:
-            root = Path(note.read_text(errors="replace").strip())
-            if not root.is_absolute():
-                continue
-            if os.path.lexists(root):
-                found.append(root)
-            else:
-                note.unlink()
-        except OSError:
-            continue
-    return found
-
-
-def get_job_outbox_roots(fallback_roots) -> list:
-    """Every outbox of a service of a process's own here (Q1, `set_job_outbox_root`): in each own root under
-    the state dir and under each of ``fallback_roots`` (`get_own_root`), so the machine's service drains a job's
-    queue once that job and its service are gone (D12)."""
-    from pathlib import Path
-
-    from probe.foundation.outbox_root import JOB_OUTBOX_NAME
-
-    from . import paths
-
-    found = []
-    for parent in (paths.state_dir() / OWN_ROOT_NAME, *(Path(root) / OWN_FALLBACK_ROOT_NAME for root in fallback_roots)):
-        try:
-            jobs = sorted(child for child in parent.iterdir() if child.name != JOB_OUTBOX_NAME and child.is_dir()
-                          and not child.is_symlink())
-        except OSError:
-            continue
-        found += [own / JOB_OUTBOX_NAME for own in (parent, *jobs) if (own / JOB_OUTBOX_NAME).is_dir()]
-    return found
-
-
 def _get_job_name() -> str:
     """This job's folder name: `slurm-<job id>-<node>`, or `pod-<pod name>`; "" outside a job."""
     from probe.foundation.identity import get_environment
@@ -361,22 +290,23 @@ def _get_job_name() -> str:
 
 
 _is_first_checked = False
+_check_again_at = 0.0  #: undecided (no hello answer yet): no check asks again before this (monotonic)
 #: Held for the whole check: a request racing `start_soon`'s thread waits for its answer.
 _check_lock = threading.Lock()
 
 
 def check_own_service_first() -> None:
-    """OV1: before its first SDK request, an SDK process the machine service would refuse moves to a
-    service of its own (`use_own_service`): one with no_new_privs (the Landlock doubt,
-    `callers.is_landlock_possible`) unless the machine service counts it unfenced or serves it fenced
-    (`SDK_FENCED_CAP`, D31, N1), and one holding its own PROBE_TOKEN where the machine's login is retired
-    (`start.is_retired`: the mark is in the shared root, so on an NFS home one machine's revoke stops
-    every node). Not under a PROBE_SERVICE_ROOT someone named. Once per process; never raises."""
-    global _is_first_checked
-    from . import paths, start
+    """OV1: before its first SDK request, an SDK process the machine service would refuse moves to a service of its
+    own (`use_own_service`): one with no_new_privs (the Landlock doubt, `callers.is_landlock_possible`) unless the
+    machine service counts it unfenced or serves it fenced (`SDK_FENCED_CAP`, D31, N1), and one holding its own
+    PROBE_TOKEN where the machine's login is retired (`start.is_retired`: the mark is in the shared root, so on an
+    NFS home one machine's revoke stops every node). Not under a PROBE_SERVICE_ROOT someone named. Once per process;
+    with no hello answer (a back-off, a caller's deadline) it asks again once per SILENT_BACKOFF_S. Never raises."""
+    global _is_first_checked, _check_again_at
+    from . import paths, start, transports
 
-    with _check_lock:
-        if _is_first_checked or _own_root:
+    with transports.hold_by_deadline(_check_lock) as is_held:  # a second caller waits at most its own deadline
+        if not is_held or _is_first_checked or _own_root or time.monotonic() < _check_again_at:
             return
         _is_first_checked = True
         if is_under_service() or os.environ.get(paths.SERVICE_ROOT_ENV):
@@ -384,9 +314,12 @@ def check_own_service_first() -> None:
         try:
             if os.environ.get("PROBE_TOKEN") and start.is_retired():
                 use_own_service("Probe refused this machine's login for good, and this job has its own PROBE_TOKEN")
-            elif start._has_no_new_privs() and not _is_served_here():  # noqa: SLF001
-                use_own_service("this process runs with no_new_privs, so the Probe service on this machine "
-                                "would refuse it as sandboxed")
+            elif start._has_no_new_privs() and (served := _is_served_here()) is not True:  # noqa: SLF001
+                _is_first_checked = served is False  # None, no answer yet: undecided, asked again in a while
+                _check_again_at = time.monotonic() + SILENT_BACKOFF_S
+                if _is_first_checked:
+                    use_own_service("this process runs with no_new_privs, so the Probe service on this machine "
+                                    "would refuse it as sandboxed")
         except Exception:  # noqa: BLE001 -- the request goes on as it would have; its refusal is the backstop
             pass
 
@@ -397,20 +330,19 @@ _drain_hello_lock = threading.Lock()
 
 
 def is_fenced_sdk_served(api_url: str | None = None, *, should_keep_miss: bool = False) -> bool:
-    """Is this process a sandboxed job the machine service serves (N1): its hello answer says `fenced` and
-    `sdk_fenced`? Then this process sends its own queue (`pick_drainer`'s thread) and its every hello says
-    `drains_itself` (D-N1-4). An answer is kept for the process, as its drainer is picked once (D1); a miss
-    is asked again unless a client picked its drainer on it. No machine service, an older one, or a process
-    under a service: False."""
+    """Is this process a sandboxed job the machine service serves (N1): its hello answer says `fenced` and `sdk_fenced`?
+    Then this process sends its own queue (`pick_drainer`'s thread) and its every hello says `drains_itself` (D-N1-4).
+    An answer is kept for the process, as its drainer is picked once (D1); a miss is asked again unless a client picked
+    its drainer on it. No machine service, an older one, or a process under a service: False."""
     return _is_served_fenced(_get_drain_hello(api_url, should_keep_miss=should_keep_miss))
 
 
-def _is_served_here() -> bool:
-    """Does the machine service serve this process's SDK methods: it is not fenced there, or it is and served."""
+def _is_served_here() -> bool | None:
+    """Does the machine service serve this process's SDK (not fenced there, or fenced and served)? None: unknown."""
     from .wire import HELLO_FENCED
 
-    answer = _get_drain_hello()  # one ask: a miss is not kept, so a second call would ask again
-    return answer.get(HELLO_FENCED) is False or _is_served_fenced(answer)
+    answer = _get_drain_hello(is_unknown_none=True)  # one ask: a miss is not kept, so a second call would ask again
+    return None if answer is None else (answer.get(HELLO_FENCED) is False or _is_served_fenced(answer))
 
 
 def _is_served_fenced(answer: dict) -> bool:
@@ -424,11 +356,11 @@ def _is_served_fenced(answer: dict) -> bool:
             and (Cap.DROP_BODIES in caps or not _is_drop_picked()))
 
 
-def _get_drain_hello(api_url: str | None = None, *, should_keep_miss: bool = False) -> dict:
-    """The machine service's answer, kept once one answered; none (no service yet, a timeout) is asked again,
-    unless `should_keep_miss`: a client picked its drainer on it, and a later answer must not make this
-    process's hellos say `drains_itself` under that client's service drain. `api_url`: the API the first
-    client sends to (its `base_url`, which may be no env's)."""
+def _get_drain_hello(api_url: str | None = None, *, should_keep_miss: bool = False, is_unknown_none: bool = False):
+    """The machine service's answer, kept once one answered; none (no service yet, a timeout) is asked again, unless
+    `should_keep_miss`: a client picked its drainer on it, and a later answer must not make this process's hellos say
+    `drains_itself` under that client's service drain. `api_url`: the API the first client sends to (its `base_url`,
+    which may be no env's). `is_unknown_none`: an ask with no answer either way (it raised) is None, not kept."""
     with _drain_hello_lock:
         if not _drain_hello:
             if is_under_service():
@@ -437,6 +369,8 @@ def _get_drain_hello(api_url: str | None = None, *, should_keep_miss: bool = Fal
                 try:
                     answer = _ask_hello_draining_itself(api_url)
                 except Exception:  # noqa: BLE001 -- unknown now: served as before N1, asked again later
+                    if is_unknown_none:
+                        return None
                     answer = None
                 if answer is not None or should_keep_miss:
                     _drain_hello.append(answer or {})
@@ -444,29 +378,29 @@ def _get_drain_hello(api_url: str | None = None, *, should_keep_miss: bool = Fal
 
 
 def _ask_hello_draining_itself(api_url: str | None = None) -> dict | None:
-    """The machine service's answer to a hello saying `drains_itself`: on its socket, else (a sandbox refused
-    it) through the drop folder (N1-3). None when no service answers."""
+    """The machine service's answer to a hello saying `drains_itself`: on its socket, else through the drop folder
+    (N1-3). None: none answered in its whole wait (none there, none took it, a hung one). Raises when unknown."""
+    from .transports.drop import DropTransport
     from .vocabularies import Client
     from .wire import Method, build_hello
 
     hello = build_hello(Client.SDK, version(), does_drain_itself=True, sends_to=api_url)
     connection = _open_socket(0.5)
     if connection is None:
-        if not _is_drop_picked() or time.monotonic() < _silent_until:
+        if not _is_drop_picked():
             return None
-        from .transports import DROP_TIMEOUT_S, DropTransport
-        from .transports.drop import TAKE_TIMEOUT_S
-
-        try:  # a service the OS starts for it may take over 10 s: the drop folder's take window, as any request's
-            answer = DropTransport().connect(TAKE_TIMEOUT_S + DROP_TIMEOUT_S, client=Client.SDK,
-                                             client_version=version(), hello=hello).call(Method.HELLO)
-        except ConnectionRefusedError:  # nothing took it: none is asked for a while
+        if time.monotonic() < _silent_until:
+            raise ServiceUnavailable("silent", "no service is asked while one backs off")
+        answer = DropTransport().ask_hello(hello, client=Client.SDK, client_version=version())
+        if answer is None:  # nothing answered in its whole window (none took it, or a hung one): asked none a while
             _mark_silent()
-            return None
         return answer if isinstance(answer, dict) else None
     with connection:
         connection.sock.settimeout(HELLO_WAIT_S)
-        answer = connection.call(Method.HELLO, hello)
+        try:
+            answer = connection.call(Method.HELLO, hello)
+        except TimeoutError:  # no answer in its whole wait: a hung service, as one not there
+            return None
     return answer if isinstance(answer, dict) else None
 
 
@@ -529,11 +463,11 @@ def _open_drop(timeout: float):
 
 
 def _call_on_drop(channel, method: str, parameters: dict, fds=()) -> object:
-    """`call_on` through the drop folder: its hello and the request in one request file, no fds. A request no
-    service took is a service not running (`ServiceUnavailable`); with time to start one (DROP_TIMEOUT_S) this
-    process then asks none for SILENT_BACKOFF_S, as for a silent socket."""
+    """`call_on` through the drop folder: its hello and the request in one request file, no fds. A request no service
+    took is a service not running (`ServiceUnavailable`); one untaken for DROP_TIMEOUT_S (`NotTaken.is_silent`) also
+    stops this process asking any for SILENT_BACKOFF_S, as a silent socket does."""
     from . import paths
-    from .transports import DROP_TIMEOUT_S
+    from .transports import NotTaken
     from .transports.drop import DROP_BODIES_DIRNAME
     from .wire import Method
 
@@ -544,8 +478,8 @@ def _call_on_drop(channel, method: str, parameters: dict, fds=()) -> object:
                              if isinstance(sink, str) else None)
     try:
         return channel.call(method, parameters, fds)
-    except ConnectionRefusedError:
-        if channel.timeout >= DROP_TIMEOUT_S:
+    except ConnectionRefusedError as exc:
+        if isinstance(exc, NotTaken) and exc.is_silent:  # how long it sat untaken, whoever's deadline withdrew it
             _mark_silent()
         raise ServiceUnavailable("silent", "no Probe service took its request in the drop folder") from None
     finally:
@@ -563,10 +497,9 @@ def _does_drain_itself() -> bool:
 
 
 def find_sdk_python() -> str:
-    """The interpreter a delivery service runs on: this process's when it is a Python, else (an
-    embedded one: Blender, Isaac Sim's kit, uWSGI; a relative `sys.executable`) the base
-    interpreter, `<sys.prefix>/bin/python3`, then `/proc/self/exe`'s; none named like a Python: an
-    absolute `sys.executable` as before (a renamed one); else ""."""
+    """The interpreter a delivery service runs on: this process's when it is a Python, else (an embedded one: Blender,
+    Isaac Sim's kit, uWSGI; a relative `sys.executable`) the base interpreter, `<sys.prefix>/bin/python3`, then
+    `/proc/self/exe`'s; none named like a Python: an absolute `sys.executable` as before (a renamed one); else ""."""
     candidates = (sys.executable, getattr(sys, "_base_executable", ""),
                   os.path.join(sys.prefix, "bin", "python3"), "/proc/self/exe")
     for candidate in candidates:
@@ -718,11 +651,10 @@ def open_connection(*, timeout: float, should_start: bool = True, is_keepalive: 
 
 
 def request(method: str, parameters: dict, *, timeout: float = REQUEST_TIMEOUT_S, fds=(), should_start: bool = True):
-    """Send one request (with `fds`, open files the service reads) and return its result.
-    ServiceUnavailable, `service_api.ServiceError` for an error answer (the hello's too), OSError
-    when the connection breaks. Its hello goes in the same write. Open files cross over
-    SCM_RIGHTS: the request names how many (`wire.FDS_FIELD`), the service answers `fds.ready`
-    when it can take them, then they follow. Through the drop folder (`is_through_drop`, N1-3) none
+    """Send one request (with `fds`, open files the service reads) and return its result. ServiceUnavailable,
+    `service_api.ServiceError` for an error answer (the hello's too), OSError when the connection breaks. Its hello goes
+    in the same write. Open files cross over SCM_RIGHTS: the request names how many (`wire.FDS_FIELD`), the service
+    answers `fds.ready` when it can take them, then they follow. Through the drop folder (`is_through_drop`, N1-3) none
     cross: `transports.FdsUnsupportedError`."""
     from . import paths
     from .service_api import ServiceError
@@ -776,7 +708,7 @@ def call_on(connection, method: str, parameters: dict, *, fds=(), should_hello: 
     """`request` on an open connection; `hello`: this connection's hello goes first, pipelined. A drop
     folder channel's request always carries its hello (`_call_on_drop`)."""
     from .service_api import ServiceError
-    from .transports import DropChannel
+    from .transports import DeadlinePassed, DropChannel, read_message_by_deadline
     from .wire import FDS_FIELD, FDS_READY_TOPIC, JSONRPC, Method, encode
     from .wire import request as make_request
 
@@ -800,9 +732,9 @@ def call_on(connection, method: str, parameters: dict, *, fds=(), should_hello: 
         connection.sock.settimeout(HELLO_WAIT_S if wait is None else min(wait, HELLO_WAIT_S))
     while True:
         try:
-            message = connection._read_message()
-        except TimeoutError:
-            if hello_id is not None:
+            message = read_message_by_deadline(connection)  # progress events never hold it past the caller's deadline
+        except TimeoutError as exc:
+            if hello_id is not None and not isinstance(exc, DeadlinePassed):
                 _mark_silent()
                 raise ServiceUnavailable("silent", f"no answer to its hello in {HELLO_WAIT_S:g}s") from None
             raise
@@ -852,11 +784,10 @@ def hello_answer() -> dict:
 
 
 def is_fate_shared() -> bool:
-    """The service this process last spoke to goes when this job goes (H2), on real evidence only
-    (M-4): this process runs in a job that ends all its processes (a container, a pod, a Slurm job),
-    and the service is its own (a delivery service this SDK started inside it) or shares its cgroup
-    (or, in a container, its pid namespace). A desktop terminal's processes share a cgroup too: no
-    evidence there. Linux reads /proc. Never raises."""
+    """The service this process last spoke to goes when this job goes (H2), on real evidence only (M-4): this process
+    runs in a job that ends all its processes (a container, a pod, a Slurm job), and the service is its own (a delivery
+    service this SDK started inside it) or shares its cgroup (or, in a container, its pid namespace). A desktop
+    terminal's processes share a cgroup too: no evidence there. Linux reads /proc. Never raises."""
     from probe.foundation.identity import get_environment
 
     try:
@@ -967,12 +898,11 @@ def stamp(entries: list) -> list:
 
 
 def telemetry(entries: list, *, should_confirm: bool = False) -> bool:
-    """Hand one batch of telemetry entries this process built to the service (`telemetry.send`, plan
-    D10: the only way a client sends it). True when it took them; False drops the batch. `should_confirm`:
-    True only once the service POSTed it and PostHog answered 2xx (a record cleared or claimed once
-    sent, C4); a service from before `confirm` answers as it took it. One resend under the same id
-    when the first answer was lost. Only a process whose SDK started the service (`start_soon`)
-    starts it for telemetry; the CLI's never does (M6). Never raises."""
+    """Hand one batch of telemetry entries this process built to the service (`telemetry.send`, plan D10: the only way a
+    client sends it). True when it took them; False drops the batch. `should_confirm`: True only once the service POSTed
+    it and PostHog answered 2xx (a record cleared or claimed once sent, C4); a service from before `confirm` answers as
+    it took it. One resend under the same id when the first answer was lost. Only a process whose SDK started the
+    service (`start_soon`) starts it for telemetry; the CLI's never does (M6). Never raises."""
     try:
         from probe.foundation.service_api.env import MAX_TELEMETRY_ENTRIES
         from probe.foundation.service_api.wire import Method

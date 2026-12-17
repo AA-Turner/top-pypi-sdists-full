@@ -94,7 +94,7 @@ class WorkloadManifest(object):
     def manifest(self):
         """Gets the manifest of this WorkloadManifest.  # noqa: E501
 
-        The CR as stored, as YAML, with secret-looking env var values masked when `secrets_masked` is true. With jobs UI secret masking enabled, the last-applied-configuration annotations are omitted.  # noqa: E501
+        The CR as stored, as YAML, with secret-looking env var, annotation and label values masked when `secrets_masked` is true. With jobs UI secret masking enabled, the last-applied-configuration annotations are omitted.  # noqa: E501
 
         :return: The manifest of this WorkloadManifest.  # noqa: E501
         :rtype: str
@@ -105,7 +105,7 @@ class WorkloadManifest(object):
     def manifest(self, manifest):
         """Sets the manifest of this WorkloadManifest.
 
-        The CR as stored, as YAML, with secret-looking env var values masked when `secrets_masked` is true. With jobs UI secret masking enabled, the last-applied-configuration annotations are omitted.  # noqa: E501
+        The CR as stored, as YAML, with secret-looking env var, annotation and label values masked when `secrets_masked` is true. With jobs UI secret masking enabled, the last-applied-configuration annotations are omitted.  # noqa: E501
 
         :param manifest: The manifest of this WorkloadManifest.  # noqa: E501
         :type: str
@@ -142,7 +142,7 @@ class WorkloadManifest(object):
     def secrets_masked(self):
         """Gets the secrets_masked of this WorkloadManifest.  # noqa: E501
 
-        True when at least one env var value in the manifest was replaced with `<MASKED>`.  # noqa: E501
+        True when at least one env var, annotation or label value in the manifest was replaced with `<MASKED>`.  # noqa: E501
 
         :return: The secrets_masked of this WorkloadManifest.  # noqa: E501
         :rtype: bool
@@ -153,7 +153,7 @@ class WorkloadManifest(object):
     def secrets_masked(self, secrets_masked):
         """Sets the secrets_masked of this WorkloadManifest.
 
-        True when at least one env var value in the manifest was replaced with `<MASKED>`.  # noqa: E501
+        True when at least one env var, annotation or label value in the manifest was replaced with `<MASKED>`.  # noqa: E501
 
         :param secrets_masked: The secrets_masked of this WorkloadManifest.  # noqa: E501
         :type: bool

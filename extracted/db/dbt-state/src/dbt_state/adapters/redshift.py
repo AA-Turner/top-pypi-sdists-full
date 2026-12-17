@@ -267,6 +267,8 @@ class RedshiftAdapterExtension(BaseAdapterExtension):
 
         Args:
             table_fqns: Fully qualified, quoted table name strings to prefetch.
+            table_overrides: Map of normalized fqn -> custom last_modified function. May contain fqns that are
+                not in :table_fqns; those are not fetched
 
         Returns:
             A Future that completes when the cache has been populated.
@@ -276,7 +278,7 @@ class RedshiftAdapterExtension(BaseAdapterExtension):
 
         events.fire_info_event("Fetching freshness metadata")
 
-        claimed_fqns: t.List[str] = []
+        claimed_fqns: t.Set[str] = set()
         tables_by_schema: t.Dict[t.Tuple[str, str], t.List[exp.Table]] = defaultdict(list)
 
         with self._last_modified_epoch_cache as cache:
@@ -284,15 +286,17 @@ class RedshiftAdapterExtension(BaseAdapterExtension):
                 table = self._to_fqn(raw_fqn)
                 fqn = self._sql(table)
                 if cache.claim_if_available(fqn):
-                    claimed_fqns.append(fqn)
+                    claimed_fqns.add(fqn)
                     tables_by_schema[table.catalog, table.db].append(table)
 
         if not claimed_fqns:
             return super().prefetch_last_modified_epochs(table_fqns, table_overrides)
 
+        # only tables claimed here are fetched; :table_overrides may contain others
         table_overrides = {
-            self._sql(self._to_fqn(raw_fqn)): override
-            for raw_fqn, override in (table_overrides or {}).items()
+            fqn: override
+            for fqn, override in (table_overrides or {}).items()
+            if fqn in claimed_fqns
         }
 
         tables_by_catalog: t.Dict[str, t.List[exp.Table]] = defaultdict(list)

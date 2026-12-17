@@ -48,8 +48,9 @@ def parse_run_order(text: str) -> RunOrder:
     elif not dot and name in (OrderField.CREATED_AT.value, OrderField.UPDATED_AT.value, OrderField.NAME.value):
         return RunOrder(OrderField(name), is_descending)
     raise ValueError(
-        f"order: {text!r} is not an order; use created_at, updated_at, name, config.<path> or metric.<key>, "
-        "with a leading - for descending"
+        f"order: {text!r} is not an order the SDK sorts itself; use created_at, updated_at, name, config.<path> or metric.<key>, "
+        "with a leading - for descending. The server ranks the rest (steps, metric_at.<key>@<step>, duration_s, ...): "
+        "list_runs(order=...) answers its top page of up to 200 runs"
     )
 
 

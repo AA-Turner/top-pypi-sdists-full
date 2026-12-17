@@ -111,6 +111,7 @@ class IntegrationsApi:
             '204': None,
             '400': "IntegrationBadResponseDto",
             '404': "ProblemDetails",
+            '409': "ProblemDetails",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -183,6 +184,7 @@ class IntegrationsApi:
             '204': None,
             '400': "IntegrationBadResponseDto",
             '404': "ProblemDetails",
+            '409': "ProblemDetails",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -255,6 +257,7 @@ class IntegrationsApi:
             '204': None,
             '400': "IntegrationBadResponseDto",
             '404': "ProblemDetails",
+            '409': "ProblemDetails",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -690,6 +693,7 @@ class IntegrationsApi:
             '204': None,
             '400': "IntegrationBadResponseDto",
             '404': "ProblemDetails",
+            '409': "ProblemDetails",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -762,6 +766,7 @@ class IntegrationsApi:
             '204': None,
             '400': "IntegrationBadResponseDto",
             '404': "ProblemDetails",
+            '409': "ProblemDetails",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -834,6 +839,7 @@ class IntegrationsApi:
             '204': None,
             '400': "IntegrationBadResponseDto",
             '404': "ProblemDetails",
+            '409': "ProblemDetails",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -1520,6 +1526,7 @@ class IntegrationsApi:
             '204': None,
             '400': "IntegrationBadResponseDto",
             '404': "ProblemDetails",
+            '409': "ProblemDetails",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -1592,6 +1599,7 @@ class IntegrationsApi:
             '204': None,
             '400': "IntegrationBadResponseDto",
             '404': "ProblemDetails",
+            '409': "ProblemDetails",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -1664,6 +1672,7 @@ class IntegrationsApi:
             '204': None,
             '400': "IntegrationBadResponseDto",
             '404': "ProblemDetails",
+            '409': "ProblemDetails",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -2736,6 +2745,7 @@ class IntegrationsApi:
             '204': None,
             '400': "IntegrationBadResponseDto",
             '404': "ProblemDetails",
+            '409': "ProblemDetails",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -2808,6 +2818,7 @@ class IntegrationsApi:
             '204': None,
             '400': "IntegrationBadResponseDto",
             '404': "ProblemDetails",
+            '409': "ProblemDetails",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -2880,6 +2891,7 @@ class IntegrationsApi:
             '204': None,
             '400': "IntegrationBadResponseDto",
             '404': "ProblemDetails",
+            '409': "ProblemDetails",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -4092,6 +4104,7 @@ class IntegrationsApi:
             '204': None,
             '400': "IntegrationBadResponseDto",
             '404': "ProblemDetails",
+            '409': "ProblemDetails",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -4164,6 +4177,7 @@ class IntegrationsApi:
             '204': None,
             '400': "IntegrationBadResponseDto",
             '404': "ProblemDetails",
+            '409': "ProblemDetails",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -4236,6 +4250,7 @@ class IntegrationsApi:
             '204': None,
             '400': "IntegrationBadResponseDto",
             '404': "ProblemDetails",
+            '409': "ProblemDetails",
         }
         response_data = self.api_client.call_api(
             *_param,

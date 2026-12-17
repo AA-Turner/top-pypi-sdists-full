@@ -367,7 +367,14 @@ class Settings(Singleton):
 
         rules = {}
         limited = []
-        for product in ("assess", "observe", "protect", "shield", "inventory"):
+        for product in (
+            "assess",
+            "observe",
+            "profile",
+            "protect",
+            "shield",
+            "inventory",
+        ):
             if not entitlements[f"{product}.allow"]:
                 rules[f"{product}.enable"] = force_false
                 limited.append(product)

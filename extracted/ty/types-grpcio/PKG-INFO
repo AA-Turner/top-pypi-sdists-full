@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: types-grpcio
-Version: 1.85.0.20261122
+Version: 1.86.1.20261217
 Summary: Typing stubs for grpcio
 License-Expression: Apache-2.0
 Project-URL: Homepage, https://github.com/python/typeshed
@@ -21,7 +21,7 @@ This is a [type stub package](https://typing.python.org/en/latest/tutorials/exte
 for the [`grpcio`](https://github.com/grpc/grpc) package. It can be used by type checkers
 to check code that uses `grpcio`. This version of
 `types-grpcio` aims to provide accurate annotations for
-`grpcio~=1.85.0`.
+`grpcio~=1.86.1`.
 
 This stub package is marked as [partial](https://typing.python.org/en/latest/spec/distributing.html#partial-stub-packages).
 If you find that annotations are missing, feel free to contribute and help complete them.
@@ -36,9 +36,9 @@ directory.
 
 This package was tested with the following type checkers:
 * [mypy](https://www.mypy-lang.org/) 2.4.1
-* [pyrefly](https://pyrefly.org/) 1.4.1
+* [pyrefly](https://pyrefly.org/) 1.5.3
 * [pyright](https://microsoft.github.io/pyright/) 1.1.414
-* [ty](https://docs.astral.sh/ty/) 0.0.104
+* [ty](https://docs.astral.sh/ty/) 1.3.0
 
 It was generated from typeshed commit
-[`567e5e3e4276a6b05127b6347d80f809d123e35e`](https://github.com/python/typeshed/commit/567e5e3e4276a6b05127b6347d80f809d123e35e).
+[`23020b96140d128441debe240b5614d88a727501`](https://github.com/python/typeshed/commit/23020b96140d128441debe240b5614d88a727501).

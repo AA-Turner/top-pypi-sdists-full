@@ -2,6 +2,7 @@
 # See https://www.contrastsecurity.com/enduser-terms-0317a for more details.
 from __future__ import annotations
 
+import importlib.metadata
 import threading
 import time
 from collections import defaultdict
@@ -11,7 +12,7 @@ from typing import TYPE_CHECKING
 from contrast_fireball import Library, LibraryObservation
 
 from contrast.agent.scope import contrast_scope
-from contrast.utils.decorators import fail_loudly
+from contrast.utils.decorators import fail_loudly, fail_quietly
 from contrast.utils.distributions import (
     LightDistribution,
     all_distributions,
@@ -20,7 +21,6 @@ from contrast.utils.distributions import (
     normalize_file_name,
 )
 from contrast.utils.patch_utils import get_loaded_modules
-from contrast_vendor import importlib_metadata
 from contrast_vendor import structlog as logging
 
 if TYPE_CHECKING:
@@ -43,9 +43,9 @@ CONTRAST_DIST_NAMES = (
 )
 
 
-def try_distribution(name: str) -> importlib_metadata.Distribution | None:
-    with suppress(importlib_metadata.PackageNotFoundError):
-        return importlib_metadata.distribution(name)
+def try_distribution(name: str) -> importlib.metadata.Distribution | None:
+    with suppress(importlib.metadata.PackageNotFoundError):
+        return importlib.metadata.distribution(name)
     return None
 
 
@@ -68,11 +68,13 @@ class LibraryReader:
         *,
         analyze_libraries: bool = True,
         enable_shields: bool = False,
+        shield_definitions_file: str | None = None,
         path_finder: ContrastMetaPathFinder | None = None,
     ) -> None:
         self.fireball_client = fireball_client
         self.analyze_libraries = analyze_libraries
         self.enable_shields = enable_shields
+        self.shield_definitions_file = shield_definitions_file
         self.path_finder = path_finder
         self.analysis_thread = threading.Thread(
             target=self._read_distribution_packages,
@@ -117,7 +119,7 @@ class LibraryReader:
 
     @fail_loudly("Unable to initialize Contrast CVE Shields")
     def _enable_shields(self, libraries: list[Library]) -> None:
-        if not self.analyze_libraries:
+        if not self.analyze_libraries and self.shield_definitions_file is None:
             # Fireball only looks up shield definitions for reported libraries.
             logger.warning(
                 "CVE Shields won't receive shield definitions from Contrast while "
@@ -126,7 +128,11 @@ class LibraryReader:
         # shields raises ImportError on <3.12, so this import is deferred until needed.
         from contrast.agent import shields
 
-        shields.enable(self.fireball_client, libraries)
+        shields.enable(
+            self.fireball_client,
+            libraries,
+            definitions_file=self.shield_definitions_file,
+        )
 
     def discover_libraries(self) -> list[Library]:
         """
@@ -161,6 +167,7 @@ class LibraryReader:
         return LibraryObservations(get_loaded_modules().values()).to_list()
 
 
+@fail_quietly()
 def observe_library(fireball_client: Client, module: ModuleType) -> None:
     """
     Reports the library that an imported module belongs to.
@@ -233,10 +240,10 @@ def library_from_distribution(dist: LightDistribution) -> Library | None:
 
 
 def is_editable_install(
-    dist_name: str, version: str, all_files: list[importlib_metadata.PackagePath]
+    dist_name: str, version: str, all_files: list[importlib.metadata.PackagePath]
 ):
     return (
-        importlib_metadata.PackagePath(f"__editable__{dist_name.lower()}-{version}.pth")
+        importlib.metadata.PackagePath(f"__editable__{dist_name.lower()}-{version}.pth")
         in all_files
     )
 

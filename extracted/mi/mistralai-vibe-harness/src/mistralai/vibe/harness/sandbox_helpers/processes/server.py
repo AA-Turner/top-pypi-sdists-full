@@ -15,6 +15,7 @@ import subprocess
 import threading
 import time
 import traceback
+from collections.abc import Callable
 from pathlib import Path
 from typing import cast
 
@@ -90,6 +91,7 @@ class ProcessServer:
         backend: ProcessBackend,
         process_limit: int = 8,
         idle_timeout_seconds: float | None = None,
+        idle_clock: Callable[[], float] = time.monotonic,
     ) -> None:
         if process_limit < 1:
             raise ValueError("process_limit must be positive")
@@ -110,7 +112,8 @@ class ProcessServer:
         self._finished_stderr_tails: collections.OrderedDict[str, bytes] = collections.OrderedDict()
         self._starting_processes = 0
         self._active_operations = 0
-        self._idle_since: float | None = time.monotonic()
+        self._idle_clock = idle_clock
+        self._idle_since: float | None = idle_clock()
         self._shutting_down = False
         self._shutdown_complete = threading.Event()
 
@@ -204,6 +207,10 @@ class ProcessServer:
             self._shutting_down = True
             self._condition.notify_all()
 
+    def reset_idle_timer(self) -> None:
+        with self._condition:
+            self._update_idle_since_locked(reset=True)
+
     def begin_idle_timeout_shutdown(self) -> bool:
         if self.idle_timeout_seconds is None:
             return False
@@ -211,7 +218,7 @@ class ProcessServer:
             if self._shutting_down or not self._update_idle_since_locked():
                 return False
             assert self._idle_since is not None
-            if time.monotonic() - self._idle_since < self.idle_timeout_seconds:
+            if self._idle_clock() - self._idle_since < self.idle_timeout_seconds:
                 return False
             self._shutting_down = True
             self._condition.notify_all()
@@ -222,7 +229,7 @@ class ProcessServer:
             self._idle_since = None
             return False
         if reset or self._idle_since is None:
-            self._idle_since = time.monotonic()
+            self._idle_since = self._idle_clock()
         return True
 
     def complete_shutdown(self) -> JsonObject:
@@ -961,6 +968,7 @@ def serve(
     token: str,
     process_limit: int,
     idle_timeout_seconds: float | None = None,
+    idle_clock: Callable[[], float] = time.monotonic,
 ) -> None:
     _PROCESS_BACKEND.configure_process_server()
     state_directory = resolve_state_directory(session_id, state_root)
@@ -986,6 +994,7 @@ def serve(
             backend=_PROCESS_BACKEND,
             process_limit=process_limit,
             idle_timeout_seconds=idle_timeout_seconds,
+            idle_clock=idle_clock,
         )
         with _ThreadingServer((PROCESS_SERVER_HOST, 0), _RequestHandler) as network_server:
             network_server.process_server = process_server
@@ -1004,6 +1013,7 @@ def serve(
             network_server.endpoint_path = endpoint_path
             store.clear_shutdown_confirmation()
             atomic_write_json(endpoint_path, endpoint.to_json())
+            process_server.reset_idle_timer()
             try:
                 network_server.serve_forever(poll_interval=0.05)
             finally:

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: pathwaysutils
-Version: 0.1.14
+Version: 0.1.15
 Summary: Package of Pathways-on-Cloud utilities.
 Keywords: 
 Author-email: Pathways-on-Cloud Utilities Developers <pathwaysutils-dev@google.com>
@@ -11,7 +11,6 @@ License-File: LICENSE
 Requires-Dist: absl-py
 Requires-Dist: fastapi
 Requires-Dist: jax>=0.10.0
-Requires-Dist: orbax-checkpoint>=0.12.3
 Requires-Dist: uvicorn
 Requires-Dist: requests
 Requires-Dist: packaging
@@ -61,9 +60,8 @@ pip install 'pathwaysutils[sps]'
 
 ## Core Modules
 
-- `pathwaysutils.initialize()` registers the Pathways IFRT proxy backend,
-  configures the compilation cache and XProf trace hooks, and registers Orbax
-  checkpoint handlers.
+- `pathwaysutils.initialize()` registers the Pathways IFRT proxy backend and
+  configures the compilation cache and XProf trace hooks.
 - `pathwaysutils.reshard.reshard` reshards arrays and PyTrees across device
   meshes directly on Pathways workers via the IFRT `RemapArray` API without
   routing tensors through controller memory.

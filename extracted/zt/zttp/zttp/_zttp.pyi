@@ -257,6 +257,9 @@ class RemoteProtocolError(ProtocolError):
 class LocalProtocolError(ProtocolError):
     """You used the send API in a way that cannot produce a valid message."""
 
+class StreamLimitError(LocalProtocolError):
+    """Opening a new request stream exceeded the peer's QUIC stream limit."""
+
 @final
 class Stream:
     """A borrowed, re-validated handle to one stream - the single send surface for
@@ -312,6 +315,8 @@ class Connection:
         ephemeral_seed: bytes | None = ...,
         alpn: bytes | None = ...,
         resumption: SessionResumption | None = ...,
+        qpack_max_table_capacity: int | None = ...,
+        qpack_blocked_streams: int | None = ...,
     ) -> H3Connection: ...
     @overload
     def __new__(
@@ -331,6 +336,8 @@ class Connection:
         early_data: bool = ...,
         remembered_transport_params: bytes | None = ...,
         validation_token: bytes | None = ...,
+        qpack_max_table_capacity: int | None = ...,
+        qpack_blocked_streams: int | None = ...,
     ) -> H3Connection: ...
     @overload
     def __new__(cls, role: int, protocol: Literal[2]) -> H2Connection: ...
@@ -408,8 +415,15 @@ class H2Connection(Connection):
     def initiate_connection(self) -> None:
         """Emit the connection preface (client preface + SETTINGS, or the server's SETTINGS) now."""
 
-    def send_request(self, method: bytes, target: bytes, version: bytes, headers: list[tuple[bytes, bytes]]) -> Stream:
-        """Open a request stream and return its `Stream` (client role)."""
+    def send_request(
+        self,
+        method: bytes,
+        target: bytes,
+        version: bytes,
+        headers: list[tuple[bytes, bytes]],
+        end_stream: bool = ...,
+    ) -> Stream:
+        """Open a request stream and return its `Stream` (client role). ASCII header names are lowercased."""
 
     def initiate_upgrade_connection(
         self,
@@ -521,8 +535,21 @@ class H3Connection(Connection):
     def initiate_connection(self) -> None:
         """Open the control stream and send `SETTINGS` now, rather than lazily on the first response."""
 
-    def send_request(self, method: bytes, target: bytes, version: bytes, headers: list[tuple[bytes, bytes]]) -> Stream:
-        """Open a request stream and return its `Stream` (client role)."""
+    def send_request(
+        self,
+        method: bytes,
+        target: bytes,
+        version: bytes,
+        headers: list[tuple[bytes, bytes]],
+        end_stream: bool = ...,
+    ) -> Stream:
+        """Open a request stream and return its `Stream` (client role). ASCII header names are lowercased."""
+
+    def handshake_complete(self) -> bool:
+        """Whether the QUIC TLS handshake has completed."""
+
+    def can_open_stream(self) -> bool:
+        """Whether a client connection can open another request stream right now."""
 
     def send_session_ticket(
         self,

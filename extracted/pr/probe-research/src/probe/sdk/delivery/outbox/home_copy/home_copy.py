@@ -12,6 +12,7 @@ import re
 import secrets
 import shutil
 import socket
+import stat as stat_module
 import threading
 import time
 from pathlib import Path
@@ -58,15 +59,29 @@ _NO_CAP = 1 << 62
 _FULL_ERRNOS = frozenset({errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC)})
 #: Never copied: a live SQLite file read mid-write is torn, and only finished deliveries are in it (receipts).
 _SKIPPED_NAMES = frozenset({"receipts-v1.sqlite3"})
-#: Never copied: a big file's upload names this machine's staged copy and may be mid-way on the server; only the pod
-#: spill's import re-points one (`app/runs/lifecycle/pod_spill/sanitize.py`), so a copy would only dead-letter it.
-_SKIPPED_FOLDER = "multipart/"
+#: A big file's upload: its op goes in, never its staged bytes (`_read_portable_upload`: the copy names the file's own
+#: path and the sha256 logged, for the machine that takes it to check, `multipart.resume_from_source`).
+_MULTIPART_FOLDER = "multipart"
+#: The folders of a queue's big-file uploads that hold one still to send.
+_MULTIPART_WORK = frozenset({"multipart/ops", "multipart/held"})
 #: What an upload whose bytes were never staged needs: no copy holds it, so the op stays out of the copy.
 _UNSTAGED = "\0unstaged"
+#: A big file's upload op (`multipart.KIND`; not imported: the copy's module stays light).
+_MULTIPART_KIND = "multipart_upload"
 #: The folders that hold writes still to send: a queue with a file in one keeps its copy.
-WORK_FOLDERS = frozenset({"ops", "held", "failed", "spill", "waiting", "intents"})
+WORK_FOLDERS = frozenset({"ops", "held", "failed", "spill", "waiting", "intents"}) | _MULTIPART_WORK
 #: A queued op's file name starts with its place in line (`Journal._op_filename`): the copy takes writes in that order.
 _QUEUE_ORDER = re.compile(r"\d{12}-")
+
+
+class _NotReady(Exception):
+    """A big file's upload the copy cannot hold now: left out of this save. ``is_changed``: its bytes are not the
+    ones a copy already holds (changed, gone, or a file no other machine reads), so that copy goes too; else (a read
+    that may pass) it stays."""
+
+    def __init__(self, *, is_changed: bool) -> None:
+        super().__init__()
+        self.is_changed = is_changed
 
 
 class CopyFate(StrEnum):
@@ -104,6 +119,10 @@ class HomeCopy:
         self._sizes: dict[str, int] = {}
         #: Each op file's name, mtime, the staged bytes it needs and its producer, read once per change.
         self._ops: dict[str, tuple[int, str | None, str | None]] = {}
+        #: A big file's staged copy (op id and identity) -> its (sha256, size), hashed here once when its drain has not.
+        self._hashes: dict[str, tuple[str, int]] = {}
+        #: A copied upload's op file: its file's path and (dev, ino, size, mtime_ns) when the copy last checked it.
+        self._sources: dict[str, tuple[str, tuple]] = {}
         #: The names in the local `copied` list (each written once).
         self._listed: set[str] | None = None
         #: The copy's owners as last written (local and in the home).
@@ -191,7 +210,7 @@ class HomeCopy:
             # be taken again whole (review round 5 on #7300). The keeper reads where it went (`read_fate`).
             return 0
         members = {member.name: member for member in make_spill_plan(self.queue, max_bytes=_NO_CAP).members
-                   if member.name.rsplit("/", 1)[-1] not in _SKIPPED_NAMES and not _is_multipart(member.name)}
+                   if member.name.rsplit("/", 1)[-1] not in _SKIPPED_NAMES and _is_copied(member.name)}
         if self._copied is None:
             self._sizes, self._made = {}, set()
             self._copied = self._list_copied() if self.folder.is_dir() else {}
@@ -230,9 +249,15 @@ class HomeCopy:
             for name, source in wanted.items():
                 try:
                     stat = source.stat()
-                    if self._copied.get(name) == stat.st_mtime_ns:
+                    if self._copied.get(name) == stat.st_mtime_ns and not self._has_source_moved(name, source):
                         continue
                     self._write(temp, name, source, stat.st_mtime_ns)
+                except _NotReady as not_ready:
+                    # An older copy of a changed file goes, so no take holds a version the node moved past: the node
+                    # keeps and sends it (Codex on #7334). A read that may pass keeps it (review of #7334).
+                    if not_ready.is_changed and name in self._copied:
+                        self._drop([name])
+                    continue
                 except FileNotFoundError:
                     if not source.exists():
                         continue  # sent meanwhile
@@ -437,7 +462,9 @@ class HomeCopy:
 
     def _write(self, temp: Path, name: str, source: Path, mtime: int) -> None:
         """Copy ``source`` to the copy's ``name`` by way of the temp folder, keeping ``mtime``. An op file is read whole
-        (and stamped, `_stamp_possibly_sent`); staged bytes are streamed, never held in memory."""
+        (and stamped, `_stamp_possibly_sent`; a big file's upload made portable, `_read_portable_upload`); staged bytes
+        are streamed, never held in memory. Raises `_NotReady` for an upload that cannot go in yet."""
+        data = self._read_portable_upload(source) if _get_folder(name) in _MULTIPART_WORK else None
         destination = self.target / name
         level = self.target
         for part in Path(name).parent.parts:
@@ -446,13 +473,123 @@ class HomeCopy:
         staged = temp / f"{os.getpid()}-{threading.get_ident()}"
         descriptor = os.open(staged, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o600)
         with os.fdopen(descriptor, "wb") as handle:
-            if name.endswith(".json"):
+            if data is not None:
+                handle.write(data)
+            elif name.endswith(".json"):
                 handle.write(_stamp_possibly_sent(source.read_bytes()))
             else:
                 with source.open("rb") as reader:
                     shutil.copyfileobj(reader, handle, 1024 * 1024)
         os.utime(staged, ns=(mtime, mtime))
         os.replace(staged, destination)
+
+    def _read_portable_upload(self, source: Path) -> bytes:
+        """A big file's upload op as the copy holds it: never this machine's staged copy (its bytes stay here), but
+        the file's own path, read in place and never deleted (`stage_mode: none`), and what was logged
+        (`HOME_COPY_KEY`: this host, the sha256 and size) for the machine that takes the copy to check before a part
+        goes (`resume_from_source`). The sha256 is its drain's, else hashed here once (an outage stops the drain
+        before it hashes). Raises `_NotReady` unless the file is on storage other machines mount and holds those
+        bytes now: else the node's staged copy is the only one, and the upload stays with the node (`_check_source`)."""
+        from probe.sdk.artifact.storage_handlers.multipart.parts import _hash_staged
+        from probe.sdk.artifact.storage_handlers.multipart.repoint import HOME_COPY_KEY
+
+        from ...journal.contract import is_blob_name
+        from ...journal.uploads import is_drain_fenced
+
+        if is_drain_fenced():
+            raise _NotReady(is_changed=True)  # a fenced caller's path never goes to an unfenced taker (review of #7334)
+        try:
+            op = json.loads(source.read_bytes())
+        except ValueError:
+            raise _NotReady(is_changed=False) from None  # torn mid-write: the next save
+        state = op.get("multipart") if isinstance(op, dict) else None
+        upload = op.get("upload") if isinstance(op, dict) else None
+        if not isinstance(state, dict) or not isinstance(upload, dict):
+            raise _NotReady(is_changed=True)
+        sha, size = upload.get("blob"), upload.get("size_bytes")
+        if not is_blob_name(sha) or not isinstance(size, int):
+            identity = state.get("identity") if isinstance(state.get("identity"), dict) else {}
+            key = ":".join(str(part) for part in (op.get("op_id"), *(identity.get(field) for field in (
+                "dev", "ino", "size", "mtime_ns"))))
+            if key not in self._hashes:
+                try:
+                    self._hashes[key] = _hash_staged(state)
+                except Exception as error:  # noqa: BLE001 -- changed or gone mid-hash: left out until it can be said
+                    raise _NotReady(is_changed=_is_changed(error)) from None
+            sha, size = self._hashes[key]
+        checked = self._check_source(op, state, upload.get("src_path"), sha, size)
+        self._sources[str(source)] = (upload["src_path"], checked)
+        # `checked`: the file's stat this copy holds, read back by a restarted keeper (`_read_checked`).
+        state[HOME_COPY_KEY] = {"host": socket.gethostname(), "sha256": sha, "size": size,
+                                "stage_mode": state.get("stage_mode"), "checked": list(checked)}
+        state["stage_mode"] = "none"  # wherever the copy goes, no drain deletes the file it names
+        state["staged_path"] = upload.get("src_path") or ""
+        return json.dumps(op, separators=(",", ":")).encode()
+
+    def _has_source_moved(self, name: str, op_file: Path) -> bool:
+        """Whether a copied upload's file is no longer the one the copy checked (replaced, rewritten, gone): one stat
+        each save, since the op itself stays as it was while an outage stalls it (review of #7334), off this thread
+        and bounded (`_get_source_stat`). A read that may pass, or no answer, says no: the copy stays."""
+        if _get_folder(name) not in _MULTIPART_WORK:
+            return False
+        known = self._sources.get(str(op_file))
+        if known is None:
+            known = self._read_checked(name)
+            if known is None:
+                return True  # a copy with no record of its check (an older keeper's): checked again
+            self._sources[str(op_file)] = known
+        found = _get_source_stat(known[0])
+        if found is None:
+            return False
+        if isinstance(found, OSError):
+            return _is_changed(found)
+        return _get_signature(found) != known[1]
+
+    def _read_checked(self, name: str) -> tuple[str, tuple] | None:
+        """The file and stat the copy of ``name`` was checked against, from the copy itself: a restarted keeper reads
+        it back rather than hash every big file again (review of #7334)."""
+        from probe.sdk.artifact.storage_handlers.multipart.repoint import HOME_COPY_KEY
+
+        try:
+            op = json.loads((self.target / name).read_bytes())
+        except (OSError, ValueError):
+            return None
+        state = op.get("multipart") if isinstance(op, dict) else None
+        record = state.get(HOME_COPY_KEY) if isinstance(state, dict) else None
+        source = (op.get("upload") or {}).get("src_path") if isinstance(op.get("upload"), dict) else None
+        checked = record.get("checked") if isinstance(record, dict) else None
+        if not isinstance(source, str) or not isinstance(checked, list) or len(checked) != 4:
+            return None
+        return source, tuple(checked)
+
+    def _check_source(self, op: dict, state: dict, source: object, sha: str, size: int) -> tuple:
+        """Raise `_NotReady` unless ``source`` (the logged file's own path) is on storage other machines mount and
+        holds the logged bytes now: its staged file's own inode (a hardlink, or read in place), else hashed once.
+        A file in node-local `/tmp` or rotated since (`os.replace`) is one no taker could send (adversarial review of
+        #7334): the node keeps it, as before home copies held uploads. Returns the stat it checked (`_sources`)."""
+        from probe.sdk.artifact.hashing import fingerprint
+
+        if not isinstance(source, str) or not os.path.isabs(source) or not is_home_multi_host(Path(source)):
+            raise _NotReady(is_changed=True)
+        found = _get_source_stat(source)
+        if found is None or isinstance(found, OSError):
+            raise _NotReady(is_changed=found is not None and _is_changed(found))
+        if not stat_module.S_ISREG(found.st_mode) or found.st_size != size:
+            raise _NotReady(is_changed=True)
+        identity = state.get("identity") if isinstance(state.get("identity"), dict) else {}
+        checked = _get_signature(found)
+        here = dict(zip(("dev", "ino", "size", "mtime_ns"), checked))
+        if all(identity.get(field) == value for field, value in here.items()):
+            return checked  # the staged bytes' own file: hashed above
+        key = ":".join(str(part) for part in ("source", op.get("op_id"), *here.values()))
+        if key not in self._hashes:
+            try:
+                self._hashes[key] = fingerprint(source)
+            except OSError as error:
+                raise _NotReady(is_changed=_is_changed(error)) from None
+        if self._hashes[key][0] != sha:
+            raise _NotReady(is_changed=True)
+        return checked
 
     def _copy_kept_key(self, temp: Path) -> int:
         """The credential queue's kept key, so a drainer elsewhere sends its writes as their author (D6.2)."""
@@ -514,13 +651,22 @@ def hand_off_queue(queue: Path, held: set[str]) -> int:
             if not _take_drain_lock(handle, wait_for_lock=True, timeout=30.0):
                 raise TimeoutError(f"a drain holds {journal.drain_lock}")
             with file_lock(journal.append_lock):
+                uploads = []
                 for folder in WORK_FOLDERS:
                     base = journal.dir / folder
                     for path in base.rglob("*") if base.is_dir() else ():
                         if path.name in writes and path.is_file() and not path.is_symlink():
+                            if folder in _MULTIPART_WORK:
+                                with contextlib.suppress(OSError, ValueError):
+                                    uploads.append(json.loads(path.read_bytes()))
                             with contextlib.suppress(FileNotFoundError):
                                 path.unlink()
                                 removed += 1
+                if uploads:
+                    from probe.sdk.artifact.storage_handlers.multipart.staging import release_discarded
+
+                    # Their staged copies (gigabytes) go now: an emptied queue may see no later drain to collect them.
+                    release_discarded(journal, uploads)
                 # Staged bytes go only when no write left here needs them: two uploads of the same bytes share one
                 # blob (Codex on #7300).
                 needed = _list_needed_blobs(journal.dir)
@@ -585,12 +731,16 @@ def _get_folder(name: str) -> str:
     parts = name.split("/")
     if parts[0] == DELIVERY_NAMESPACE:
         parts = parts[1:]
+    if parts[0] == _MULTIPART_FOLDER and len(parts) > 2:
+        return f"{_MULTIPART_FOLDER}/{parts[1]}"  # a big file's own queue (`multipart/ops/`, `multipart/held/`)
     return parts[0] if len(parts) > 1 else ""
 
 
-def _is_multipart(name: str) -> bool:
-    """Whether ``name`` (below the queue, or its receipt namespace) is a big file's upload state or bytes."""
-    return name.startswith(_SKIPPED_FOLDER) or f"/{_SKIPPED_FOLDER}" in name
+def _is_copied(name: str) -> bool:
+    """Whether ``name`` (below the queue, or its receipt namespace) may go in a copy: of a big file's upload, only
+    its op (`_MULTIPART_WORK`), never its staged bytes or a dead letter whose bytes went at its end."""
+    folder = _get_folder(name)
+    return folder in _MULTIPART_WORK or not (folder == _MULTIPART_FOLDER or folder.startswith(f"{_MULTIPART_FOLDER}/"))
 
 
 def _get_host_label() -> str:
@@ -637,6 +787,33 @@ def read_descriptor(folder: Path) -> dict:
     return {}
 
 
+def _get_source_stat(path: str) -> os.stat_result | OSError | None:
+    """``path``'s stat, or the error it raised, on the home helper's thread (`run_home_look`): None when its storage
+    did not answer in time, so a hung hard mount never holds the keeper's saves of small writes (S6)."""
+    from probe.foundation.durable.home_look import run_home_look
+
+    def look() -> os.stat_result | OSError:
+        try:
+            return os.stat(path)
+        except OSError as error:
+            return error
+
+    return run_home_look(look, None, Path(path).parent)
+
+
+def _get_signature(found: os.stat_result) -> tuple:
+    """What says a file is the one checked: (dev, ino, size, mtime_ns)."""
+    return found.st_dev, found.st_ino, found.st_size, found.st_mtime_ns
+
+
+def _is_changed(error: BaseException) -> bool:
+    """Whether a failed read says the bytes are not there (gone, not readable, changed mid-hash), not one that may
+    pass (an NFS timeout, EIO): the second keeps a copy already made."""
+    from probe.sdk.artifact.storage_handlers.multipart.repoint import NOT_HERE_ERRNOS
+
+    return not isinstance(error, OSError) or error.errno in NOT_HERE_ERRNOS
+
+
 def is_home_multi_host(home: Path) -> bool:
     """Is ``home`` storage other machines mount (a network filesystem, not a VM's share of its host)? From the
     mount table alone, never the home itself: a frozen home never holds a caller (S6). One rule for whether a copy is
@@ -664,6 +841,9 @@ def _read_op_facts(name: str, data: bytes) -> tuple[str | None, str | None]:
     if not isinstance(op, dict):
         return None, None
     producer = op.get("producer_id") if isinstance(op.get("producer_id"), str) else None
+    if op.get("kind") == _MULTIPART_KIND:
+        # Its own queue, written outside `_append`: its producer is `queued_by`. No staged bytes go with it.
+        return None, producer or (op.get("queued_by") if isinstance(op.get("queued_by"), str) else None)
     upload = op.get("upload")
     if not isinstance(upload, dict):
         return None, producer

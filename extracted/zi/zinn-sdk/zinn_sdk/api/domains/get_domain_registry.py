@@ -103,8 +103,10 @@ def sync_detailed(
 
     A registry that does not answer is a `503`, never an empty body and never a `404` — "the registry is
     quiet" and "this domain is not registered" are different facts and RDAP cannot reliably tell them
-    apart (a stale bootstrap map 404s from the wrong registry). Requires `sites.view`, RLS-scoped; a
-    domain the caller cannot see is a `404`.
+    apart (a stale bootstrap map 404s from the wrong registry). A domain REGISTERED through us whose
+    registry does not answer (or publishes no RDAP at all, e.g. `.my`) is a `200` read from our own
+    registrar record instead, `checked_at` being when we last recorded it. Requires `sites.view`, RLS-
+    scoped; a domain the caller cannot see is a `404`.
 
     Args:
         domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -156,8 +158,10 @@ def sync(
 
     A registry that does not answer is a `503`, never an empty body and never a `404` — "the registry is
     quiet" and "this domain is not registered" are different facts and RDAP cannot reliably tell them
-    apart (a stale bootstrap map 404s from the wrong registry). Requires `sites.view`, RLS-scoped; a
-    domain the caller cannot see is a `404`.
+    apart (a stale bootstrap map 404s from the wrong registry). A domain REGISTERED through us whose
+    registry does not answer (or publishes no RDAP at all, e.g. `.my`) is a `200` read from our own
+    registrar record instead, `checked_at` being when we last recorded it. Requires `sites.view`, RLS-
+    scoped; a domain the caller cannot see is a `404`.
 
     Args:
         domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -204,8 +208,10 @@ async def asyncio_detailed(
 
     A registry that does not answer is a `503`, never an empty body and never a `404` — "the registry is
     quiet" and "this domain is not registered" are different facts and RDAP cannot reliably tell them
-    apart (a stale bootstrap map 404s from the wrong registry). Requires `sites.view`, RLS-scoped; a
-    domain the caller cannot see is a `404`.
+    apart (a stale bootstrap map 404s from the wrong registry). A domain REGISTERED through us whose
+    registry does not answer (or publishes no RDAP at all, e.g. `.my`) is a `200` read from our own
+    registrar record instead, `checked_at` being when we last recorded it. Requires `sites.view`, RLS-
+    scoped; a domain the caller cannot see is a `404`.
 
     Args:
         domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -255,8 +261,10 @@ async def asyncio(
 
     A registry that does not answer is a `503`, never an empty body and never a `404` — "the registry is
     quiet" and "this domain is not registered" are different facts and RDAP cannot reliably tell them
-    apart (a stale bootstrap map 404s from the wrong registry). Requires `sites.view`, RLS-scoped; a
-    domain the caller cannot see is a `404`.
+    apart (a stale bootstrap map 404s from the wrong registry). A domain REGISTERED through us whose
+    registry does not answer (or publishes no RDAP at all, e.g. `.my`) is a `200` read from our own
+    registrar record instead, `checked_at` being when we last recorded it. Requires `sites.view`, RLS-
+    scoped; a domain the caller cannot see is a `404`.
 
     Args:
         domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

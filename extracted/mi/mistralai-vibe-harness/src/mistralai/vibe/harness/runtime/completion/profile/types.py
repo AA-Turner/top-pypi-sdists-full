@@ -158,6 +158,8 @@ class ProviderFormat:
     reasoning_setting: ReasoningSetting | None
     wire_max_tokens: int | None
     structured_output: bool
+    # The model picks its own temperature and top_p, so a request sends neither.
+    picks_own_sampling: bool
 
     def __post_init__(self) -> None:
         _require_optional_positive("wire_max_tokens", self.wire_max_tokens)
@@ -183,6 +185,7 @@ class WarningCode(StrEnum):
     CATALOGUE_UNAVAILABLE = "catalogue_unavailable"
     REASONING_BUDGET_UNAVAILABLE = "reasoning_budget_unavailable"
     IMAGES_REPLACED = "images_replaced"
+    SAMPLING_LEFT_OFF = "sampling_left_off"
 
 
 @dataclass(frozen=True, slots=True)
@@ -209,6 +212,8 @@ class ExplicitFacts:
     reasoning_levels: ReasoningSupport | None = None
     # The `max_tokens` every request sends, where the user pinned one.
     max_tokens: int | None = None
+    # Whether the user set a temperature or a top_p.
+    sampling: bool = False
 
     def __post_init__(self) -> None:
         _require_optional_positive("context_window", self.context_window)
@@ -245,6 +250,8 @@ class KnownModel:
     image_cost: ImageCostRule | None = None
     # The most images one request may hold on Mistral's public API.
     max_images: int | None = None
+    # The Mistral API picks temperature and top_p for each reasoning effort.
+    picks_own_sampling: bool = False
 
 
 @dataclass(frozen=True, slots=True)

@@ -8,7 +8,7 @@ fn main() {
     if matches!(target_os.as_str(), "linux" | "macos") {
         // Embedding test binaries need the same Python library that PyO3 links,
         // even when a managed interpreter installs it outside system paths.
-        if let Some(lib_dir) = pyo3_build_config::get().lib_dir() {
+        if let Some(lib_dir) = pyo3_build_config::get().lib_dir.as_ref() {
             println!("cargo:rustc-link-arg=-Wl,-rpath,{lib_dir}");
         }
     }

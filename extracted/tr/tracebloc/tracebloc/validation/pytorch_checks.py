@@ -1,5 +1,7 @@
+import itertools
 import os
-from typing import Any
+from collections.abc import Iterable, Iterator
+from typing import Any, TypeVar
 
 import torch
 
@@ -40,6 +42,32 @@ def _capped_seq_len(declared: str | int | None) -> int:  # pyright: ignore[repor
     if declared is None or declared == "":
         return _MAX_VALIDATION_SEQ_LEN
     return min(int(declared), _MAX_VALIDATION_SEQ_LEN)
+
+
+_Batch = TypeVar("_Batch")
+
+
+def smoke_batch_size(declared: Any) -> int:
+    """The batch a smoke check runs: the model's declared one, never above
+    ``_MAX_VALIDATION_BATCH_SIZE``, so the check's memory does not grow with the
+    batch the model trains at (tracebloc-py-package#1753)."""
+    try:
+        size = int(declared)
+    except (TypeError, ValueError):
+        return _MAX_VALIDATION_BATCH_SIZE
+    if size < 1:
+        # Training could never run this batch: fail the check, as the uncapped
+        # DataLoader did, rather than check a batch the model does not declare.
+        raise ValueError(
+            f"batch_size should be a positive integer value, but got batch_size={size}"
+        )
+    return min(size, _MAX_VALIDATION_BATCH_SIZE)
+
+
+def smoke_batches(batches: Iterable[_Batch]) -> Iterator[_Batch]:
+    """At most ``_MAX_VALIDATION_BATCHES`` of ``batches``: a smoke check proves one
+    forward -> backward -> step, never a pass over all its dummy data."""
+    return itertools.islice(batches, _MAX_VALIDATION_BATCHES)
 
 
 class TorchChecks:

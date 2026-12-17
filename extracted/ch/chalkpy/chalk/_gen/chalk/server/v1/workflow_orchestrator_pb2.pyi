@@ -28,6 +28,18 @@ class WorkflowOrchestratorExecutionStatus(int, metaclass=_enum_type_wrapper.Enum
     WORKFLOW_ORCHESTRATOR_EXECUTION_STATUS_CONTINUED_AS_NEW: _ClassVar[WorkflowOrchestratorExecutionStatus]
     WORKFLOW_ORCHESTRATOR_EXECUTION_STATUS_TIMED_OUT: _ClassVar[WorkflowOrchestratorExecutionStatus]
 
+class WorkflowIdConflictPolicy(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    WORKFLOW_ID_CONFLICT_POLICY_UNSPECIFIED: _ClassVar[WorkflowIdConflictPolicy]
+    WORKFLOW_ID_CONFLICT_POLICY_FAIL: _ClassVar[WorkflowIdConflictPolicy]
+    WORKFLOW_ID_CONFLICT_POLICY_USE_EXISTING: _ClassVar[WorkflowIdConflictPolicy]
+
+class WorkflowIdReusePolicy(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    WORKFLOW_ID_REUSE_POLICY_UNSPECIFIED: _ClassVar[WorkflowIdReusePolicy]
+    WORKFLOW_ID_REUSE_POLICY_ALLOW: _ClassVar[WorkflowIdReusePolicy]
+    WORKFLOW_ID_REUSE_POLICY_REJECT: _ClassVar[WorkflowIdReusePolicy]
+
 WORKFLOW_ORCHESTRATOR_EXECUTION_STATUS_UNSPECIFIED: WorkflowOrchestratorExecutionStatus
 WORKFLOW_ORCHESTRATOR_EXECUTION_STATUS_RUNNING: WorkflowOrchestratorExecutionStatus
 WORKFLOW_ORCHESTRATOR_EXECUTION_STATUS_COMPLETED: WorkflowOrchestratorExecutionStatus
@@ -36,6 +48,12 @@ WORKFLOW_ORCHESTRATOR_EXECUTION_STATUS_CANCELED: WorkflowOrchestratorExecutionSt
 WORKFLOW_ORCHESTRATOR_EXECUTION_STATUS_TERMINATED: WorkflowOrchestratorExecutionStatus
 WORKFLOW_ORCHESTRATOR_EXECUTION_STATUS_CONTINUED_AS_NEW: WorkflowOrchestratorExecutionStatus
 WORKFLOW_ORCHESTRATOR_EXECUTION_STATUS_TIMED_OUT: WorkflowOrchestratorExecutionStatus
+WORKFLOW_ID_CONFLICT_POLICY_UNSPECIFIED: WorkflowIdConflictPolicy
+WORKFLOW_ID_CONFLICT_POLICY_FAIL: WorkflowIdConflictPolicy
+WORKFLOW_ID_CONFLICT_POLICY_USE_EXISTING: WorkflowIdConflictPolicy
+WORKFLOW_ID_REUSE_POLICY_UNSPECIFIED: WorkflowIdReusePolicy
+WORKFLOW_ID_REUSE_POLICY_ALLOW: WorkflowIdReusePolicy
+WORKFLOW_ID_REUSE_POLICY_REJECT: WorkflowIdReusePolicy
 
 class WorkflowOrchestratorNamespace(_message.Message):
     __slots__ = ("name", "state", "description")
@@ -305,15 +323,24 @@ class DescribeWorkflowOrchestratorWorkflowRequest(_message.Message):
     ) -> None: ...
 
 class DescribeWorkflowOrchestratorWorkflowResponse(_message.Message):
-    __slots__ = ("workflow", "pending_activities")
+    __slots__ = ("workflow", "pending_activities", "input", "workflow_version_id", "version")
     WORKFLOW_FIELD_NUMBER: _ClassVar[int]
     PENDING_ACTIVITIES_FIELD_NUMBER: _ClassVar[int]
+    INPUT_FIELD_NUMBER: _ClassVar[int]
+    WORKFLOW_VERSION_ID_FIELD_NUMBER: _ClassVar[int]
+    VERSION_FIELD_NUMBER: _ClassVar[int]
     workflow: WorkflowOrchestratorExecutionSummary
     pending_activities: _containers.RepeatedCompositeFieldContainer[WorkflowOrchestratorPendingActivity]
+    input: _struct_pb2.Struct
+    workflow_version_id: str
+    version: int
     def __init__(
         self,
         workflow: _Optional[_Union[WorkflowOrchestratorExecutionSummary, _Mapping]] = ...,
         pending_activities: _Optional[_Iterable[_Union[WorkflowOrchestratorPendingActivity, _Mapping]]] = ...,
+        input: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ...,
+        workflow_version_id: _Optional[str] = ...,
+        version: _Optional[int] = ...,
     ) -> None: ...
 
 class GetWorkflowOrchestratorWorkflowHistoryRequest(_message.Message):
@@ -366,21 +393,24 @@ class GetWorkflowOrchestratorConnectionDetailsResponse(_message.Message):
     ) -> None: ...
 
 class SendWorkflowMessageRequest(_message.Message):
-    __slots__ = ("workflow_id", "run_id", "name", "payload")
+    __slots__ = ("workflow_id", "run_id", "name", "payload", "request_id")
     WORKFLOW_ID_FIELD_NUMBER: _ClassVar[int]
     RUN_ID_FIELD_NUMBER: _ClassVar[int]
     NAME_FIELD_NUMBER: _ClassVar[int]
     PAYLOAD_FIELD_NUMBER: _ClassVar[int]
+    REQUEST_ID_FIELD_NUMBER: _ClassVar[int]
     workflow_id: str
     run_id: str
     name: str
     payload: _struct_pb2.Value
+    request_id: str
     def __init__(
         self,
         workflow_id: _Optional[str] = ...,
         run_id: _Optional[str] = ...,
         name: _Optional[str] = ...,
         payload: _Optional[_Union[_struct_pb2.Value, _Mapping]] = ...,
+        request_id: _Optional[str] = ...,
     ) -> None: ...
 
 class SendWorkflowMessageResponse(_message.Message):
@@ -460,30 +490,64 @@ class GetWorkflowOrchestratorWorkflowLineageResponse(_message.Message):
     ) -> None: ...
 
 class StartWorkflowRunRequest(_message.Message):
-    __slots__ = ("workflow_name", "input", "workflow_id", "task_queue")
+    __slots__ = (
+        "workflow_name",
+        "input",
+        "workflow_id",
+        "task_queue",
+        "id_conflict_policy",
+        "id_reuse_policy",
+        "request_id",
+        "workflow_version_id",
+    )
     WORKFLOW_NAME_FIELD_NUMBER: _ClassVar[int]
     INPUT_FIELD_NUMBER: _ClassVar[int]
     WORKFLOW_ID_FIELD_NUMBER: _ClassVar[int]
     TASK_QUEUE_FIELD_NUMBER: _ClassVar[int]
+    ID_CONFLICT_POLICY_FIELD_NUMBER: _ClassVar[int]
+    ID_REUSE_POLICY_FIELD_NUMBER: _ClassVar[int]
+    REQUEST_ID_FIELD_NUMBER: _ClassVar[int]
+    WORKFLOW_VERSION_ID_FIELD_NUMBER: _ClassVar[int]
     workflow_name: str
     input: _struct_pb2.Struct
     workflow_id: str
     task_queue: str
+    id_conflict_policy: WorkflowIdConflictPolicy
+    id_reuse_policy: WorkflowIdReusePolicy
+    request_id: str
+    workflow_version_id: str
     def __init__(
         self,
         workflow_name: _Optional[str] = ...,
         input: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ...,
         workflow_id: _Optional[str] = ...,
         task_queue: _Optional[str] = ...,
+        id_conflict_policy: _Optional[_Union[WorkflowIdConflictPolicy, str]] = ...,
+        id_reuse_policy: _Optional[_Union[WorkflowIdReusePolicy, str]] = ...,
+        request_id: _Optional[str] = ...,
+        workflow_version_id: _Optional[str] = ...,
     ) -> None: ...
 
 class StartWorkflowRunResponse(_message.Message):
-    __slots__ = ("workflow_id", "run_id")
+    __slots__ = ("workflow_id", "run_id", "workflow_version_id", "version", "already_exists")
     WORKFLOW_ID_FIELD_NUMBER: _ClassVar[int]
     RUN_ID_FIELD_NUMBER: _ClassVar[int]
+    WORKFLOW_VERSION_ID_FIELD_NUMBER: _ClassVar[int]
+    VERSION_FIELD_NUMBER: _ClassVar[int]
+    ALREADY_EXISTS_FIELD_NUMBER: _ClassVar[int]
     workflow_id: str
     run_id: str
-    def __init__(self, workflow_id: _Optional[str] = ..., run_id: _Optional[str] = ...) -> None: ...
+    workflow_version_id: str
+    version: int
+    already_exists: bool
+    def __init__(
+        self,
+        workflow_id: _Optional[str] = ...,
+        run_id: _Optional[str] = ...,
+        workflow_version_id: _Optional[str] = ...,
+        version: _Optional[int] = ...,
+        already_exists: bool = ...,
+    ) -> None: ...
 
 class ListWorkflowMessagesRequest(_message.Message):
     __slots__ = ("workflow_id", "run_id", "name", "after_sequence")
@@ -540,4 +604,84 @@ class ListWorkflowMessagesResponse(_message.Message):
     truncated: bool
     def __init__(
         self, messages: _Optional[_Iterable[_Union[WorkflowMessage, _Mapping]]] = ..., truncated: bool = ...
+    ) -> None: ...
+
+class CancelWorkflowRunRequest(_message.Message):
+    __slots__ = ("workflow_id", "run_id", "reason")
+    WORKFLOW_ID_FIELD_NUMBER: _ClassVar[int]
+    RUN_ID_FIELD_NUMBER: _ClassVar[int]
+    REASON_FIELD_NUMBER: _ClassVar[int]
+    workflow_id: str
+    run_id: str
+    reason: str
+    def __init__(
+        self, workflow_id: _Optional[str] = ..., run_id: _Optional[str] = ..., reason: _Optional[str] = ...
+    ) -> None: ...
+
+class CancelWorkflowRunResponse(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...
+
+class TerminateWorkflowRunRequest(_message.Message):
+    __slots__ = ("workflow_id", "run_id", "reason")
+    WORKFLOW_ID_FIELD_NUMBER: _ClassVar[int]
+    RUN_ID_FIELD_NUMBER: _ClassVar[int]
+    REASON_FIELD_NUMBER: _ClassVar[int]
+    workflow_id: str
+    run_id: str
+    reason: str
+    def __init__(
+        self, workflow_id: _Optional[str] = ..., run_id: _Optional[str] = ..., reason: _Optional[str] = ...
+    ) -> None: ...
+
+class TerminateWorkflowRunResponse(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...
+
+class GetWorkflowRunResultRequest(_message.Message):
+    __slots__ = ("workflow_id", "run_id", "wait_seconds")
+    WORKFLOW_ID_FIELD_NUMBER: _ClassVar[int]
+    RUN_ID_FIELD_NUMBER: _ClassVar[int]
+    WAIT_SECONDS_FIELD_NUMBER: _ClassVar[int]
+    workflow_id: str
+    run_id: str
+    wait_seconds: int
+    def __init__(
+        self, workflow_id: _Optional[str] = ..., run_id: _Optional[str] = ..., wait_seconds: _Optional[int] = ...
+    ) -> None: ...
+
+class GetWorkflowRunResultResponse(_message.Message):
+    __slots__ = ("run_id", "status", "result", "failure_message", "next_run_id", "failure")
+    RUN_ID_FIELD_NUMBER: _ClassVar[int]
+    STATUS_FIELD_NUMBER: _ClassVar[int]
+    RESULT_FIELD_NUMBER: _ClassVar[int]
+    FAILURE_MESSAGE_FIELD_NUMBER: _ClassVar[int]
+    NEXT_RUN_ID_FIELD_NUMBER: _ClassVar[int]
+    FAILURE_FIELD_NUMBER: _ClassVar[int]
+    run_id: str
+    status: WorkflowOrchestratorExecutionStatus
+    result: _struct_pb2.Value
+    failure_message: str
+    next_run_id: str
+    failure: WorkflowRunFailure
+    def __init__(
+        self,
+        run_id: _Optional[str] = ...,
+        status: _Optional[_Union[WorkflowOrchestratorExecutionStatus, str]] = ...,
+        result: _Optional[_Union[_struct_pb2.Value, _Mapping]] = ...,
+        failure_message: _Optional[str] = ...,
+        next_run_id: _Optional[str] = ...,
+        failure: _Optional[_Union[WorkflowRunFailure, _Mapping]] = ...,
+    ) -> None: ...
+
+class WorkflowRunFailure(_message.Message):
+    __slots__ = ("message", "type", "stack_trace")
+    MESSAGE_FIELD_NUMBER: _ClassVar[int]
+    TYPE_FIELD_NUMBER: _ClassVar[int]
+    STACK_TRACE_FIELD_NUMBER: _ClassVar[int]
+    message: str
+    type: str
+    stack_trace: str
+    def __init__(
+        self, message: _Optional[str] = ..., type: _Optional[str] = ..., stack_trace: _Optional[str] = ...
     ) -> None: ...

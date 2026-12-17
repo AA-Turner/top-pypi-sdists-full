@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: tokensafe
-Version: 5.16.12
+Version: 5.16.16
 Summary: TokenSafe cuts what your agent reads, Sextant checks the running app, Review Gatekeeper gates the merge. One local install.
 Author-email: TokenSafe Team <support@tokensafe.dev>
 License-Expression: Apache-2.0
@@ -36,6 +36,7 @@ Requires-Dist: tree-sitter-cpp
 Requires-Dist: tree-sitter-ruby
 Requires-Dist: tree-sitter-swift
 Requires-Dist: Pillow>=13.0.0; python_version >= "3.11"
+Requires-Dist: tomli>=2.0.1; python_version < "3.11"
 Dynamic: license-file
 
 <p align="center">

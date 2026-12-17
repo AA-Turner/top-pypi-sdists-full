@@ -78,6 +78,10 @@ __all__ = ["find_route_matches", "junction_turn", "lane_shape"]
 
 logger = logging.getLogger(__name__)
 
+# The light bulb arrow for the ego's turn through a junction (an Autoware
+# map's ``arrow`` attribute; ``up`` is straight on).
+_ARROW_OF_TURN = {"left": "left", "right": "right", "straight": "up"}
+
 
 class _Exhausted(Exception):
     """The search ran out of steps."""
@@ -326,6 +330,8 @@ class _Search:
                 seg.opposite_lane, f.opposite(ll) is not None
             ):
                 return False
+            if not tristate_holds(seg.private, f.is_private(ll)):
+                return False
         last = lanelets[-1]
         stop_s = f.length(last) if end_s is None else end_s
         stop_line = f.has_stop_line(last)
@@ -388,11 +394,25 @@ class _Search:
         if seg.length.min is not None or seg.length.max is not None:
             if not seg.length.contains(math.fsum(f.length(ll) for ll in way)):
                 return False
-        if seg.traffic_light != "any":
+        if not all(tristate_holds(seg.private, f.is_private(ll)) for ll in way):
+            return False
+        if seg.traffic_light != "any" or seg.traffic_light_arrow != "any":
             lit = any(f.has_traffic_light(ll) for ll in way) or (
                 entry is not None and f.has_traffic_light(entry)
             )
             if not tristate_holds(seg.traffic_light, lit):
+                return False
+            # Either answer about an arrow is about a signalised turn: an
+            # unsignalised junction has no arrow, but no "no arrow" either.
+            if seg.traffic_light_arrow != "any" and not lit:
+                return False
+        if seg.traffic_light_arrow != "any":
+            arrows: set[str] = set()
+            for ll in [*way, *([] if entry is None else [entry])]:
+                arrows |= f.traffic_light_arrows(ll)
+            bulb = _ARROW_OF_TURN.get(junction_turn(f, way))
+            has_arrow = bulb is not None and any(bulb in a.split("_") for a in arrows)
+            if not tristate_holds(seg.traffic_light_arrow, has_arrow):
                 return False
         if seg.form != "any" and junction_form(f.junction_arms(way)) != seg.form:
             return False
@@ -411,7 +431,9 @@ class _Search:
                 options = [
                     m
                     for m in members
-                    if m.approach == path.approach and m.turn == path.turn
+                    if m.approach == path.approach
+                    and m.turn == path.turn
+                    and tristate_holds(path.private, f.is_private(m.lanelet))
                 ]
                 if not options:
                     return False

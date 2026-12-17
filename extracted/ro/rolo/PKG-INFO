@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: rolo
-Version: 0.8.9
+Version: 0.9.0
 Dynamic: Description
 Dynamic: Description-Content-Type
 Summary: A Python framework for building HTTP-based server applications
@@ -224,15 +224,15 @@ Requires-Dist: requests>=2.20
 Requires-Dist: werkzeug>=3.0
 Requires-Dist: wsproto>=1.0.0
 Provides-Extra: dev
-Requires-Dist: black==23.10.0; extra == 'dev'
 Requires-Dist: coverage[toml]>=5.0.0; extra == 'dev'
 Requires-Dist: coveralls>=3.3; extra == 'dev'
+Requires-Dist: grpcio; extra == 'dev'
 Requires-Dist: httpx[http2]; extra == 'dev'
 Requires-Dist: hypercorn; extra == 'dev'
 Requires-Dist: pydantic; extra == 'dev'
 Requires-Dist: pytest-httpserver; extra == 'dev'
 Requires-Dist: pytest>=7.0; extra == 'dev'
-Requires-Dist: ruff==0.1.0; extra == 'dev'
+Requires-Dist: ruff==0.17.0; extra == 'dev'
 Requires-Dist: twisted[http2,tls]>=24; extra == 'dev'
 Requires-Dist: websocket-client>=1.7.0; extra == 'dev'
 Provides-Extra: docs

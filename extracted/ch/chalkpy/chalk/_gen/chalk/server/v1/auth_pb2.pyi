@@ -538,6 +538,7 @@ class GetTokenResponse(_message.Message):
         "environment_id_to_authority",
         "service_prefixes",
         "cluster_id_to_authority",
+        "impersonated_team_id",
     )
     class EnginesEntry(_message.Message):
         __slots__ = ("key", "value")
@@ -599,6 +600,7 @@ class GetTokenResponse(_message.Message):
     ENVIRONMENT_ID_TO_AUTHORITY_FIELD_NUMBER: _ClassVar[int]
     SERVICE_PREFIXES_FIELD_NUMBER: _ClassVar[int]
     CLUSTER_ID_TO_AUTHORITY_FIELD_NUMBER: _ClassVar[int]
+    IMPERSONATED_TEAM_ID_FIELD_NUMBER: _ClassVar[int]
     access_token: str
     token_type: str
     expires_in: int
@@ -611,6 +613,7 @@ class GetTokenResponse(_message.Message):
     environment_id_to_authority: _containers.ScalarMap[str, str]
     service_prefixes: _containers.ScalarMap[int, str]
     cluster_id_to_authority: _containers.ScalarMap[str, str]
+    impersonated_team_id: str
     def __init__(
         self,
         access_token: _Optional[str] = ...,
@@ -625,6 +628,7 @@ class GetTokenResponse(_message.Message):
         environment_id_to_authority: _Optional[_Mapping[str, str]] = ...,
         service_prefixes: _Optional[_Mapping[int, str]] = ...,
         cluster_id_to_authority: _Optional[_Mapping[str, str]] = ...,
+        impersonated_team_id: _Optional[str] = ...,
     ) -> None: ...
 
 class UpdateLinkSessionRequest(_message.Message):
@@ -679,6 +683,69 @@ class GetInternalWorkingTokenRequest(_message.Message):
         requested_lifetime: _Optional[_Union[_duration_pb2.Duration, _Mapping]] = ...,
     ) -> None: ...
 
+class AgentDelegation(_message.Message):
+    __slots__ = ("id", "user_id", "delegate", "created_at", "expires_at", "revoked_at", "revoked_by")
+    ID_FIELD_NUMBER: _ClassVar[int]
+    USER_ID_FIELD_NUMBER: _ClassVar[int]
+    DELEGATE_FIELD_NUMBER: _ClassVar[int]
+    CREATED_AT_FIELD_NUMBER: _ClassVar[int]
+    EXPIRES_AT_FIELD_NUMBER: _ClassVar[int]
+    REVOKED_AT_FIELD_NUMBER: _ClassVar[int]
+    REVOKED_BY_FIELD_NUMBER: _ClassVar[int]
+    id: str
+    user_id: str
+    delegate: str
+    created_at: _timestamp_pb2.Timestamp
+    expires_at: _timestamp_pb2.Timestamp
+    revoked_at: _timestamp_pb2.Timestamp
+    revoked_by: str
+    def __init__(
+        self,
+        id: _Optional[str] = ...,
+        user_id: _Optional[str] = ...,
+        delegate: _Optional[str] = ...,
+        created_at: _Optional[_Union[_timestamp_pb2.Timestamp, _Mapping]] = ...,
+        expires_at: _Optional[_Union[_timestamp_pb2.Timestamp, _Mapping]] = ...,
+        revoked_at: _Optional[_Union[_timestamp_pb2.Timestamp, _Mapping]] = ...,
+        revoked_by: _Optional[str] = ...,
+    ) -> None: ...
+
+class ListAgentDelegationsFilters(_message.Message):
+    __slots__ = ("user_ids", "include_inactive")
+    USER_IDS_FIELD_NUMBER: _ClassVar[int]
+    INCLUDE_INACTIVE_FIELD_NUMBER: _ClassVar[int]
+    user_ids: _containers.RepeatedScalarFieldContainer[str]
+    include_inactive: bool
+    def __init__(self, user_ids: _Optional[_Iterable[str]] = ..., include_inactive: bool = ...) -> None: ...
+
+class ListAgentDelegationsRequest(_message.Message):
+    __slots__ = ("filters",)
+    FILTERS_FIELD_NUMBER: _ClassVar[int]
+    filters: ListAgentDelegationsFilters
+    def __init__(self, filters: _Optional[_Union[ListAgentDelegationsFilters, _Mapping]] = ...) -> None: ...
+
+class ListAgentDelegationsResponse(_message.Message):
+    __slots__ = ("delegations",)
+    DELEGATIONS_FIELD_NUMBER: _ClassVar[int]
+    delegations: _containers.RepeatedCompositeFieldContainer[AgentDelegation]
+    def __init__(self, delegations: _Optional[_Iterable[_Union[AgentDelegation, _Mapping]]] = ...) -> None: ...
+
+class RevokeAgentDelegationsRequest(_message.Message):
+    __slots__ = ("id", "user_id", "all")
+    ID_FIELD_NUMBER: _ClassVar[int]
+    USER_ID_FIELD_NUMBER: _ClassVar[int]
+    ALL_FIELD_NUMBER: _ClassVar[int]
+    id: str
+    user_id: str
+    all: bool
+    def __init__(self, id: _Optional[str] = ..., user_id: _Optional[str] = ..., all: bool = ...) -> None: ...
+
+class RevokeAgentDelegationsResponse(_message.Message):
+    __slots__ = ("revoked_ids",)
+    REVOKED_IDS_FIELD_NUMBER: _ClassVar[int]
+    revoked_ids: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, revoked_ids: _Optional[_Iterable[str]] = ...) -> None: ...
+
 class GetInternalWorkingTokenResponse(_message.Message):
     __slots__ = (
         "access_token",
@@ -688,6 +755,7 @@ class GetInternalWorkingTokenResponse(_message.Message):
         "environment_id_to_name",
         "environment_id_to_authority",
         "service_prefixes",
+        "impersonated_team_id",
     )
     class EnginesEntry(_message.Message):
         __slots__ = ("key", "value")
@@ -736,6 +804,7 @@ class GetInternalWorkingTokenResponse(_message.Message):
     ENVIRONMENT_ID_TO_NAME_FIELD_NUMBER: _ClassVar[int]
     ENVIRONMENT_ID_TO_AUTHORITY_FIELD_NUMBER: _ClassVar[int]
     SERVICE_PREFIXES_FIELD_NUMBER: _ClassVar[int]
+    IMPERSONATED_TEAM_ID_FIELD_NUMBER: _ClassVar[int]
     access_token: str
     expires_at: _timestamp_pb2.Timestamp
     engines: _containers.ScalarMap[str, str]
@@ -743,6 +812,7 @@ class GetInternalWorkingTokenResponse(_message.Message):
     environment_id_to_name: _containers.ScalarMap[str, str]
     environment_id_to_authority: _containers.ScalarMap[str, str]
     service_prefixes: _containers.ScalarMap[int, str]
+    impersonated_team_id: str
     def __init__(
         self,
         access_token: _Optional[str] = ...,
@@ -752,6 +822,7 @@ class GetInternalWorkingTokenResponse(_message.Message):
         environment_id_to_name: _Optional[_Mapping[str, str]] = ...,
         environment_id_to_authority: _Optional[_Mapping[str, str]] = ...,
         service_prefixes: _Optional[_Mapping[int, str]] = ...,
+        impersonated_team_id: _Optional[str] = ...,
     ) -> None: ...
 
 class RenewInternalExchangeTokenRequest(_message.Message):
@@ -885,3 +956,183 @@ class UpdateUserProfileResponse(_message.Message):
     USER_FIELD_NUMBER: _ClassVar[int]
     user: AdapterUser
     def __init__(self, user: _Optional[_Union[AdapterUser, _Mapping]] = ...) -> None: ...
+
+class ApiClientInfo(_message.Message):
+    __slots__ = (
+        "client_id",
+        "name",
+        "user_id",
+        "user_email",
+        "created_at",
+        "valid_until",
+        "last_exchanged_at",
+        "revoked_at",
+    )
+    CLIENT_ID_FIELD_NUMBER: _ClassVar[int]
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    USER_ID_FIELD_NUMBER: _ClassVar[int]
+    USER_EMAIL_FIELD_NUMBER: _ClassVar[int]
+    CREATED_AT_FIELD_NUMBER: _ClassVar[int]
+    VALID_UNTIL_FIELD_NUMBER: _ClassVar[int]
+    LAST_EXCHANGED_AT_FIELD_NUMBER: _ClassVar[int]
+    REVOKED_AT_FIELD_NUMBER: _ClassVar[int]
+    client_id: str
+    name: str
+    user_id: str
+    user_email: str
+    created_at: _timestamp_pb2.Timestamp
+    valid_until: _timestamp_pb2.Timestamp
+    last_exchanged_at: _timestamp_pb2.Timestamp
+    revoked_at: _timestamp_pb2.Timestamp
+    def __init__(
+        self,
+        client_id: _Optional[str] = ...,
+        name: _Optional[str] = ...,
+        user_id: _Optional[str] = ...,
+        user_email: _Optional[str] = ...,
+        created_at: _Optional[_Union[_timestamp_pb2.Timestamp, _Mapping]] = ...,
+        valid_until: _Optional[_Union[_timestamp_pb2.Timestamp, _Mapping]] = ...,
+        last_exchanged_at: _Optional[_Union[_timestamp_pb2.Timestamp, _Mapping]] = ...,
+        revoked_at: _Optional[_Union[_timestamp_pb2.Timestamp, _Mapping]] = ...,
+    ) -> None: ...
+
+class ListApiClientsFilters(_message.Message):
+    __slots__ = ("user_id", "team_wide", "include_inactive")
+    USER_ID_FIELD_NUMBER: _ClassVar[int]
+    TEAM_WIDE_FIELD_NUMBER: _ClassVar[int]
+    INCLUDE_INACTIVE_FIELD_NUMBER: _ClassVar[int]
+    user_id: str
+    team_wide: bool
+    include_inactive: bool
+    def __init__(self, user_id: _Optional[str] = ..., team_wide: bool = ..., include_inactive: bool = ...) -> None: ...
+
+class ListApiClientsRequest(_message.Message):
+    __slots__ = ("filters", "limit", "cursor")
+    FILTERS_FIELD_NUMBER: _ClassVar[int]
+    LIMIT_FIELD_NUMBER: _ClassVar[int]
+    CURSOR_FIELD_NUMBER: _ClassVar[int]
+    filters: ListApiClientsFilters
+    limit: int
+    cursor: str
+    def __init__(
+        self,
+        filters: _Optional[_Union[ListApiClientsFilters, _Mapping]] = ...,
+        limit: _Optional[int] = ...,
+        cursor: _Optional[str] = ...,
+    ) -> None: ...
+
+class ListApiClientsResponse(_message.Message):
+    __slots__ = ("clients", "next_cursor")
+    CLIENTS_FIELD_NUMBER: _ClassVar[int]
+    NEXT_CURSOR_FIELD_NUMBER: _ClassVar[int]
+    clients: _containers.RepeatedCompositeFieldContainer[ApiClientInfo]
+    next_cursor: str
+    def __init__(
+        self, clients: _Optional[_Iterable[_Union[ApiClientInfo, _Mapping]]] = ..., next_cursor: _Optional[str] = ...
+    ) -> None: ...
+
+class RevokeApiClientRequest(_message.Message):
+    __slots__ = ("client_id",)
+    CLIENT_ID_FIELD_NUMBER: _ClassVar[int]
+    client_id: str
+    def __init__(self, client_id: _Optional[str] = ...) -> None: ...
+
+class RevokeApiClientResponse(_message.Message):
+    __slots__ = ("client",)
+    CLIENT_FIELD_NUMBER: _ClassVar[int]
+    client: ApiClientInfo
+    def __init__(self, client: _Optional[_Union[ApiClientInfo, _Mapping]] = ...) -> None: ...
+
+class McpOAuthGrantInfo(_message.Message):
+    __slots__ = (
+        "grant_id",
+        "client_name",
+        "user_id",
+        "user_email",
+        "resource",
+        "environment_id",
+        "scopes",
+        "consented_at",
+        "expires_at",
+        "last_refreshed_at",
+    )
+    GRANT_ID_FIELD_NUMBER: _ClassVar[int]
+    CLIENT_NAME_FIELD_NUMBER: _ClassVar[int]
+    USER_ID_FIELD_NUMBER: _ClassVar[int]
+    USER_EMAIL_FIELD_NUMBER: _ClassVar[int]
+    RESOURCE_FIELD_NUMBER: _ClassVar[int]
+    ENVIRONMENT_ID_FIELD_NUMBER: _ClassVar[int]
+    SCOPES_FIELD_NUMBER: _ClassVar[int]
+    CONSENTED_AT_FIELD_NUMBER: _ClassVar[int]
+    EXPIRES_AT_FIELD_NUMBER: _ClassVar[int]
+    LAST_REFRESHED_AT_FIELD_NUMBER: _ClassVar[int]
+    grant_id: str
+    client_name: str
+    user_id: str
+    user_email: str
+    resource: str
+    environment_id: str
+    scopes: _containers.RepeatedScalarFieldContainer[str]
+    consented_at: _timestamp_pb2.Timestamp
+    expires_at: _timestamp_pb2.Timestamp
+    last_refreshed_at: _timestamp_pb2.Timestamp
+    def __init__(
+        self,
+        grant_id: _Optional[str] = ...,
+        client_name: _Optional[str] = ...,
+        user_id: _Optional[str] = ...,
+        user_email: _Optional[str] = ...,
+        resource: _Optional[str] = ...,
+        environment_id: _Optional[str] = ...,
+        scopes: _Optional[_Iterable[str]] = ...,
+        consented_at: _Optional[_Union[_timestamp_pb2.Timestamp, _Mapping]] = ...,
+        expires_at: _Optional[_Union[_timestamp_pb2.Timestamp, _Mapping]] = ...,
+        last_refreshed_at: _Optional[_Union[_timestamp_pb2.Timestamp, _Mapping]] = ...,
+    ) -> None: ...
+
+class ListMcpOAuthGrantsFilters(_message.Message):
+    __slots__ = ("user_id", "team_wide", "environment_id")
+    USER_ID_FIELD_NUMBER: _ClassVar[int]
+    TEAM_WIDE_FIELD_NUMBER: _ClassVar[int]
+    ENVIRONMENT_ID_FIELD_NUMBER: _ClassVar[int]
+    user_id: str
+    team_wide: bool
+    environment_id: str
+    def __init__(
+        self, user_id: _Optional[str] = ..., team_wide: bool = ..., environment_id: _Optional[str] = ...
+    ) -> None: ...
+
+class ListMcpOAuthGrantsRequest(_message.Message):
+    __slots__ = ("filters", "limit", "cursor")
+    FILTERS_FIELD_NUMBER: _ClassVar[int]
+    LIMIT_FIELD_NUMBER: _ClassVar[int]
+    CURSOR_FIELD_NUMBER: _ClassVar[int]
+    filters: ListMcpOAuthGrantsFilters
+    limit: int
+    cursor: str
+    def __init__(
+        self,
+        filters: _Optional[_Union[ListMcpOAuthGrantsFilters, _Mapping]] = ...,
+        limit: _Optional[int] = ...,
+        cursor: _Optional[str] = ...,
+    ) -> None: ...
+
+class ListMcpOAuthGrantsResponse(_message.Message):
+    __slots__ = ("grants", "next_cursor")
+    GRANTS_FIELD_NUMBER: _ClassVar[int]
+    NEXT_CURSOR_FIELD_NUMBER: _ClassVar[int]
+    grants: _containers.RepeatedCompositeFieldContainer[McpOAuthGrantInfo]
+    next_cursor: str
+    def __init__(
+        self, grants: _Optional[_Iterable[_Union[McpOAuthGrantInfo, _Mapping]]] = ..., next_cursor: _Optional[str] = ...
+    ) -> None: ...
+
+class RevokeMcpOAuthGrantRequest(_message.Message):
+    __slots__ = ("grant_id",)
+    GRANT_ID_FIELD_NUMBER: _ClassVar[int]
+    grant_id: str
+    def __init__(self, grant_id: _Optional[str] = ...) -> None: ...
+
+class RevokeMcpOAuthGrantResponse(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...

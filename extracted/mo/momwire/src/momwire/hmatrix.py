@@ -43,9 +43,9 @@ import warnings
 import numpy as np
 
 from .bspline import BSplineSolver, _SplineBasis, _EK_SAME_EDGE, _ek_slice
-from ._port_solution import PortSolution, port_impedances, refuse_undriven
+from ._port_solution import PortSolution, refuse_undriven
 
-from . import _bspline_close_pairs, _fill_report
+from . import _bspline_close_pairs, _fill_report, _rotational_symmetry
 from . import _ground_mirror, _ground_refl, _potential_ground, _schedule, _sommerfeld
 from ._bspline_kernels import (
     _LADDER_PHASE_LIMITED_BELOW,
@@ -2465,6 +2465,24 @@ class HMatrixSolver(BSplineSolver):
         if self.ground_z is not None and self._has_buried_wires():
             raise NotImplementedError(f"{who}: {_BURIED_FAST_OPERATOR_REFUSAL}")
 
+    def _rotational_check(self):
+        """`rotational_symmetry=True` refused by name: the fast operator has
+        no sector solve.
+
+        This class runs `BSplineSolver`'s constructor, and its `resolve`
+        calls this check only for the keyword; the variable is declined
+        before it, off the same `solve_strategy` cell. Without the override
+        the keyword was accepted and adopted -- a sector map, the polylines
+        swapped for its idealisation -- while the accelerated solve read none
+        of it and the fill report labelled the H-matrix fill "sector"."""
+        strategies = type(self).capabilities.axes["solve_strategy"]
+        raise _rotational_symmetry.RotationalSymmetryRefused(
+            f"rotational symmetry: {type(self).__name__} has no sector solve "
+            f"(its solve_strategy is {', '.join(strategies)}). Drop "
+            "rotational_symmetry=True, or take the sector route on "
+            "BSplineSolver."
+        )
+
     def _build_operator(self):
         """Build the fast operator the constrained solve runs GMRES on. The
         generic accelerator returns its H-matrix; subclasses with a different
@@ -2554,54 +2572,18 @@ class HMatrixSolver(BSplineSolver):
         with _fill_report.fill_clock(self):
             H = self._build_operator()
 
-        v_per_feed = []
-        for w_i, arc_i, _v in self.feeds:
-            arc_at_knot = geom["per_wire"][w_i]["arc_at_knot"]
-            s_f_i = arc_i if arc_i is not None else arc_at_knot[-1] / 2.0
-            v_per_feed.append(
-                self._build_source_vector(
-                    geom,
-                    ctx["wire_knots"],
-                    ctx["wire_basis_global"],
-                    n,
-                    wi=w_i,
-                    s_f=s_f_i,
-                )
-            )
-        voltages = np.array([v for _, _, v in self.feeds], dtype=np.complex128)
-        v = np.zeros(n, dtype=np.complex128)
-        for V_i, v_i in zip(voltages, v_per_feed):
-            v += V_i * v_i
-
-        # Junction ports (#234). A driven port row differs from a zero
-        # constraint row only in where it lands: the constraint set keeps the
-        # rows whose outflow is forced to zero, while a port row multiplies
-        # its voltage into the RHS (its Lagrange multiplier is *given*, not
-        # solved for) and reads its current back off the same row. The
-        # augmented GMRES therefore needs no port concept — it is handed the
-        # shrunken constraint matrix and an already-driven RHS.
-        kcl_con, port_A, port_V = self._split_kcl_ports(ctx["kcl_A"])
-        v += port_V @ port_A
-        # Node gaps (#305): same additive drive/readout as the dense
-        # family's `_feed_drive_and_readout` — without this the accelerated
-        # route solved a node-gap-driven deck with a ZERO drive (empty z,
-        # silent) while the dense fallback answered correctly.
-        gap_cols, gap_V = self._node_gap_columns(ctx["wire_basis_global"], n)
-        v += gap_cols @ gap_V
-        port_vectors = (
-            v_per_feed
-            + list(port_A)
-            + [gap_cols[:, p] for p in range(gap_cols.shape[1])]
+        # The dense family's drive/readout algebra, called rather than
+        # re-spelled (#252): gap feeds, junction ports (#234) and node gaps
+        # (#305), whose earlier copy here once solved a node-gap-driven deck
+        # with a zero drive. A driven port row multiplies its voltage into the
+        # RHS instead of staying a constraint, so the augmented GMRES is
+        # handed the shrunken constraint matrix and an already-driven RHS.
+        v, port_vectors, _vpf_T, all_voltages, kcl_con = self._feed_drive_and_readout(
+            geom, ctx["wire_knots"], ctx["wire_basis_global"], n, ctx["kcl_A"]
         )
-        all_voltages = np.concatenate([voltages, port_V, gap_V])
-
         coeffs = self._solve_hmatrix(H, kcl_con, v[:, None])[:, 0]
         self._hmatrix = H
-
-        currents = np.array([u @ coeffs for u in port_vectors], dtype=np.complex128)
-        z_per = port_impedances(all_voltages, currents)
-        z = z_per[0] if z_per.shape[0] == 1 else z_per
-        return z, coeffs
+        return self._per_feed_z(coeffs, port_vectors, all_voltages), coeffs
 
     # ------------------------------------------------------------------
     # Size-based swept dispatch (issue #262)
@@ -2724,17 +2706,9 @@ class HMatrixSolver(BSplineSolver):
             return super().compute_impedance_swept(k_array)
         _refuse_complex_k(k_array, "HMatrixSolver.compute_impedance_swept")
         k_array = np.asarray(k_array, dtype=float)
-        n_ports = self._port_count()
-        if n_ports == 1:
-            z_out = np.zeros(k_array.shape[0], dtype=np.complex128)
-        else:
-            z_out = np.zeros((k_array.shape[0], n_ports), dtype=np.complex128)
-        with self._k_restored():
-            for i, kk in enumerate(k_array):
-                self._set_k(kk)
-                z, _ = self.compute_impedance()
-                z_out[i] = z
-        return z_out
+        return self._impedances_per_k(
+            k_array, self._swept_z_out(k_array, self._port_count())
+        )
 
     def _port_solutions_swept(self, k_array):
         """Swept ports on the accelerated operator — the `compute_y_matrix_swept`
@@ -2805,11 +2779,7 @@ class HMatrixSolver(BSplineSolver):
             yield from super()._port_solutions_swept(k_array)
             return
         _refuse_complex_k(k_array, "HMatrixSolver._port_solutions_swept")
-        with self._k_restored():
-            for kk in np.asarray(k_array, dtype=float):
-                self._checkpoint()  # top of each frequency iteration
-                self._set_k(kk)
-                yield self.compute_port_solution()
+        yield from self._port_solutions_per_k(k_array)
 
     def __init__(
         self,

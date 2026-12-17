@@ -353,6 +353,7 @@ class ModelOperationStarted(RuntimeModel):
     parent: GenAISpanParent | None = None
     sampling: CompletionSamplingParams = CompletionSamplingParams()
     output_type: str | None = None
+    request_stream: bool | None = None
 
 
 class ModelOperationCompleted(RuntimeModel):

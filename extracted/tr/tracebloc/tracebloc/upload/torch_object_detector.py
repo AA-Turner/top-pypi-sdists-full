@@ -22,6 +22,7 @@ from tracebloc.utils.constants import (
     TORCHVISION_DETECTION,
 )
 from tracebloc.exceptions import UnsupportedModelTypeError
+from tracebloc.validation.pytorch_checks import smoke_batch_size, smoke_batches
 
 # Torchvision detectors whose smoke-train shares the RCNN path's shape:
 # DataLoader with ``collate_fn`` and ``model(images, targets)`` returning a loss
@@ -133,7 +134,7 @@ class TorchObjectDetector(TorchSmokeLoop, Model, TorchChecks):
 
         if self.model_type == YOLO:
             train_loader = DataLoader(
-                train_dataset, batch_size=self.batch_size, shuffle=True
+                train_dataset, batch_size=smoke_batch_size(self.batch_size), shuffle=True
             )
             # YOLO always runs the user's loss.py: configure_loss loads it
             # for OBJECT_DETECTION+YOLO regardless of the custom_loss flag,
@@ -142,7 +143,7 @@ class TorchObjectDetector(TorchSmokeLoop, Model, TorchChecks):
         elif self.model_type in TORCHVISION_DETECTORS:
             train_loader = DataLoader(
                 train_dataset,
-                batch_size=self.batch_size,
+                batch_size=smoke_batch_size(self.batch_size),
                 shuffle=True,
                 collate_fn=collate_fn,
             )
@@ -177,7 +178,7 @@ class TorchObjectDetector(TorchSmokeLoop, Model, TorchChecks):
             # generic synthetic probe would false-reject valid losses, so OD
             # keeps the finiteness guard only.
             get_bboxes(
-                loader=train_loader,
+                loader=smoke_batches(train_loader),
                 model=self.model,
                 iou_threshold=0.4,
                 threshold=0.4,

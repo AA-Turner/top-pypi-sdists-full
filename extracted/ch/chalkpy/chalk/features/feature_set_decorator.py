@@ -32,6 +32,7 @@ from typing import (
 import pyarrow as pa
 
 from chalk._lsp.error_builder import FeatureClassErrorBuilder, LSPErrorBuilder
+from chalk.stores.bloom_filter_config import BloomFilterConfig
 from chalk.utils import HAS_PEP_649
 from chalk.features import is_features_cls
 from chalk.features._class_property import classproperty, classproperty_support
@@ -749,7 +750,8 @@ def features(
     name: Optional[str] = None,
     description: Optional[str] = None,
     singleton: bool = False,
-    online_store_config: Optional[OnlineStoreConfig] = None,
+        online_store_config: Optional[OnlineStoreConfig] = None,
+    bloom_filter_configs: list[BloomFilterConfig] | None = None,
     cache_nulls: CacheNullsType = True,
     cache_defaults: CacheDefaultsType = True,
     part_of: Optional[str] = None,
@@ -969,6 +971,7 @@ def features(
             description=description,
             online_store_config=online_store_config,
             aux_origins=aux_origins,
+            bloom_filter_configs=(bloom_filter_configs or []),
         )
         assert is_features_cls(updated_class)
 
@@ -1729,6 +1732,7 @@ def _process_class(
     description: Optional[str],
     cache_strategy: CacheStrategy = CacheStrategy.ALL,
     aux_origins: Mapping[str, _AuxiliaryFieldOrigin] | None = None,
+    bloom_filter_configs: list[BloomFilterConfig] | None = None,
 ) -> Type[T]:
     if HAS_PEP_649:
         raw_cls_annotations = cls.__annotations__
@@ -2130,6 +2134,7 @@ def _process_class(
     set_new_attribute(cls=cls, name="__chalk_materialized_windows__", value=materialized_windows)
     set_new_attribute(cls=cls, name="__chalk_group_by_materialized_windows__", value=group_by_materialized_windows)
     set_new_attribute(cls=cls, name="__chalk_expression_windows__", value=expression_windows)
+    set_new_attribute(cls=cls, name="__chalk_bloom_filter_configs__", value=(bloom_filter_configs or []))
 
     cls_fields: List[Feature] = []
 

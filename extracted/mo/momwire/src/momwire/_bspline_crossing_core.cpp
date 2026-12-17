@@ -10,6 +10,7 @@
 #include "_fma_inline.h"
 #include "_near_interface_core.h"
 #include "_near_interface_eval.h"
+#include "_plan_cache.h"
 #include "_razor_front_core.h"  // `leggauss`: `_quadrature.leggauss`'s frozen table
 #include "_somm_grid_core.h"
 
@@ -18,8 +19,11 @@
 #include <atomic>
 #include <limits>
 #include <cmath>
+#include <cstring>
+#include <exception>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <numeric>
 #include <set>
 #include <stdexcept>
@@ -56,6 +60,15 @@ std::atomic<bool> g_keyed_cross{true};
 // momwire#2320: far blocks a restricted fill skipped (no kept row reads them,
 // and every point they could sample was settled in the table).
 std::atomic<int64_t> g_far_skipped{0};
+
+// momwire#2380: the serve's bookkeeping. `g_split_plans` false (TEST-ONLY)
+// takes no split plan from the store and stores none; `g_serve_team` false
+// (TEST-ONLY) runs the shipped serial bookkeeping (the key planes copied
+// whole per direct group, the sandwich spec by spec, the self completions'
+// end sums on one thread). The counters prove which ran.
+std::atomic<bool> g_split_plans{true}, g_serve_team{true};
+std::atomic<int64_t> g_plan_hits{0}, g_plan_recorded{0}, g_plan_stored{0}, g_plan_evicted{0}, g_plan_oversize{0},
+    g_plan_ineligible{0}, g_team_groups{0};
 
 namespace cx = mw::crossing;
 using cd = std::complex<double>;
@@ -116,6 +129,39 @@ struct XCtx {
 // allows, else one per physical core in the mask (`_cpu_count.h`). The block's
 // values do not depend on it (`team`: disjoint outputs, serial order each).
 int physical_threads() { return mw::cpu::pool_threads(); }
+
+// The team the bookkeeping loops below use: the team cap held to what
+// OpenMP would give, as `cx::team` holds it. No loop the team runs calls
+// BLAS, so numpy's OpenBLAS pool is never entered from inside one.
+int team_threads() {
+#if defined(_OPENMP)
+    return std::max(1, std::min(physical_threads(), omp_get_max_threads()));
+#else
+    return 1;
+#endif
+}
+// The self completions' team: one when `g_serve_team` is off, which selects
+// the shipped serial code rather than a team of one.
+int serve_team() { return g_serve_team.load() ? team_threads() : 1; }
+
+// The first exception a team's iterations raised, by iteration order: an
+// exception may not leave an OpenMP region, and the lowest iteration's is
+// the one the serial loop would have raised.
+struct TeamError {
+    std::mutex mu;
+    std::exception_ptr e;
+    std::ptrdiff_t at = std::numeric_limits<std::ptrdiff_t>::max();
+    void set(std::ptrdiff_t i) {
+        std::lock_guard<std::mutex> lock(mu);
+        if (i < at) {
+            at = i;
+            e = std::current_exception();
+        }
+    }
+    void rethrow() const {
+        if (e) std::rethrow_exception(e);
+    }
+};
 
 // ---------------------------------------------------------------------------
 // The axes (`axis_data` with the B-spline basis's samples)
@@ -316,6 +362,158 @@ void sandwich(const cx::Axis &A, const cx::Axis &B, const Spec &sp, const uint32
             e = c_add(e, v);
         }
     }
+}
+
+// The four key planes the direct sandwiches gather from (`key_plane` of U,
+// V, W and k2 V + dzpW), grown with the memo. A memo only appends, and a
+// value never changes once it lands, so the entries already held are the
+// ones `key_plane` would copy again: each group copies only the values its
+// table call added (momwire#2380), each entry by the same expression.
+struct Planes {
+    std::vector<cd> U, V, W, X;
+    void grow(const ni_eval::Memo &memo, double k2sq, int nt) {
+        const size_t old = U.size(), now = memo.size();
+        if (now <= old) return;
+        for (std::vector<cd> *p : {&U, &V, &W, &X}) p->resize(now);
+        const std::ptrdiff_t lo = static_cast<std::ptrdiff_t>(old), hi = static_cast<std::ptrdiff_t>(now);
+#if defined(_OPENMP)
+        if (now - old < 4096) nt = 1;
+        #pragma omp parallel for schedule(static) num_threads(nt) if (nt > 1)
+#else
+        (void)nt;
+#endif
+        for (std::ptrdiff_t j = lo; j < hi; j++) {
+            const ni_eval::Six &s = memo.at(static_cast<uint32_t>(j));
+            const cd v = s[static_cast<size_t>(cx::K_V)], d = s[static_cast<size_t>(cx::K_DZPW)];
+            U[static_cast<size_t>(j)] = s[static_cast<size_t>(cx::K_U)];
+            V[static_cast<size_t>(j)] = v;
+            W[static_cast<size_t>(j)] = s[static_cast<size_t>(cx::K_W)];
+            X[static_cast<size_t>(j)] = cd(k2sq * v.real() + d.real(), k2sq * v.imag() + d.imag());
+        }
+    }
+};
+
+// `sandwich` over a direct group's specs [start, stop), split by output row
+// of t (momwire#2380). Within a spec each row of t is one row of rA (rA is a
+// set) and each column one of rB, so an entry of t takes at most one term
+// per spec; a row's specs run in spec order, so every entry takes its terms
+// in the order the spec-by-spec loop adds them, and each term is that loop's
+// left product and dot, element for element. Rows of t are disjoint between
+// threads. The per-spec weights (`row_weights_of`) are read-only once built.
+void sandwiches(const cx::Axis &A, const cx::Axis &B, const cx::Axis &Ac, const cx::Axis &Bc,
+                const std::vector<Spec> &direct, size_t start, size_t stop, const uint32_t *K, const Planes &pl,
+                cx::Held &t, int nt) {
+    struct Side {
+        std::vector<int64_t> pr, pc;
+        std::array<cx::CSR, 4> P, Q;
+        size_t off = 0, nB = 0;
+    };
+    const size_t ns = stop - start;
+    std::vector<Side> sd(ns);
+    size_t off = 0, nb_max = 0;
+    for (size_t q = 0; q < ns; q++) {
+        const Spec &sp = direct[start + q];
+        sd[q].off = off;
+        sd[q].nB = sp.iB.size();
+        nb_max = std::max(nb_max, sp.iB.size());
+        off += sp.iA.size() * sp.iB.size();
+    }
+#if defined(_OPENMP)
+    if (off < 4096) nt = 1;
+#endif
+    TeamError err;
+    const std::ptrdiff_t nsp = static_cast<std::ptrdiff_t>(ns);
+#if defined(_OPENMP)
+    #pragma omp parallel for schedule(dynamic) num_threads(nt) if (nt > 1)
+#endif
+    for (std::ptrdiff_t q = 0; q < nsp; q++) {
+        try {
+            const Spec &sp = direct[start + static_cast<size_t>(q)];
+            const cx::Axis &SA = sp.coarse ? Ac : A, &SB = sp.coarse ? Bc : B;
+            Side &s = sd[static_cast<size_t>(q)];
+            const std::vector<int64_t> rA = support_rows_of(SA, sp.iA), rB = support_rows_of(SB, sp.iB);
+            s.pc.resize(rB.size());
+            for (size_t j = 0; j < rB.size(); j++) s.pc[j] = t.col_of(rB[j]);
+            s.P = row_weights_of(SA, sp.iA, rA);
+            s.Q = row_weights_of(SB, sp.iB, rB);
+            s.pr.resize(rA.size());
+            for (size_t i = 0; i < rA.size(); i++) s.pr[i] = t.row_of(rA[i]);
+        } catch (...) {
+            err.set(q);
+        }
+    }
+    err.rethrow();
+    // per row of t its (spec, row of rA) pairs, specs ascending (a counting sort)
+    const size_t nr = t.rows.size();
+    std::vector<size_t> at(nr + 1, 0);
+    for (const Side &s : sd)
+        for (int64_t p : s.pr) at[static_cast<size_t>(p) + 1]++;
+    for (size_t r = 0; r < nr; r++) at[r + 1] += at[r];
+    std::vector<std::pair<uint32_t, uint32_t>> work(at[nr]);
+    {
+        std::vector<size_t> fill(at.begin(), at.end() - 1);
+        for (size_t q = 0; q < ns; q++)
+            for (size_t i = 0; i < sd[q].pr.size(); i++)
+                work[fill[static_cast<size_t>(sd[q].pr[i])]++] = {static_cast<uint32_t>(q), static_cast<uint32_t>(i)};
+    }
+    std::vector<int64_t> live;
+    for (size_t r = 0; r < nr; r++)
+        if (at[r + 1] > at[r]) live.push_back(static_cast<int64_t>(r));
+    static const int qsel[6] = {0, 1, 2, 3, 2, 3};
+    const std::ptrdiff_t nl = static_cast<std::ptrdiff_t>(live.size());
+#if defined(_OPENMP)
+    #pragma omp parallel num_threads(nt) if (nt > 1)
+#endif
+    {
+        std::vector<cd> Lrow(6 * nb_max);
+#if defined(_OPENMP)
+        #pragma omp for schedule(dynamic)
+#endif
+        for (std::ptrdiff_t u = 0; u < nl; u++) {
+            const int64_t pr = live[static_cast<size_t>(u)];
+            for (size_t w = at[static_cast<size_t>(pr)]; w < at[static_cast<size_t>(pr) + 1]; w++) {
+                const Side &s = sd[work[w].first];
+                const size_t i = work[w].second, nB = s.nB;
+                const uint32_t *Ks = K + s.off;
+                std::fill(Lrow.begin(), Lrow.begin() + static_cast<std::ptrdiff_t>(6 * nB), cd(0.0, 0.0));
+                cd *L[6];
+                for (int m = 0; m < 6; m++) L[m] = &Lrow[static_cast<size_t>(m) * nB];
+                for (int pm = 0; pm < 3; pm++) {
+                    const cx::CSR &M = s.P[static_cast<size_t>(pm)];
+                    for (int64_t jj = M.indptr[i]; jj < M.indptr[i + 1]; jj++) {
+                        const double a = M.data[static_cast<size_t>(jj)];
+                        const uint32_t *kx = &Ks[static_cast<size_t>(M.indices[static_cast<size_t>(jj)]) * nB];
+                        if (pm < 2) {
+                            cx::axpy_gather(L[pm], pl.U.data(), kx, a, nB);
+                        } else {
+                            cx::axpy_gather(L[2], pl.X.data(), kx, a, nB);
+                            cx::axpy_gather(L[3], pl.W.data(), kx, a, nB);
+                        }
+                    }
+                }
+                const cx::CSR &M = s.P[3];
+                for (int64_t jj = M.indptr[i]; jj < M.indptr[i + 1]; jj++) {
+                    const double a = M.data[static_cast<size_t>(jj)];
+                    const uint32_t *kx = &Ks[static_cast<size_t>(M.indices[static_cast<size_t>(jj)]) * nB];
+                    cx::axpy_gather(L[4], pl.W.data(), kx, a, nB);
+                    cx::axpy_gather(L[5], pl.V.data(), kx, a, nB);
+                }
+                for (size_t j = 0; j < s.pc.size(); j++) {
+                    double tr[6], ti[6];
+                    for (int m = 0; m < 6; m++) {
+                        const cx::CSR &Mq = s.Q[static_cast<size_t>(qsel[m])];
+                        cx::csr_row_dot(Mq.indices.data(), Mq.data.data(), Mq.indptr[j], Mq.indptr[j + 1],
+                                        reinterpret_cast<const double *>(L[m]), tr[m], ti[m]);
+                    }
+                    const cd v(((((tr[0] + tr[1]) + tr[2]) + tr[3]) + tr[4]) - tr[5],
+                               ((((ti[0] + ti[1]) + ti[2]) + ti[3]) + ti[4]) - ti[5]);
+                    cd &e = t.at(pr, s.pc[j]);
+                    e = c_add(e, v);
+                }
+            }
+        }
+    }
+    g_team_groups++;
 }
 
 // `sandwich` for a restricted fill (momwire#2320): an entry (i, j) is formed
@@ -580,6 +778,130 @@ void far_block(const nec5::NumpyLinalg &np, const cx::Axis &A, const cx::Axis &B
         }
 }
 
+// momwire#2380: a `main_split`'s geometry-only work -- the partition
+// (`segment_tree`, `split_specs`) and its direct groups' memo claims -- held
+// per geometry, process-wide, as `crossing_anchors`' `AnchorState` holds its
+// anchors: the drop-in rebuilds the solver at every frequency, so a sweep
+// asks the same plan once per frequency.
+//
+// What the plan replays is a function of its key alone:
+// - the partition reads the segments' extents (seg_l, seg_r over a_idx and
+//   b_idx), the four axes' node runs (`segof`) and the coarse axes' nodes
+//   with the radius (`dense_beats_aca`); no wavenumber;
+// - each direct point is (hypot(rho, a_wire), z - gz, z' - gz) of two axis
+//   nodes, the groups are cut by the pair budget, and the memo is empty when
+//   a `main_split` starts (every caller hands it a fresh BlockEval), so each
+//   group's memo indices and fresh rows depend on the points alone: a
+//   triple's index is its first appearance, and no value is read to decide
+//   it. The values do depend on k: they are evaluated again (the table's
+//   `serve` on the same rows, call for call, so it builds the same boxes).
+// - the memo's triple index after the direct groups is then the same too,
+//   and is restored whole before the far blocks, whose ACA samples ask the
+//   memo by value-chosen pivots and so are NOT part of the plan.
+// The key holds every input bit for bit (memcmp: -0.0 and +0.0 differ in
+// z - gz). Not planned: a keyed fill (its class map), a restricted one, a
+// fill without the table, and a memo that is not empty.
+struct SplitKey {
+    std::vector<int64_t> ints;
+    std::vector<double> reals;
+    bool operator==(const SplitKey &o) const {
+        return ints.size() == o.ints.size() && reals.size() == o.reals.size() &&
+               std::memcmp(ints.data(), o.ints.data(), ints.size() * sizeof(int64_t)) == 0 &&
+               std::memcmp(reals.data(), o.reals.data(), reals.size() * sizeof(double)) == 0;
+    }
+    size_t bytes() const { return ints.capacity() * sizeof(int64_t) + reals.capacity() * sizeof(double); }
+};
+
+SplitKey split_key(const Geometry &g, const cx::Axis &A, const cx::Axis &B, const cx::Axis &Ac, const cx::Axis &Bc,
+                   const std::vector<int64_t> &a_idx, const std::vector<int64_t> &b_idx, double gz, double a_wire) {
+    SplitKey k;
+    k.reals = {gz, a_wire};
+    for (const std::vector<int64_t> *idx : {&a_idx, &b_idx}) {
+        k.ints.push_back(static_cast<int64_t>(idx->size()));
+        k.ints.insert(k.ints.end(), idx->begin(), idx->end());
+        for (int64_t s : *idx) {
+            const double *l = &g.seg_l[3 * static_cast<size_t>(s)], *r = &g.seg_r[3 * static_cast<size_t>(s)];
+            k.reals.insert(k.reals.end(), l, l + 3);
+            k.reals.insert(k.reals.end(), r, r + 3);
+        }
+    }
+    for (const cx::Axis *ax : {&A, &B, &Ac, &Bc}) {
+        k.ints.push_back(static_cast<int64_t>(ax->segof.size()));
+        k.ints.insert(k.ints.end(), ax->segof.begin(), ax->segof.end());
+        k.ints.push_back(static_cast<int64_t>(ax->nodes.size()));
+        k.reals.insert(k.reals.end(), ax->nodes.begin(), ax->nodes.end());
+    }
+    return k;
+}
+
+struct SplitPlan {
+    SplitKey key;
+    std::vector<Spec> direct, far_aca;
+    // per direct group: one past its last spec, its K, its fresh rows (x3)
+    std::vector<size_t> group_end, k_end, row_end;
+    std::vector<uint32_t> K;
+    std::vector<double> rows;
+    ni_eval::TripleIndex keys;
+    size_t bytes() const {
+        size_t b = key.bytes() + K.capacity() * sizeof(uint32_t) + rows.capacity() * sizeof(double) + keys.bytes() +
+                   3 * group_end.capacity() * sizeof(size_t);
+        for (const std::vector<Spec> *v : {&direct, &far_aca})
+            for (const Spec &s : *v) b += sizeof(Spec) + (s.iA.capacity() + s.iB.capacity()) * sizeof(int64_t);
+        return b;
+    }
+};
+
+// The plans held, most recently used first, within SPLIT_PLAN_BYTES: a sweep
+// of one deck holds its few `main_split`s (one per radius group and side);
+// a new deck's plans push out the oldest. A plan larger than the budget is
+// not held. Plans are immutable once stored and shared out by pointer, so a
+// reader keeps one alive across an eviction and concurrent serves never see
+// one change. A plan is about 50 bytes per direct point the fill asks
+// (its indices, its fresh rows and the triple index they fill): 76 MB on 32
+// sloping radials, 83 MB on a 1.5M-row private deck, Rocketlake avx2.
+constexpr size_t SPLIT_PLAN_BYTES = size_t(256) << 20;
+std::atomic<size_t> g_plan_budget{SPLIT_PLAN_BYTES};  // TEST-ONLY smaller
+
+// The store's tail goes once the plans pass the budget (`trim`, keep 0): the
+// plan just stored fits, so it is never the one dropped.
+using PlanStore = PlanCache<SplitPlan>;
+
+PlanStore &plan_store() {
+    static PlanStore s;
+    return s;
+}
+
+std::shared_ptr<const SplitPlan> find_plan(const SplitKey &k) {
+    PlanStore &s = plan_store();
+    std::lock_guard<std::mutex> lock(s.mu);
+    std::shared_ptr<const SplitPlan> p = s.find([&](const PlanStore::Entry &x) { return x.plan->key == k; });
+    if (p) g_plan_hits++;
+    return p;
+}
+
+void store_plan(std::shared_ptr<const SplitPlan> p) {
+    const size_t b = p->bytes();
+    PlanStore &s = plan_store();
+    std::lock_guard<std::mutex> lock(s.mu);
+    const size_t budget = g_plan_budget.load();
+    if (b > budget) {
+        g_plan_oversize++;
+        return;
+    }
+    // a concurrent serve of the same geometry may have stored it first
+    if (s.contains([&](const PlanStore::Entry &x) { return x.plan->key == p->key; })) return;
+    s.push_front(NoPlanTag(), std::move(p), b);
+    g_plan_stored++;
+    g_plan_evicted += static_cast<int64_t>(s.trim(budget, 0));
+}
+
+// Clears `be.fresh` however the recording ends.
+struct FreshLog {
+    cx::BlockEval &be;
+    FreshLog(cx::BlockEval &b, std::vector<double> &rows) : be(b) { be.fresh = &rows; }
+    ~FreshLog() { be.fresh = nullptr; }
+};
+
 // `_main_split(ctx, a_idx, b_idx, A, B, ..., support=)` without the
 // restriction: the partition, the direct groups through one memo, c1 *
 // t_main, on the support `rows` x `cols` (`live_rows`) alone.
@@ -591,8 +913,6 @@ cx::Held main_split(const Geometry &g, const cx::Axis &A, const cx::Axis &B, con
                     cx::BlockEval &be, double gz, double k_p, cd c1, double a_wire,
                     const nec5::NumpyLinalg &np, const std::vector<int64_t> &rows,
                     const std::vector<int64_t> &cols, const cx::Keep *keep = nullptr) {
-    const std::vector<Cluster> TA = segment_tree(g, a_idx), TB = segment_tree(g, b_idx);
-    std::vector<Spec> direct, far_aca;
     // Under `pair_reuse` (momwire#2237 step 6, `_main_split` under
     // `CrossingContext.cross_keyed`), read from the fill's active features:
     // decided
@@ -605,23 +925,45 @@ cx::Held main_split(const Geometry &g, const cx::Axis &A, const cx::Axis &B, con
     // caller declines it, `bspline_crossing_cheb`).
     const bool keyed_on = keep == nullptr && ni_eval::active_features().pair_reuse && g_keyed_cross.load();
     std::unique_ptr<triple_keys::TripleKeyMap> keys;
-    cx::split_specs(TA, TB, A, B, Ac, Bc, a_idx, b_idx, a_wire, direct, far_aca,
-                    [&](const std::vector<Spec> &near) {
-                        if (!keyed_on) return 0;
-                        int64_t rows_s = 0, classes_s = 0;
-                        const bool pays =
-                            cx::keyed_pays(near, A, B, gz, a_wire, reuse::KEY_BITS, &rows_s, &classes_s);
-                        g_k_sample_rows += rows_s;
-                        g_k_sample_classes += classes_s;
-                        if (!pays) {
-                            g_declined++;
-                            return 0;
-                        }
-                        keys.reset(new triple_keys::TripleKeyMap(reuse::KEY_BITS));
-                        g_keyed++;
-                        return reuse::KEY_BITS;
-                    },
-                    physical_threads());
+    // The split plan (momwire#2380): a stored one replaces the partition and
+    // the direct groups' claims; a fill that could hold one and finds none
+    // records its own.
+    std::shared_ptr<const SplitPlan> plan;
+    std::shared_ptr<SplitPlan> rec;
+    if (keep == nullptr && !keyed_on && be.memo.cheb != nullptr && be.memo.size() == 0 &&
+        be.memo.keys().size() == 0 && g_split_plans.load()) {
+        SplitKey key = split_key(g, A, B, Ac, Bc, a_idx, b_idx, gz, a_wire);
+        plan = find_plan(key);
+        if (!plan) {
+            rec = std::make_shared<SplitPlan>();
+            rec->key = std::move(key);
+        }
+    } else {
+        g_plan_ineligible++;
+    }
+    std::vector<Spec> direct_own, far_own;
+    std::vector<Spec> &direct_out = rec ? rec->direct : direct_own, &far_out = rec ? rec->far_aca : far_own;
+    if (!plan) {
+        const std::vector<Cluster> TA = segment_tree(g, a_idx), TB = segment_tree(g, b_idx);
+        cx::split_specs(TA, TB, A, B, Ac, Bc, a_idx, b_idx, a_wire, direct_out, far_out,
+                        [&](const std::vector<Spec> &near) {
+                            if (!keyed_on) return 0;
+                            int64_t rows_s = 0, classes_s = 0;
+                            const bool pays =
+                                cx::keyed_pays(near, A, B, gz, a_wire, reuse::KEY_BITS, &rows_s, &classes_s);
+                            g_k_sample_rows += rows_s;
+                            g_k_sample_classes += classes_s;
+                            if (!pays) {
+                                g_declined++;
+                                return 0;
+                            }
+                            keys.reset(new triple_keys::TripleKeyMap(reuse::KEY_BITS));
+                            g_keyed++;
+                            return reuse::KEY_BITS;
+                        },
+                        physical_threads());
+    }
+    const std::vector<Spec> &direct = plan ? plan->direct : direct_out, &far_aca = plan ? plan->far_aca : far_out;
     for (const Spec &sp : direct)
         if (sp.coarse) g_far_dense++;
     g_far_aca += static_cast<int64_t>(far_aca.size());
@@ -681,8 +1023,16 @@ cx::Held main_split(const Geometry &g, const cx::Axis &A, const cx::Axis &B, con
         for (cd &v : t.v) v = np_cmul(c1, v);
         return t;
     }
-    cx::direct_groups(be, direct, A, B, Ac, Bc, gz, a_wire, PAIR_GROUP_BUDGET,
-                      [&](size_t start, size_t stop, const std::vector<uint32_t> &K) {
+    // a direct group's sandwiches, once its table call has landed
+    const bool team_on = g_serve_team.load();
+    const int nt = team_threads();
+    Planes planes;
+    auto group = [&](size_t start, size_t stop, const uint32_t *K) {
+        if (team_on) {
+            planes.grow(be.memo, k2sq, nt);
+            sandwiches(A, B, Ac, Bc, direct, start, stop, K, planes, t, nt);
+            return;
+        }
         const std::vector<cd> KU = cx::key_plane(be.memo, cx::K_U), KV = cx::key_plane(be.memo, cx::K_V),
                               KW = cx::key_plane(be.memo, cx::K_W), KD = cx::key_plane(be.memo, cx::K_DZPW);
         std::vector<cd> KX(KV.size());
@@ -693,7 +1043,45 @@ cx::Held main_split(const Geometry &g, const cx::Axis &A, const cx::Axis &B, con
             sandwich(direct[k].coarse ? Ac : A, direct[k].coarse ? Bc : B, direct[k], &K[off], KU, KX, KW, KV, t);
             off += direct[k].iA.size() * direct[k].iB.size();
         }
-    });
+    };
+    if (plan) {
+        // the recorded groups: each one's fresh rows to the table, as its
+        // `designed_index` call handed them (`vals`, then appended), then its
+        // sandwiches on the recorded indices; the triple index last, as the
+        // groups left it, before anything asks the memo by value
+        size_t s0 = 0, k0 = 0, r0 = 0;
+        for (size_t gi = 0; gi < plan->group_end.size(); gi++) {
+            const size_t m = (plan->row_end[gi] - r0) / 3;
+            if (m) {
+                std::vector<ni_eval::Six> vals(m);
+                be.memo.cheb->serve(&plan->rows[r0], m, vals.data());
+                be.memo.append_values(vals.data(), m);
+            }
+            group(s0, plan->group_end[gi], &plan->K[k0]);
+            s0 = plan->group_end[gi];
+            k0 = plan->k_end[gi];
+            r0 = plan->row_end[gi];
+        }
+        be.memo.keys() = plan->keys;
+    } else if (rec) {
+        g_plan_recorded++;
+        {
+            const FreshLog log(be, rec->rows);
+            cx::direct_groups(be, direct, A, B, Ac, Bc, gz, a_wire, PAIR_GROUP_BUDGET,
+                              [&](size_t start, size_t stop, const std::vector<uint32_t> &K) {
+                rec->group_end.push_back(stop);
+                rec->K.insert(rec->K.end(), K.begin(), K.end());
+                rec->k_end.push_back(rec->K.size());
+                rec->row_end.push_back(rec->rows.size());
+                group(start, stop, K.data());
+            });
+        }
+        rec->keys = be.memo.keys();
+        store_plan(rec);
+    } else {
+        cx::direct_groups(be, direct, A, B, Ac, Bc, gz, a_wire, PAIR_GROUP_BUDGET,
+                          [&](size_t start, size_t stop, const std::vector<uint32_t> &K) { group(start, stop, K.data()); });
+    }
     // the large far blocks: coarse axes, low-rank ACA per kernel
     if (!far_aca.empty() && (np.ddot == nullptr || np.zdotc_sub == nullptr))
         throw FrontNotPorted("no BLAS for the crossing ACA");
@@ -817,40 +1205,6 @@ void fold_pair_kept(cd *Z, int64_t ds0, int64_t ds1, const int64_t *zrow, const 
             z = c_sub(z, t_ba_t.v[p * nc + q]);
         }
     }
-}
-
-// `crossing_cheb`'s table extents (rho_eff, z, d): every row the serve forms
-// pairs a point of an above segment with one of a below segment (quadrature
-// nodes on the dense and coarse axes, wire ends, the node's point tests), so
-// the segments' endpoints bound the horizontal distance, the height and the
-// depth; `a_max`, the largest radius any block folds into rho, is folded in
-// as the rows fold theirs.
-std::array<double, 3> cheb_extents(const Geometry &g, const std::vector<int64_t> &a_idx,
-                                   const std::vector<int64_t> &b_idx, double gz, double a_max) {
-    double lo[2][2], hi[2][2];
-    for (int s = 0; s < 2; s++)
-        for (int a = 0; a < 2; a++) {
-            lo[s][a] = HUGE_VAL;
-            hi[s][a] = -HUGE_VAL;
-        }
-    double z = 0.0, d = 0.0;
-    for (int s = 0; s < 2; s++)
-        for (int64_t seg : s ? b_idx : a_idx)
-            for (const double *p : {&g.seg_l[3 * static_cast<size_t>(seg)], &g.seg_r[3 * static_cast<size_t>(seg)]}) {
-                for (int a = 0; a < 2; a++) {
-                    lo[s][a] = std::min(lo[s][a], p[a]);
-                    hi[s][a] = std::max(hi[s][a], p[a]);
-                }
-                if (s)
-                    d = std::max(d, gz - p[2]);
-                else
-                    z = std::max(z, p[2] - gz);
-            }
-    double span[2];
-    for (int a = 0; a < 2; a++) span[a] = std::max(std::fabs(hi[0][a] - lo[1][a]), std::fabs(hi[1][a] - lo[0][a]));
-    // one part in 1e9 over, so a row on the boundary is inside
-    const double pad = 1.0 + 1e-9;
-    return {std::hypot(std::hypot(span[0], span[1]), a_max) * pad, z * pad, d * pad};
 }
 
 }  // namespace
@@ -1068,10 +1422,11 @@ void serve(cd *Z, int64_t ds0, int64_t ds1, const Geometry &g, const Basis &b, d
         if (stages) {
             std::vector<cd> only(static_cast<size_t>(n * n), cd(0.0, 0.0));
             self_completions(only.data(), n, 1, B, A, bm, a_wire, gz, omega, eps, np, a_above, a_below, rb, nullptr,
-                             ra);
+                             ra, serve_team());
             stages->completions = only;
         }
-        self_completions(Z, ds0, ds1, B, A, bm, a_wire, gz, omega, eps, np, a_above, a_below, rb, nullptr, ra);
+        self_completions(Z, ds0, ds1, B, A, bm, a_wire, gz, omega, eps, np, a_above, a_below, rb, nullptr, ra,
+                         serve_team());
         return;
     }
     cx::BlockEval be;
@@ -1093,10 +1448,12 @@ void serve(cd *Z, int64_t ds0, int64_t ds1, const Geometry &g, const Basis &b, d
     fold_pair(Z, ds0, ds1, t, t);
     if (stages) {
         std::vector<cd> only(static_cast<size_t>(n * n), cd(0.0, 0.0));
-        self_completions(only.data(), n, 1, B, A, bm, a_wire, gz, omega, eps, np);
+        self_completions(only.data(), n, 1, B, A, bm, a_wire, gz, omega, eps, np, 0.0, 0.0, nullptr, nullptr, nullptr,
+                         serve_team());
         stages->completions = only;
     }
-    self_completions(Z, ds0, ds1, B, A, bm, a_wire, gz, omega, eps, np);
+    self_completions(Z, ds0, ds1, B, A, bm, a_wire, gz, omega, eps, np, 0.0, 0.0, nullptr, nullptr, nullptr,
+                     serve_team());
 }
 
 }  // namespace
@@ -1155,7 +1512,14 @@ bool crossing_serve_cheb(cdouble *Z, int64_t ds0, int64_t ds1, const Geometry &g
     double a_max = std::max(a_wire, std::max(a_above, a_below));
     if (wire_radius != nullptr)
         for (double r : *wire_radius) a_max = std::max(a_max, r);
-    const std::array<double, 3> e = cheb_extents(g, a_idx, b_idx, ground_z, a_max);
+    // the table's box: the above segments' ends (a_idx), the below ones' (b_idx)
+    const std::array<double, 3> e = cx::cheb_extents(ground_z, a_max, [&](const auto &point) {
+        for (int s = 0; s < 2; s++)
+            for (int64_t seg : s ? b_idx : a_idx)
+                for (const double *p :
+                     {&g.seg_l[3 * static_cast<size_t>(seg)], &g.seg_r[3 * static_cast<size_t>(seg)]})
+                    point(s, p);
+    });
     ni_eval::Evaluator ev;
     ev.k_p = bm.k_p;
     ev.k_m = bm.k_m;
@@ -1212,6 +1576,47 @@ void reset_two_radius_routes() {
 bool set_share_two_radius_main(bool on) { return g_share_two_radius_main.exchange(on); }
 
 bool set_keyed_cross(bool on) { return g_keyed_cross.exchange(on); }
+
+ServeBookkeeping serve_bookkeeping(bool reset) {
+    ServeBookkeeping r;
+    {
+        PlanStore &s = plan_store();
+        std::lock_guard<std::mutex> lock(s.mu);
+        r.plans_held = static_cast<int64_t>(s.size());
+        r.plan_bytes = static_cast<int64_t>(s.bytes());
+    }
+    r.plan_budget = static_cast<int64_t>(g_plan_budget.load());
+    r.plan_hits = g_plan_hits.load();
+    r.plan_recorded = g_plan_recorded.load();
+    r.plan_stored = g_plan_stored.load();
+    r.plan_evicted = g_plan_evicted.load();
+    r.plan_oversize = g_plan_oversize.load();
+    r.plan_ineligible = g_plan_ineligible.load();
+    r.team_groups = g_team_groups.load();
+    r.team_end_sums = cx::ends_to_nodes_teams().load();
+    r.team = team_threads();
+    if (reset) {
+        for (std::atomic<int64_t> *a : {&g_plan_hits, &g_plan_recorded, &g_plan_stored, &g_plan_evicted,
+                                        &g_plan_oversize, &g_plan_ineligible, &g_team_groups})
+            a->store(0);
+        cx::ends_to_nodes_teams().store(0);
+    }
+    return r;
+}
+
+void clear_split_plans() {
+    PlanStore &s = plan_store();
+    std::lock_guard<std::mutex> lock(s.mu);
+    s.clear();
+}
+
+bool set_split_plans(bool on) { return g_split_plans.exchange(on); }
+
+int64_t set_split_plan_budget(int64_t bytes) {
+    return static_cast<int64_t>(g_plan_budget.exchange(bytes < 0 ? SPLIT_PLAN_BYTES : static_cast<size_t>(bytes)));
+}
+
+bool set_serve_team(bool on) { return g_serve_team.exchange(on); }
 
 }  // namespace bspline
 }  // namespace mw

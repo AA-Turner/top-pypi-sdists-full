@@ -5,6 +5,7 @@ from torch import optim
 from torch.utils.data import DataLoader
 
 from tracebloc.upload.torch_handler import TorchUploadHandler
+from tracebloc.validation.pytorch_checks import smoke_batch_size
 from tracebloc.utils.device import (
     light_validation_setup,
     define_device,
@@ -37,7 +38,7 @@ class TorchImageClassifier(TorchUploadHandler):
         ))
 
         train_loader = DataLoader(
-            train_dataset, batch_size=self.batch_size, shuffle=True
+            train_dataset, batch_size=smoke_batch_size(self.batch_size), shuffle=True
         )
 
         self.loss = self.configure_loss(

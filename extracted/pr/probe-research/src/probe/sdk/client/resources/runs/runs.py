@@ -725,14 +725,37 @@ def _refuse_group_without_experiment(run_kw: dict, who: str) -> None:
 
 def _get_row_model(filters: dict) -> type[BaseModel]:
     """The row model `GET /v1/runs` answers for these keywords: light or full, with `latest_metrics` or not (an
-    ordered `iter` by a metric asks for it)."""
+    ordered `iter` by a metric asks for it). An order only the server ranks (`-steps`, `metric_at...`) asks for no
+    metrics, but each row carries the number it was ranked by (`order_value`), which only the row models keep:
+    `list` answers its page, and `iter` refuses it itself."""
     order = filters.get("order")
-    has_metrics = bool(filters.get("latest_metrics")) or (
-        order not in (None, "", DEFAULT_ORDER, RECENT_ORDER) and parse_run_order(order).metric_key is not None
-    )
+    is_ranked_row = bool(filters.get("latest_metrics")) or _is_local_metric_order(order) or _is_server_order(order)
     if filters.get("view") == "light":
-        return RunListLightRowOut if has_metrics else RunListLightOut
-    return RunListRowOut if has_metrics else RunDetailOut
+        return RunListLightRowOut if is_ranked_row else RunListLightOut
+    return RunListRowOut if is_ranked_row else RunDetailOut
+
+
+#: The orders only the server ranks whose rows carry the number they were ranked by (twin: `_SHOWN_VALUE_FIELDS` in
+#: app/runs/listing/ordering.py); `started_at`, `ended_at` and the SDK's own orders carry none.
+_VALUE_ORDER_FIELDS = frozenset({"steps", "duration_s"})
+_VALUE_ORDER_PREFIXES = ("metric_at.", "metric_min.", "metric_max.")
+
+
+def _is_server_order(order: str | None) -> bool:
+    """Whether only the server ranks by `order` and says each row's ranked number (`order_value`): `steps`,
+    `duration_s`, `metric_at.<key>@<step>`, `metric_min.<key>`, `metric_max.<key>`, either direction."""
+    name = (order or "").removeprefix("-")
+    return name in _VALUE_ORDER_FIELDS or name.startswith(_VALUE_ORDER_PREFIXES)
+
+
+def _is_local_metric_order(order: str | None) -> bool:
+    """Whether `iter` sorts by a metric here (`metric.<key>`), so its rows carry `latest_metrics`."""
+    if order in (None, "", DEFAULT_ORDER, RECENT_ORDER):
+        return False
+    try:
+        return parse_run_order(order).metric_key is not None
+    except ValueError:
+        return False
 
 
 # -- a home whose create is pending in this outbox (review of #6849 R4-1, R4-2, R5) ---------------------------

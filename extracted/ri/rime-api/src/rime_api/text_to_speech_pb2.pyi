@@ -14,18 +14,52 @@ class SplitStrategy(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     SPLIT_STRATEGY_SENTENCE: _ClassVar[SplitStrategy]
     SPLIT_STRATEGY_NONE: _ClassVar[SplitStrategy]
     SPLIT_STRATEGY_ACCUMULATE_SENTENCE: _ClassVar[SplitStrategy]
+
+class SpeakerGender(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    SPEAKER_GENDER_UNSPECIFIED: _ClassVar[SpeakerGender]
+    SPEAKER_GENDER_MALE: _ClassVar[SpeakerGender]
+    SPEAKER_GENDER_FEMALE: _ClassVar[SpeakerGender]
+    SPEAKER_GENDER_NON_BINARY: _ClassVar[SpeakerGender]
+
+class SpeakerAge(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    SPEAKER_AGE_UNSPECIFIED: _ClassVar[SpeakerAge]
+    SPEAKER_AGE_YOUNG_ADULT: _ClassVar[SpeakerAge]
+    SPEAKER_AGE_ADULT: _ClassVar[SpeakerAge]
+    SPEAKER_AGE_ELDER: _ClassVar[SpeakerAge]
 SPLIT_STRATEGY_UNSPECIFIED: SplitStrategy
 SPLIT_STRATEGY_SENTENCE: SplitStrategy
 SPLIT_STRATEGY_NONE: SplitStrategy
 SPLIT_STRATEGY_ACCUMULATE_SENTENCE: SplitStrategy
+SPEAKER_GENDER_UNSPECIFIED: SpeakerGender
+SPEAKER_GENDER_MALE: SpeakerGender
+SPEAKER_GENDER_FEMALE: SpeakerGender
+SPEAKER_GENDER_NON_BINARY: SpeakerGender
+SPEAKER_AGE_UNSPECIFIED: SpeakerAge
+SPEAKER_AGE_YOUNG_ADULT: SpeakerAge
+SPEAKER_AGE_ADULT: SpeakerAge
+SPEAKER_AGE_ELDER: SpeakerAge
 
 class StreamingSynthesisRequest(_message.Message):
-    __slots__ = ("header", "text_chunk")
+    __slots__ = ("header", "text_chunk", "end", "stop")
     HEADER_FIELD_NUMBER: _ClassVar[int]
     TEXT_CHUNK_FIELD_NUMBER: _ClassVar[int]
+    END_FIELD_NUMBER: _ClassVar[int]
+    STOP_FIELD_NUMBER: _ClassVar[int]
     header: SynthesisRequest
     text_chunk: str
-    def __init__(self, header: _Optional[_Union[SynthesisRequest, _Mapping]] = ..., text_chunk: _Optional[str] = ...) -> None: ...
+    end: StreamingSynthesisEnd
+    stop: StreamingSynthesisStop
+    def __init__(self, header: _Optional[_Union[SynthesisRequest, _Mapping]] = ..., text_chunk: _Optional[str] = ..., end: _Optional[_Union[StreamingSynthesisEnd, _Mapping]] = ..., stop: _Optional[_Union[StreamingSynthesisStop, _Mapping]] = ...) -> None: ...
+
+class StreamingSynthesisEnd(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...
+
+class StreamingSynthesisStop(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...
 
 class SynthesisRequest(_message.Message):
     __slots__ = ("language", "speaker", "text", "audio_parameters", "split_strategy", "coda_parameters", "mist_parameters", "timestamps", "custom_lexicon")
@@ -158,26 +192,54 @@ class GetSupportedSpeakersRequest(_message.Message):
     def __init__(self, language: _Optional[str] = ...) -> None: ...
 
 class GetSupportedSpeakersResponse(_message.Message):
-    __slots__ = ("speakers",)
+    __slots__ = ("speakers", "details", "snapshot_uuid")
     SPEAKERS_FIELD_NUMBER: _ClassVar[int]
+    DETAILS_FIELD_NUMBER: _ClassVar[int]
+    SNAPSHOT_UUID_FIELD_NUMBER: _ClassVar[int]
     speakers: _containers.RepeatedScalarFieldContainer[str]
-    def __init__(self, speakers: _Optional[_Iterable[str]] = ...) -> None: ...
+    details: _containers.RepeatedCompositeFieldContainer[SpeakerDetail]
+    snapshot_uuid: str
+    def __init__(self, speakers: _Optional[_Iterable[str]] = ..., details: _Optional[_Iterable[_Union[SpeakerDetail, _Mapping]]] = ..., snapshot_uuid: _Optional[str] = ...) -> None: ...
+
+class SpeakerDetail(_message.Message):
+    __slots__ = ("name", "locales", "flagship", "gender", "age", "accent", "demographic", "description", "styles")
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    LOCALES_FIELD_NUMBER: _ClassVar[int]
+    FLAGSHIP_FIELD_NUMBER: _ClassVar[int]
+    GENDER_FIELD_NUMBER: _ClassVar[int]
+    AGE_FIELD_NUMBER: _ClassVar[int]
+    ACCENT_FIELD_NUMBER: _ClassVar[int]
+    DEMOGRAPHIC_FIELD_NUMBER: _ClassVar[int]
+    DESCRIPTION_FIELD_NUMBER: _ClassVar[int]
+    STYLES_FIELD_NUMBER: _ClassVar[int]
+    name: str
+    locales: _containers.RepeatedScalarFieldContainer[str]
+    flagship: bool
+    gender: SpeakerGender
+    age: SpeakerAge
+    accent: str
+    demographic: str
+    description: str
+    styles: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, name: _Optional[str] = ..., locales: _Optional[_Iterable[str]] = ..., flagship: bool = ..., gender: _Optional[_Union[SpeakerGender, str]] = ..., age: _Optional[_Union[SpeakerAge, str]] = ..., accent: _Optional[str] = ..., demographic: _Optional[str] = ..., description: _Optional[str] = ..., styles: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class WebSocketRequest(_message.Message):
-    __slots__ = ("context_id", "config", "start", "text", "end", "cancel")
+    __slots__ = ("context_id", "config", "start", "text", "end", "stop", "cancel")
     CONTEXT_ID_FIELD_NUMBER: _ClassVar[int]
     CONFIG_FIELD_NUMBER: _ClassVar[int]
     START_FIELD_NUMBER: _ClassVar[int]
     TEXT_FIELD_NUMBER: _ClassVar[int]
     END_FIELD_NUMBER: _ClassVar[int]
+    STOP_FIELD_NUMBER: _ClassVar[int]
     CANCEL_FIELD_NUMBER: _ClassVar[int]
     context_id: str
     config: WebSocketConfig
     start: SynthesisRequest
     text: str
     end: WebSocketEnd
+    stop: WebSocketStop
     cancel: WebSocketCancel
-    def __init__(self, context_id: _Optional[str] = ..., config: _Optional[_Union[WebSocketConfig, _Mapping]] = ..., start: _Optional[_Union[SynthesisRequest, _Mapping]] = ..., text: _Optional[str] = ..., end: _Optional[_Union[WebSocketEnd, _Mapping]] = ..., cancel: _Optional[_Union[WebSocketCancel, _Mapping]] = ...) -> None: ...
+    def __init__(self, context_id: _Optional[str] = ..., config: _Optional[_Union[WebSocketConfig, _Mapping]] = ..., start: _Optional[_Union[SynthesisRequest, _Mapping]] = ..., text: _Optional[str] = ..., end: _Optional[_Union[WebSocketEnd, _Mapping]] = ..., stop: _Optional[_Union[WebSocketStop, _Mapping]] = ..., cancel: _Optional[_Union[WebSocketCancel, _Mapping]] = ...) -> None: ...
 
 class WebSocketConfig(_message.Message):
     __slots__ = ("authorization", "license", "defaults")
@@ -190,6 +252,10 @@ class WebSocketConfig(_message.Message):
     def __init__(self, authorization: _Optional[str] = ..., license: _Optional[str] = ..., defaults: _Optional[_Union[SynthesisRequest, _Mapping]] = ...) -> None: ...
 
 class WebSocketEnd(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...
+
+class WebSocketStop(_message.Message):
     __slots__ = ()
     def __init__(self) -> None: ...
 

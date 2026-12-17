@@ -1,64 +1,89 @@
 #![allow(clippy::unit_arg, clippy::unused_unit)]
 
-use ndarray::{s, Array, Array1, Array2, Axis};
-use polars::datatypes::{DataType, Field, Float64Type};
-use polars::error::{polars_err, PolarsResult};
-use polars::frame::DataFrame;
-use polars::prelude::{
-    lit, BooleanChunked, ChunkFillNullValue, FillNullStrategy, IndexOrder, IntoLazy, IntoSeries,
-    NamedFrom, NamedFromOwned, Series, NULL,
-};
+use ndarray::{s, Array1, Array2, Axis};
+use polars::prelude::*;
 use pyo3_polars::derive::polars_expr;
 use serde::Deserialize;
+use std::borrow::Cow;
 use std::str::FromStr;
 
 use crate::least_squares::{
     solve_elastic_net, solve_multi_target, solve_ols, solve_recursive_least_squares, solve_ridge,
-    solve_rolling_ols, NullPolicy, SolveMethod,
+    solve_rolling_ols, CenteredRidge, NullPolicy, SolveMethod,
 };
-use crate::statistics::{compute_feature_metrics, compute_residual_metrics};
+use crate::statistics::fit_statistics;
+
+/// Validate weights before scaling any targets or features, including coefficients-only fits.
+#[polars_expr(output_type=Float64)]
+fn weight_scales(inputs: &[Series]) -> PolarsResult<Series> {
+    let weights = inputs[0].f64()?;
+    polars_ensure!(
+        weights.into_no_null_iter().all(|w| w.is_finite() && w >= 0.0),
+        ComputeError: "sample weights must be finite and non-negative"
+    );
+    Ok(weights.apply_values(f64::sqrt).into_series())
+}
+
+/// Polars can pass scalar expressions (including literals) as one-row series.
+fn broadcast_inputs(inputs: &[Series]) -> PolarsResult<Cow<'_, [Series]>> {
+    polars_ensure!(inputs.len() >= 2, ComputeError: "at least one feature is required");
+    let n = inputs
+        .iter()
+        .map(|s| s.len())
+        .find(|&len| len != 1)
+        .unwrap_or(1);
+    if inputs.iter().all(|s| s.len() == n) {
+        return Ok(Cow::Borrowed(inputs));
+    }
+    polars_ensure!(inputs.iter().all(|s| s.len() == 1 || s.len() == n), ShapeMismatch: "inconsistent regression input lengths");
+    Ok(Cow::Owned(
+        inputs
+            .iter()
+            .map(|s| {
+                if s.len() == n {
+                    s.clone()
+                } else {
+                    s.new_from_index(0, n)
+                }
+            })
+            .collect(),
+    ))
+}
+
+/// Targets are already scaled in Python. Scale features only for fitting,
+/// since dividing predictions by sqrt(weight) fails at zero weight.
+fn prediction_inputs(
+    inputs: &[Series],
+    weighted: bool,
+) -> PolarsResult<(Cow<'_, [Series]>, &[Series])> {
+    if !weighted {
+        return Ok((Cow::Borrowed(inputs), &inputs[1..]));
+    }
+    polars_ensure!(inputs.len() >= 3, ComputeError: "at least one feature is required");
+    let weights = &inputs[inputs.len() - 1];
+    let features = &inputs[1..inputs.len() - 1];
+    let mut fit = Vec::with_capacity(inputs.len() - 1);
+    fit.push(inputs[0].clone());
+    for feature in features {
+        fit.push((feature * weights)?);
+    }
+    Ok((Cow::Owned(fit), features))
+}
 
 /// convert a slice of polars series into a 2D feature array.
 fn construct_features_array(inputs: &[Series], fill_zero: bool) -> Array2<f64> {
-    let m = inputs.len();
-    let n = inputs[0].len();
-    // Prepare features ndarray
-    let mut x: Array<f64, _> = Array::zeros((n, m));
-    x.axis_iter_mut(Axis(1))
-        .enumerate()
-        .for_each(|(j, mut col)| {
-            if fill_zero {
-                // Convert Series to ndarray
-                let s = inputs[j]
-                    .cast(&DataType::Float64)
-                    .expect("failed to cast inputs to f64")
-                    .fill_null(FillNullStrategy::Zero)
-                    .unwrap();
-                let s = s
-                    .f64()
-                    .expect("Failed to convert polars series to f64 array")
-                    .rechunk();
-                let array = s
-                    .to_ndarray()
-                    .expect("Failed to convert f64 series to ndarray");
-                col.assign(&array);
-            } else {
-                let s = inputs[j]
-                    .cast(&DataType::Float64)
-                    .expect("failed to cast inputs to f64");
-                // Convert Series to ndarray
-                let s = s
-                    .f64()
-                    .expect("Failed to convert polars series to f64 array")
-                    .fill_null_with_values(f64::NAN)
-                    .unwrap()
-                    .rechunk();
-                let array = s
-                    .to_ndarray()
-                    .expect("Failed to convert f64 series to ndarray");
-                col.assign(&array);
-            }
-        });
+    let mut x = Array2::zeros((inputs[0].len(), inputs.len()));
+    let missing = if fill_zero { 0.0 } else { f64::NAN };
+    for (input, mut column) in inputs.iter().zip(x.columns_mut()) {
+        let values = input
+            .cast(&DataType::Float64)
+            .expect("expected numeric features");
+        let values = values.f64().unwrap();
+        assert_eq!(values.len(), column.len());
+        for (out, value) in column.iter_mut().zip(values.iter()) {
+            *out = value.unwrap_or(missing);
+        }
+    }
     x
 }
 
@@ -80,15 +105,7 @@ pub fn convert_polars_to_ndarray(
         .cast(&DataType::Float64)
         .expect("Failed to cast targets series to f64");
 
-    let y = y
-        .f64()
-        .expect("Failed to convert polars series to f64 array")
-        .fill_null_with_values(f64::NAN)
-        .unwrap()
-        .rechunk()
-        .to_ndarray()
-        .expect("Failed to convert f64 series to ndarray")
-        .to_owned();
+    let y = Array1::from_iter(y.f64().unwrap().iter().map(|v| v.unwrap_or(f64::NAN)));
 
     // note that this was faster than converting polars series -> polars dataframe -> to_ndarray
     // assume first series is targets and rest are features.
@@ -102,11 +119,25 @@ pub fn convert_polars_to_ndarray(
     (y, x)
 }
 
+fn float_fields(fields: &[Field]) -> Vec<Field> {
+    fields
+        .iter()
+        .map(|f| Field::new(f.name.clone(), DataType::Float64))
+        .collect()
+}
+
 fn coefficients_struct_dtype(input_fields: &[Field]) -> PolarsResult<Field> {
     // the first input field denotes the target, which we need not carry in output struct
     Ok(Field::new(
-        "coefficients",
-        DataType::Struct(input_fields[1..].to_vec()),
+        "coefficients".into(),
+        DataType::Struct(float_fields(&input_fields[1..])),
+    ))
+}
+
+fn window_residuals_dtype(_input_fields: &[Field]) -> PolarsResult<Field> {
+    Ok(Field::new(
+        "window_residuals".into(),
+        DataType::List(Box::new(DataType::Float64)),
     ))
 }
 
@@ -116,30 +147,27 @@ fn convert_array_to_struct_series(
     feature_names: &[&str],
     name: Option<&str>,
 ) -> Series {
-    // Convert 2D ndarray into DataFrame
-    let df: DataFrame = DataFrame::new(
-        array
-            .axis_iter(Axis(1))
-            .enumerate()
-            .map(|(i, col)| {
-                let i_str = i.to_string();
-                let name = if feature_names[i].is_empty() {
-                    i_str.as_ref()
-                } else {
-                    feature_names[i]
-                };
-                // let col = col.map(|x| if x.is_nan() { None } else { Some(x) });
-                Series::from_vec(name, col.to_vec())
-            })
-            .collect::<Vec<Series>>(),
+    let fields: Vec<_> = array
+        .columns()
+        .into_iter()
+        .enumerate()
+        .map(|(i, col)| {
+            let name = if feature_names[i].is_empty() {
+                i.to_string()
+            } else {
+                feature_names[i].to_owned()
+            };
+            let values: Float64Chunked = col.iter().map(|&x| (!x.is_nan()).then_some(x)).collect();
+            values.into_series().with_name(name.into())
+        })
+        .collect();
+    StructChunked::from_series(
+        name.unwrap_or("coefficients").into(),
+        array.nrows(),
+        fields.iter(),
     )
     .unwrap()
-    .lazy()
-    .fill_nan(lit(NULL))
-    .collect()
-    .unwrap();
-    // Convert DataFrame to a Series of struct dtype
-    df.into_struct(name.unwrap_or("coefficients")).into_series()
+    .into_series()
 }
 
 fn mask_predictions(predictions: Vec<f64>, is_valid_mask: &BooleanChunked) -> Vec<Option<f64>> {
@@ -187,15 +215,11 @@ fn make_predictions(
     if let Some(is_valid) = is_valid_mask {
         // is_valid mask has been passed: when true retain values and otherwise mask with None.
         let masked_predictions: Vec<Option<f64>> = mask_predictions(predictions, is_valid);
-        Series::new(name, &masked_predictions)
+        Series::new(name.into(), &masked_predictions)
     } else {
         // no mask is provided, return predictions as-is
-        Series::from_vec(name, predictions)
+        Series::from_vec(name.into(), predictions)
     }
-}
-
-fn convert_option_vec_to_array1(opt_vec: Option<Vec<f64>>) -> Option<Array1<f64>> {
-    opt_vec.map(Array1::from)
 }
 
 fn compute_is_valid_mask(
@@ -250,10 +274,10 @@ fn convert_is_valid_mask_to_vec(is_valid: &Option<BooleanChunked>, n_samples: us
 /// * `inputs` - A slice of input series to be processed.
 /// * `null_policy` - The null handling policy to be applied.
 /// * `is_valid_mask` - A boolean array which specifies, based on the chosen null policy,
-///                     which row samples are valid.
+///   which row samples are valid.
 /// * `outputs` - A mutable reference to a vector of series where null values have been handled
-///               according to the specified policy. If no null handling is required
-///               (NullPolicy::Ignore), `outputs` will contain a reference to the original `inputs`
+///   according to the specified policy. If no null handling is required
+///   (NullPolicy::Ignore), `outputs` will contain a reference to the original `inputs`
 fn handle_nulls(
     inputs: &[Series],
     null_policy: &NullPolicy,
@@ -298,6 +322,8 @@ fn handle_nulls(
 #[derive(Deserialize)]
 pub struct OLSKwargs {
     alpha: Option<f64>,
+    #[serde(default)]
+    free_intercept: bool,
     l1_ratio: Option<f64>,
     max_iter: Option<usize>,
     tol: Option<f64>,
@@ -305,22 +331,42 @@ pub struct OLSKwargs {
     solve_method: Option<String>,
     null_policy: Option<String>,
     rcond: Option<f64>,
+    // For weighted statistics and predictions the last input is sqrt(weight).
+    has_sample_weights: Option<bool>,
 }
 
 #[derive(Deserialize)]
 pub struct RLSKwargs {
+    has_sample_weights: Option<bool>,
     half_life: Option<f64>,
     initial_state_covariance: Option<f64>,
-    initial_state_mean: Option<Vec<f64>>, // in python list[f64] | None is equivalent
+    initial_state_mean: Option<Vec<f64>>,
+    initial_state_scalar: Option<f64>,
     null_policy: Option<String>,
+}
+
+impl RLSKwargs {
+    fn prior(&self, width: usize) -> PolarsResult<Option<Array1<f64>>> {
+        if let Some(values) = &self.initial_state_mean {
+            polars_ensure!(values.len() == width, ComputeError: "initial_state_mean must contain one value per coefficient");
+            Ok(Some(Array1::from(values.clone())))
+        } else {
+            Ok(self
+                .initial_state_scalar
+                .map(|v| Array1::from_elem(width, v)))
+        }
+    }
 }
 
 #[derive(Deserialize)]
 pub struct RollingKwargs {
+    has_sample_weights: Option<bool>,
     window_size: usize,
     min_periods: Option<usize>,
     use_woodbury: Option<bool>,
     alpha: Option<f64>,
+    #[serde(default)]
+    free_intercept: bool,
     null_policy: Option<String>,
 }
 
@@ -372,7 +418,15 @@ fn _get_least_squares_coefficients(
     {
         solve_ols(targets, features, solve_method, kwargs.rcond)
     } else if alpha >= 0. && kwargs.l1_ratio.unwrap_or(0.0) == 0. && !positive {
-        solve_ridge(targets, features, alpha, solve_method, kwargs.rcond)
+        if alpha > 0.0 && kwargs.free_intercept {
+            let design = CenteredRidge::new(features);
+            let (y, mean) = design.center(targets.view());
+            let mut beta = solve_ridge(&y, &design.x, alpha, solve_method, kwargs.rcond);
+            design.restore(beta.view_mut(), mean);
+            beta
+        } else {
+            solve_ridge(targets, features, alpha, solve_method, kwargs.rcond)
+        }
     } else {
         solve_elastic_net(
             targets,
@@ -389,13 +443,17 @@ fn _get_least_squares_coefficients(
 
 #[polars_expr(output_type=Float64)]
 fn least_squares(inputs: &[Series], kwargs: OLSKwargs) -> PolarsResult<Series> {
+    let inputs = &*broadcast_inputs(inputs)?;
+    let weighted = kwargs.has_sample_weights.unwrap_or(false);
+    let (fit, raw_features) = prediction_inputs(inputs, weighted)?;
+    let inputs = &*fit;
     let null_policy = kwargs.get_null_policy();
     let is_valid = compute_is_valid_mask(inputs, &null_policy, None);
     let (y_fit, x_fit) = convert_polars_to_ndarray(inputs, &null_policy, is_valid.as_ref());
     let coefficients =
         Coefficients::Array1(_get_least_squares_coefficients(&y_fit, &x_fit, kwargs));
 
-    if matches!(null_policy, NullPolicy::Ignore | NullPolicy::Zero) {
+    if !weighted && matches!(null_policy, NullPolicy::Ignore | NullPolicy::Zero) {
         // absent additional filtering: features for fitting is the same as for prediction
         Ok(make_predictions(
             &x_fit,
@@ -405,7 +463,7 @@ fn least_squares(inputs: &[Series], kwargs: OLSKwargs) -> PolarsResult<Series> {
         ))
     } else {
         // ensure that predictions broadcast to the same shape as original inputs (don't drop rows)
-        let x_predict = construct_features_array(&inputs[1..], true);
+        let x_predict = construct_features_array(raw_features, null_policy != NullPolicy::Ignore);
         if null_policy == NullPolicy::Drop {
             // if null policy is drop: mask invalid rows with is_valid BooleanChunked
             Ok(make_predictions(
@@ -429,105 +487,149 @@ fn least_squares(inputs: &[Series], kwargs: OLSKwargs) -> PolarsResult<Series> {
 
 #[polars_expr(output_type_func=coefficients_struct_dtype)]
 fn least_squares_coefficients(inputs: &[Series], kwargs: OLSKwargs) -> PolarsResult<Series> {
+    let inputs = &*broadcast_inputs(inputs)?;
     let null_policy = kwargs.get_null_policy();
     let is_valid = compute_is_valid_mask(inputs, &null_policy, None);
     let (y, x) = convert_polars_to_ndarray(inputs, &null_policy, is_valid.as_ref());
     // force into 1 x K 2-d array, so that we can return a series of struct
     let coefficients = _get_least_squares_coefficients(&y, &x, kwargs).insert_axis(Axis(0));
     // convert coefficients to a polars struct
-    let feature_names: Vec<&str> = inputs[1..].iter().map(|input| input.name()).collect();
+    let feature_names: Vec<&str> = inputs[1..]
+        .iter()
+        .map(|input| input.name().as_str())
+        .collect();
     assert_eq!(
         feature_names.len(),
         coefficients.len_of(Axis(1)),
         "number of coefficients must match number of features!"
     );
     let series = convert_array_to_struct_series(&coefficients, &feature_names, None);
-    Ok(series.with_name("coefficients"))
+    Ok(series.with_name("coefficients".into()))
 }
 
 fn statistics_struct_dtype(_input_fields: &[Field]) -> PolarsResult<Field> {
     // Define the fields for the statistics struct
     let fields = vec![
-        Field::new("r2", DataType::Float64),
-        Field::new("mae", DataType::Float64),
-        Field::new("mse", DataType::Float64),
-        Field::new("feature_names", DataType::List(Box::new(DataType::String))),
-        Field::new("coefficients", DataType::List(Box::new(DataType::Float64))),
+        Field::new("r2".into(), DataType::Float64),
+        Field::new("mae".into(), DataType::Float64),
+        Field::new("mse".into(), DataType::Float64),
         Field::new(
-            "standard_errors",
+            "feature_names".into(),
+            DataType::List(Box::new(DataType::String)),
+        ),
+        Field::new(
+            "coefficients".into(),
             DataType::List(Box::new(DataType::Float64)),
         ),
-        Field::new("t_values", DataType::List(Box::new(DataType::Float64))),
-        Field::new("p_values", DataType::List(Box::new(DataType::Float64))),
+        Field::new(
+            "standard_errors".into(),
+            DataType::List(Box::new(DataType::Float64)),
+        ),
+        Field::new(
+            "t_values".into(),
+            DataType::List(Box::new(DataType::Float64)),
+        ),
+        Field::new(
+            "p_values".into(),
+            DataType::List(Box::new(DataType::Float64)),
+        ),
     ];
 
     // Create a struct type field with the defined fields
-    Ok(Field::new("statistics", DataType::Struct(fields)))
+    Ok(Field::new("statistics".into(), DataType::Struct(fields)))
 }
 
 #[polars_expr(output_type_func=statistics_struct_dtype)]
 fn least_squares_statistics(inputs: &[Series], kwargs: OLSKwargs) -> PolarsResult<Series> {
+    let inputs = &*broadcast_inputs(inputs)?;
     let null_policy = kwargs.get_null_policy();
     let is_valid = compute_is_valid_mask(inputs, &null_policy, None);
-    let (y_fit, x_fit) = convert_polars_to_ndarray(inputs, &null_policy, is_valid.as_ref());
+    let (y_fit, x) = convert_polars_to_ndarray(inputs, &null_policy, is_valid.as_ref());
 
-    let lambda = kwargs.alpha.unwrap();
-    let coefficients = _get_least_squares_coefficients(&y_fit, &x_fit, kwargs);
-    let predictions = x_fit.dot(&coefficients);
+    // for weighted regressions the last input holds sqrt(sample weights), which is never null
+    // (so null handling is unaffected); split it off from the features.
+    let has_sample_weights = kwargs.has_sample_weights.unwrap_or(false);
+    let n_features = inputs.len() - 1 - usize::from(has_sample_weights);
+    let (x_fit, sqrt_weights) = if has_sample_weights {
+        let sqrt_weights = x.column(n_features).to_owned();
+        (x.slice(s![.., ..n_features]).to_owned(), Some(sqrt_weights))
+    } else {
+        (x, None)
+    };
 
-    let residual_metrics = compute_residual_metrics(&y_fit, &predictions);
-    let feature_metrics = compute_feature_metrics(&x_fit, &y_fit, lambda);
+    let lambda = kwargs.alpha.unwrap_or(0.0);
+    polars_ensure!(
+        lambda.is_finite() && lambda >= 0.0
+            && !kwargs.positive.unwrap_or(false) && kwargs.l1_ratio.unwrap_or(0.0) == 0.0,
+        ComputeError: "statistics require unconstrained OLS or Ridge with finite non-negative alpha"
+    );
+    let explicit = !matches!(kwargs.solve_method.as_deref(), None | Some("svd"));
+    let (coefficients, residual_metrics, feature_metrics) = fit_statistics(
+        &x_fit,
+        &y_fit,
+        lambda,
+        kwargs.rcond,
+        sqrt_weights.as_ref(),
+        kwargs.free_intercept,
+        explicit.then_some(|| _get_least_squares_coefficients(&y_fit, &x_fit, kwargs)),
+    );
 
-    let feature_names: Vec<&str> = inputs[1..].iter().map(|input| input.name()).collect();
+    let feature_names: Vec<&str> = inputs[1..=n_features]
+        .iter()
+        .map(|input| input.name().as_str())
+        .collect();
     let feature_names = Series::from_iter(feature_names);
 
-    // Create a DataFrame with a single row for the metrics
-    let metrics_df = DataFrame::new(vec![
-        Series::new("r2", &[residual_metrics.r2]),
-        Series::new("mae", &[residual_metrics.mae]),
-        Series::new("mse", &[residual_metrics.mse]),
-        Series::new("feature_names", [feature_names]),
-        Series::new("coefficients", [coefficients.iter().collect::<Series>()]),
+    // Each metric occupies one row in the output struct.
+    let fields = [
+        Series::new("r2".into(), &[residual_metrics.r2]),
+        Series::new("mae".into(), &[residual_metrics.mae]),
+        Series::new("mse".into(), &[residual_metrics.mse]),
+        Series::new("feature_names".into(), [feature_names]),
         Series::new(
-            "standard_errors",
+            "coefficients".into(),
+            [coefficients.iter().collect::<Series>()],
+        ),
+        Series::new(
+            "standard_errors".into(),
             [feature_metrics.standard_errors.iter().collect::<Series>()],
         ),
         Series::new(
-            "t_values",
+            "t_values".into(),
             [feature_metrics.t_values.iter().collect::<Series>()],
         ),
         Series::new(
-            "p_values",
+            "p_values".into(),
             [feature_metrics.p_values.iter().collect::<Series>()],
         ),
-    ])?;
-
-    // Convert DataFrame to a Series of struct dtype
-    let metrics_series = metrics_df.into_struct("statistics").into_series();
-
-    Ok(metrics_series)
+    ];
+    Ok(StructChunked::from_series("statistics".into(), 1, fields.iter())?.into_series())
 }
 
 fn multi_target_struct_dtype(input_fields: &[Field]) -> PolarsResult<Field> {
-    let dtype = input_fields[0].dtype.to_owned();
-    assert!(
-        dtype.is_struct(),
-        "the first series in a multi-target regression \
-        must be of polars struct dtype with each field corresponding to an output"
-    );
-    Ok(Field::new("predictions", dtype))
+    let DataType::Struct(fields) = &input_fields[0].dtype else {
+        polars_bail!(ComputeError: "multi-target regression requires a struct target")
+    };
+    Ok(Field::new(
+        "predictions".into(),
+        DataType::Struct(float_fields(fields)),
+    ))
 }
 
 #[polars_expr(output_type_func=multi_target_struct_dtype)]
 fn multi_target_least_squares(inputs: &[Series], kwargs: OLSKwargs) -> PolarsResult<Series> {
+    let inputs = &*broadcast_inputs(inputs)?;
+    let weighted = kwargs.has_sample_weights.unwrap_or(false);
+    let (fit, raw_features) = prediction_inputs(inputs, weighted)?;
+    let inputs = &*fit;
     let null_policy = kwargs.get_null_policy();
 
     // compute targets
     let targets_struct = inputs[0]
         .struct_()
         .expect("the first series in a multi-target regression must be a struct");
-    let targets_df = targets_struct.to_owned().unnest();
-    let target_series = targets_df.iter().as_slice();
+    let targets = targets_struct.fields_as_series();
+    let target_series = targets.as_slice();
 
     // concatenate multi-target and feature series
     let series = [target_series, &inputs[1..]].concat();
@@ -552,14 +654,32 @@ fn multi_target_least_squares(inputs: &[Series], kwargs: OLSKwargs) -> PolarsRes
     let targets_array = construct_features_array(&filtered_series[..m], true);
 
     // this should be K x M, where K is number of features
-    let coefficients =
-        solve_multi_target(&targets_array, &features_array, kwargs.alpha, kwargs.rcond);
+    let coefficients = if kwargs.free_intercept
+        && kwargs.alpha.unwrap_or_default() > 0.0
+        && !features_array.is_empty()
+    {
+        let design = CenteredRidge::new(&features_array);
+        let mut centered = targets_array;
+        let mut means = Vec::with_capacity(m);
+        for mut col in centered.columns_mut() {
+            let (values, mean) = design.center(col.view());
+            col.assign(&values);
+            means.push(mean);
+        }
+        let mut beta = solve_multi_target(&centered, &design.x, kwargs.alpha, kwargs.rcond);
+        for (col, mean) in beta.columns_mut().into_iter().zip(means) {
+            design.restore(col, mean);
+        }
+        beta
+    } else {
+        solve_multi_target(&targets_array, &features_array, kwargs.alpha, kwargs.rcond)
+    };
     assert_eq!(coefficients.nrows(), features_array.ncols());
-    assert_eq!(coefficients.ncols(), targets_array.ncols());
+    assert_eq!(coefficients.ncols(), m);
 
-    let target_names: Vec<&str> = target_series.iter().map(|s| s.name()).collect();
+    let target_names: Vec<&str> = target_series.iter().map(|s| s.name().as_str()).collect();
 
-    if matches!(null_policy, NullPolicy::Ignore | NullPolicy::Zero) {
+    if !weighted && matches!(null_policy, NullPolicy::Ignore | NullPolicy::Zero) {
         let predictions = features_array.dot(&coefficients);
         Ok(convert_array_to_struct_series(
             &predictions,
@@ -568,7 +688,8 @@ fn multi_target_least_squares(inputs: &[Series], kwargs: OLSKwargs) -> PolarsRes
         ))
     } else {
         // compute unfiltered features array and predictions assuming zero filled features
-        let features_array_predict = construct_features_array(&inputs[1..], true);
+        let features_array_predict =
+            construct_features_array(raw_features, null_policy != NullPolicy::Ignore);
         let mut predictions = features_array_predict.dot(&coefficients);
 
         // re-mask invalid predictions
@@ -595,34 +716,41 @@ fn recursive_least_squares_coefficients(
     inputs: &[Series],
     kwargs: RLSKwargs,
 ) -> PolarsResult<Series> {
+    let inputs = &*broadcast_inputs(inputs)?;
     let null_policy = kwargs.get_null_policy();
 
     let is_valid = compute_is_valid_mask(inputs, &null_policy, None);
     let is_valid = convert_is_valid_mask_to_vec(&is_valid, inputs[0].len());
 
     let (y, x) = convert_polars_to_ndarray(inputs, &NullPolicy::Zero, None);
-    let initial_state_mean = convert_option_vec_to_array1(kwargs.initial_state_mean);
     let coefficients = solve_recursive_least_squares(
         &y,
         &x,
         kwargs.half_life,
         kwargs.initial_state_covariance,
-        initial_state_mean,
+        kwargs.prior(x.ncols())?,
         &is_valid,
     );
     // convert coefficients to a polars struct
-    let feature_names: Vec<&str> = inputs[1..].iter().map(|input| input.name()).collect();
+    let feature_names: Vec<&str> = inputs[1..]
+        .iter()
+        .map(|input| input.name().as_str())
+        .collect();
     assert_eq!(
         feature_names.len(),
         coefficients.len_of(Axis(1)),
         "number of coefficients must match number of features!"
     );
     let series = convert_array_to_struct_series(&coefficients, &feature_names, None);
-    Ok(series.with_name("coefficients"))
+    Ok(series.with_name("coefficients".into()))
 }
 
 #[polars_expr(output_type=Float64)]
 fn recursive_least_squares(inputs: &[Series], kwargs: RLSKwargs) -> PolarsResult<Series> {
+    let inputs = &*broadcast_inputs(inputs)?;
+    let weighted = kwargs.has_sample_weights.unwrap_or(false);
+    let (fit, raw_features) = prediction_inputs(inputs, weighted)?;
+    let inputs = &*fit;
     let null_policy = kwargs.get_null_policy();
     let is_valid = compute_is_valid_mask(inputs, &null_policy, None);
     let is_valid_vec = convert_is_valid_mask_to_vec(&is_valid, inputs[0].len());
@@ -633,14 +761,17 @@ fn recursive_least_squares(inputs: &[Series], kwargs: RLSKwargs) -> PolarsResult
         &x,
         kwargs.half_life,
         kwargs.initial_state_covariance,
-        None,
+        kwargs.prior(x.ncols())?,
         &is_valid_vec,
     ));
 
+    let raw = weighted.then(|| construct_features_array(raw_features, true));
     Ok(make_predictions(
-        &x,
+        raw.as_ref().unwrap_or(&x),
         &coefficients,
-        is_valid.as_ref(),
+        is_valid
+            .as_ref()
+            .filter(|_| matches!(null_policy, NullPolicy::Drop | NullPolicy::DropWindow)),
         inputs[0].name(),
     ))
 }
@@ -650,6 +781,7 @@ fn rolling_least_squares_coefficients(
     inputs: &[Series],
     kwargs: RollingKwargs,
 ) -> PolarsResult<Series> {
+    let inputs = &*broadcast_inputs(inputs)?;
     let null_policy = kwargs.get_null_policy();
     let is_valid = compute_is_valid_mask(inputs, &null_policy, None);
     let is_valid = convert_is_valid_mask_to_vec(&is_valid, inputs[0].len());
@@ -661,22 +793,30 @@ fn rolling_least_squares_coefficients(
         kwargs.min_periods,
         kwargs.use_woodbury,
         kwargs.alpha,
+        kwargs.free_intercept,
         &is_valid,
         null_policy,
     );
     // convert coefficients to a polars struct
-    let feature_names: Vec<&str> = inputs[1..].iter().map(|input| input.name()).collect();
+    let feature_names: Vec<&str> = inputs[1..]
+        .iter()
+        .map(|input| input.name().as_str())
+        .collect();
     assert_eq!(
         feature_names.len(),
         coefficients.len_of(Axis(1)),
         "number of coefficients must match number of features!"
     );
     let series = convert_array_to_struct_series(&coefficients, &feature_names, None);
-    Ok(series.with_name("coefficients"))
+    Ok(series.with_name("coefficients".into()))
 }
 
 #[polars_expr(output_type=Float64)]
 fn rolling_least_squares(inputs: &[Series], kwargs: RollingKwargs) -> PolarsResult<Series> {
+    let inputs = &*broadcast_inputs(inputs)?;
+    let weighted = kwargs.has_sample_weights.unwrap_or(false);
+    let (fit, raw_features) = prediction_inputs(inputs, weighted)?;
+    let inputs = &*fit;
     let null_policy = kwargs.get_null_policy();
     let is_valid = compute_is_valid_mask(inputs, &null_policy, None);
     let is_valid_vec = convert_is_valid_mask_to_vec(&is_valid, inputs[0].len());
@@ -688,16 +828,126 @@ fn rolling_least_squares(inputs: &[Series], kwargs: RollingKwargs) -> PolarsResu
         kwargs.min_periods,
         kwargs.use_woodbury,
         kwargs.alpha,
+        kwargs.free_intercept,
         &is_valid_vec,
         null_policy,
     ));
 
+    let raw = weighted.then(|| construct_features_array(raw_features, true));
     Ok(make_predictions(
-        &x,
+        raw.as_ref().unwrap_or(&x),
         &coefficients,
-        is_valid.as_ref(),
+        is_valid
+            .as_ref()
+            .filter(|_| matches!(null_policy, NullPolicy::Drop | NullPolicy::DropWindow)),
         inputs[0].name(),
     ))
+}
+
+#[polars_expr(output_type_func=window_residuals_dtype)]
+fn rolling_least_squares_window_residuals(
+    inputs: &[Series],
+    kwargs: RollingKwargs,
+) -> PolarsResult<Series> {
+    let inputs = &*broadcast_inputs(inputs)?;
+    let null_policy = kwargs.get_null_policy();
+    if !matches!(null_policy, NullPolicy::Ignore | NullPolicy::DropWindow) {
+        return Err(polars_err!(
+            InvalidOperation:
+            "mode='window_residuals' currently supports only null_policy='ignore' \
+             or null_policy='drop_window'"
+        ));
+    }
+
+    let min_periods = kwargs.min_periods.unwrap_or(0);
+    if min_periods != kwargs.window_size {
+        return Err(polars_err!(
+            InvalidOperation:
+            "mode='window_residuals' currently requires min_periods to equal window_size"
+        ));
+    }
+
+    if null_policy == NullPolicy::Ignore && inputs.iter().any(|s| s.null_count() > 0) {
+        return Err(polars_err!(
+            InvalidOperation:
+            "mode='window_residuals' with null_policy='ignore' requires inputs with no nulls; \
+             use null_policy='drop_window' to return null for incomplete windows"
+        ));
+    }
+
+    let is_valid = if null_policy == NullPolicy::DropWindow {
+        let is_valid_mask = compute_is_valid_mask(inputs, &null_policy, None);
+        convert_is_valid_mask_to_vec(&is_valid_mask, inputs[0].len())
+    } else {
+        vec![true; inputs[0].len()]
+    };
+    let (y, x) = convert_polars_to_ndarray(inputs, &NullPolicy::Zero, None);
+    let n = y.len();
+    let window_size = kwargs.window_size;
+    let coefficients = solve_rolling_ols(
+        &y,
+        &x,
+        window_size,
+        kwargs.min_periods,
+        kwargs.use_woodbury,
+        kwargs.alpha,
+        kwargs.free_intercept,
+        &is_valid,
+        null_policy,
+    );
+
+    if n < window_size {
+        return Ok(ListChunked::full_null_with_dtype(
+            inputs[0].name().clone(),
+            n,
+            &DataType::Float64,
+        )
+        .into_series());
+    }
+
+    let mut residual_windows: Vec<Option<Series>> = Vec::with_capacity(n);
+    let mut has_valid_window = false;
+    for i in 0..n {
+        if i + 1 < window_size {
+            residual_windows.push(None);
+            continue;
+        }
+
+        let beta = coefficients.row(i);
+        if !beta.iter().all(|value| value.is_finite()) {
+            residual_windows.push(None);
+            continue;
+        }
+
+        let window_start = i + 1 - window_size;
+        if !is_valid[window_start..i + 1].iter().all(|valid| *valid) {
+            residual_windows.push(None);
+            continue;
+        }
+
+        let x_window = x.slice(s![window_start..i + 1, ..]);
+        let y_window = y.slice(s![window_start..i + 1]);
+        let predictions = x_window.dot(&beta);
+        let residuals = (&y_window - &predictions).to_vec();
+        has_valid_window = true;
+        residual_windows.push(Some(Series::from_vec("".into(), residuals)));
+    }
+
+    if !has_valid_window {
+        return Ok(ListChunked::full_null_with_dtype(
+            inputs[0].name().clone(),
+            n,
+            &DataType::Float64,
+        )
+        .into_series());
+    }
+
+    let series = residual_windows
+        .into_iter()
+        .collect::<ListChunked>()
+        .into_series()
+        .with_name(inputs[0].name().clone());
+    Ok(series)
 }
 
 /// This function provides a convenience expression to multiply fitted coefficients with features,
@@ -705,37 +955,28 @@ fn rolling_least_squares(inputs: &[Series], kwargs: RollingKwargs) -> PolarsResu
 /// (otherwise use direct prediction functions).
 #[polars_expr(output_type=Float64)]
 fn predict(inputs: &[Series], kwargs: PredictKwargs) -> PolarsResult<Series> {
+    let inputs = &*broadcast_inputs(inputs)?;
     let null_policy = kwargs.get_null_policy();
     // The first input is always assumed to be the coefficient struct, and the remaining
     // input series are assumed to be an equivalent number of features.
-    let coefficients_df: DataFrame = inputs[0]
-        .struct_()
-        .expect("the first input series to predict function must be of dtype struct!")
-        .clone()
-        .unnest();
+    let fields = inputs[0].struct_()?.fields_as_series();
 
-    assert_eq!(
-        coefficients_df.shape().1,
-        inputs[1..].len(),
-        "number of coefficients must match number of features!"
-    );
+    polars_ensure!(fields.len() == inputs.len()-1, ShapeMismatch: "number of coefficients must match number of features");
 
     // compute predictions assuming zero filled features
     let features = construct_features_array(&inputs[1..], null_policy != NullPolicy::Ignore);
-    let coefficients: Array2<f64> = coefficients_df
-        .to_ndarray::<Float64Type>(IndexOrder::C)
-        .unwrap();
+    let coefficients: Array2<f64> = construct_features_array(&fields, false);
     let predictions = (&features * &coefficients).sum_axis(Axis(1)).to_vec();
 
     if null_policy == NullPolicy::Drop {
         // If user has opted for "Drop" policy: mask predictions
         let is_valid = compute_is_valid_mask(inputs, &null_policy, None).unwrap();
         Ok(Series::new(
-            inputs[0].name(),
+            inputs[0].name().clone(),
             mask_predictions(predictions, &is_valid),
         ))
     } else {
         // Otherwise, simply return predictions
-        Ok(Series::from_vec(inputs[0].name(), predictions))
+        Ok(Series::from_vec(inputs[0].name().clone(), predictions))
     }
 }

@@ -147,6 +147,17 @@ class BenchmarkingTest(parameterized.TestCase):
     out_shape = jax.eval_shape(f, args_abstract)
     chex.assert_trees_all_equal_shapes(out_shape, f(args))
 
+    # Empty vmap_axes can be mixed with concrete arrays (e.g. GroupSizes).
+    x_unbatched = batching.BatchedShapeDtype((4,), jnp.float32, vmap_axes=())
+    y_concrete = (jnp.ones((4,), jnp.float32),) * 2
+    f_unbatched, args_unbatched = benchmarking.standardize_function(
+        f_orig, x_unbatched, y_concrete, seed=seed
+    )
+    chex.assert_trees_all_equal(
+        f_orig(numerics.random_initialize(x_unbatched, seed=seed), y_concrete),
+        f_unbatched(args_unbatched),
+    )
+
   @parameterized.parameters(benchmarking._TIMERS.keys())
   def test_compile_benchmark(self, method):
     if jax.default_backend() != 'gpu' and method == 'cupti':
@@ -290,6 +301,36 @@ class BenchmarkingTest(parameterized.TestCase):
       ):
         with benchmarking.XprofProfileSession(use_jax_profiler=True):
           pass
+
+  def test_missing_xprof_raises_on_explicit_xprof_methods(self):
+    f, x = benchmarking.standardize_function(
+        lambda a: a + 1.0, jnp.ones((8, 8))
+    )
+    with mock.patch.object(benchmarking, 'get_kernel_stats_tool', None):
+      with self.assertRaisesRegex(ImportError, 'requires the xprof package'):
+        with benchmarking.XprofProfileSession(hermetic=True):
+          pass
+      with self.assertRaisesRegex(ImportError, 'requires the xprof package'):
+        benchmarking.xprof_timer(jax.jit(f), x)
+      run = benchmarking.compile_benchmark(f, x)
+      for explicit_method in ('xprof', 'hermetic_xprof'):
+        with self.assertRaisesRegex(ImportError, 'requires the xprof package'):
+          run(x, method=explicit_method)
+
+  def test_missing_xprof_default_method(self):
+    f, x = benchmarking.standardize_function(lambda: jnp.ones((8, 8)))
+    run = benchmarking.compile_benchmark(f, x)
+    with mock.patch.object(benchmarking, 'get_kernel_stats_tool', None):
+      with self.subTest('cpu_defaults_to_wallclock'):
+        with mock.patch.object(jax, 'default_backend', return_value='cpu'):
+          bench = run(x, iterations=2, method=None)
+        self.assertLen(bench.evaluation_times_ms, 2)
+      with self.subTest('tpu_default_raises_import_error'):
+        with mock.patch.object(jax, 'default_backend', return_value='tpu'):
+          with self.assertRaisesRegex(
+              ImportError, 'requires the xprof package'
+          ):
+            run(x, iterations=2, method=None)
 
 
 if __name__ == '__main__':

@@ -1,3 +1,4 @@
+from chalk._gen.chalk.chart.v3 import chart_pb2 as _chart_pb2
 from chalk._gen.chalk.kubernetes.v1 import nodes_pb2 as _nodes_pb2
 from chalk._gen.chalk.kubernetes.v1 import pods_pb2 as _pods_pb2
 from chalk._gen.chalk.server.v1 import incident_pb2 as _incident_pb2
@@ -51,15 +52,55 @@ class DataSourceIncidentBody(_message.Message):
     failing_findings: _containers.RepeatedScalarFieldContainer[str]
     def __init__(self, summary: _Optional[str] = ..., failing_findings: _Optional[_Iterable[str]] = ...) -> None: ...
 
+class FeatureDriftCdfPoint(_message.Message):
+    __slots__ = ("value", "cumulative_probability")
+    VALUE_FIELD_NUMBER: _ClassVar[int]
+    CUMULATIVE_PROBABILITY_FIELD_NUMBER: _ClassVar[int]
+    value: float
+    cumulative_probability: float
+    def __init__(self, value: _Optional[float] = ..., cumulative_probability: _Optional[float] = ...) -> None: ...
+
 class FeatureDriftIncidentBody(_message.Message):
-    __slots__ = ()
-    def __init__(self) -> None: ...
+    __slots__ = (
+        "failing_value",
+        "observed_cdf",
+        "p_value",
+        "baseline_cdf",
+        "window_sample_count",
+        "baseline_sample_count",
+        "cdf_chart",
+    )
+    FAILING_VALUE_FIELD_NUMBER: _ClassVar[int]
+    OBSERVED_CDF_FIELD_NUMBER: _ClassVar[int]
+    P_VALUE_FIELD_NUMBER: _ClassVar[int]
+    BASELINE_CDF_FIELD_NUMBER: _ClassVar[int]
+    WINDOW_SAMPLE_COUNT_FIELD_NUMBER: _ClassVar[int]
+    BASELINE_SAMPLE_COUNT_FIELD_NUMBER: _ClassVar[int]
+    CDF_CHART_FIELD_NUMBER: _ClassVar[int]
+    failing_value: float
+    observed_cdf: _containers.RepeatedCompositeFieldContainer[FeatureDriftCdfPoint]
+    p_value: float
+    baseline_cdf: _containers.RepeatedCompositeFieldContainer[FeatureDriftCdfPoint]
+    window_sample_count: int
+    baseline_sample_count: int
+    cdf_chart: _chart_pb2.TabularChart
+    def __init__(
+        self,
+        failing_value: _Optional[float] = ...,
+        observed_cdf: _Optional[_Iterable[_Union[FeatureDriftCdfPoint, _Mapping]]] = ...,
+        p_value: _Optional[float] = ...,
+        baseline_cdf: _Optional[_Iterable[_Union[FeatureDriftCdfPoint, _Mapping]]] = ...,
+        window_sample_count: _Optional[int] = ...,
+        baseline_sample_count: _Optional[int] = ...,
+        cdf_chart: _Optional[_Union[_chart_pb2.TabularChart, _Mapping]] = ...,
+    ) -> None: ...
 
 class IncidentSnapshot(_message.Message):
     __slots__ = (
         "metric_monitor",
         "healthcheck_monitor",
         "data_source_monitor",
+        "feature_drift_monitor",
         "active_deployment_id",
         "cluster_snapshot",
         "items",
@@ -67,12 +108,14 @@ class IncidentSnapshot(_message.Message):
     METRIC_MONITOR_FIELD_NUMBER: _ClassVar[int]
     HEALTHCHECK_MONITOR_FIELD_NUMBER: _ClassVar[int]
     DATA_SOURCE_MONITOR_FIELD_NUMBER: _ClassVar[int]
+    FEATURE_DRIFT_MONITOR_FIELD_NUMBER: _ClassVar[int]
     ACTIVE_DEPLOYMENT_ID_FIELD_NUMBER: _ClassVar[int]
     CLUSTER_SNAPSHOT_FIELD_NUMBER: _ClassVar[int]
     ITEMS_FIELD_NUMBER: _ClassVar[int]
     metric_monitor: MetricIncidentBody
     healthcheck_monitor: HealthcheckIncidentBody
     data_source_monitor: DataSourceIncidentBody
+    feature_drift_monitor: FeatureDriftIncidentBody
     active_deployment_id: str
     cluster_snapshot: IncidentClusterSnapshot
     items: _containers.RepeatedCompositeFieldContainer[IncidentSnapshotItem]
@@ -81,6 +124,7 @@ class IncidentSnapshot(_message.Message):
         metric_monitor: _Optional[_Union[MetricIncidentBody, _Mapping]] = ...,
         healthcheck_monitor: _Optional[_Union[HealthcheckIncidentBody, _Mapping]] = ...,
         data_source_monitor: _Optional[_Union[DataSourceIncidentBody, _Mapping]] = ...,
+        feature_drift_monitor: _Optional[_Union[FeatureDriftIncidentBody, _Mapping]] = ...,
         active_deployment_id: _Optional[str] = ...,
         cluster_snapshot: _Optional[_Union[IncidentClusterSnapshot, _Mapping]] = ...,
         items: _Optional[_Iterable[_Union[IncidentSnapshotItem, _Mapping]]] = ...,

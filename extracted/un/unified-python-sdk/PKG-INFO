@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: Unified-python-sdk
-Version: 0.61.43
+Version: 0.61.44
 Summary: Python Client SDK for Unified.to
 License-File: LICENSE.md
 Author: Unified API Inc.
@@ -150,7 +150,7 @@ with UnifiedTo(
             "currency": "CAD",
             "customer_defined_code": "6170",
             "description": "Comedo vilitas harum cupiditate animus quo iste.",
-            "id": "6476382c-7701-47f0-bb3d-da13f79eaae1",
+            "id": "da0e21ad-8aad-4d11-bbe0-914c084e848d",
             "is_payable": False,
             "metadata": [],
             "name": "Savings Account",
@@ -163,7 +163,7 @@ with UnifiedTo(
                 },
             ],
             "type": shared.Type.ACCOUNTS_RECEIVABLE,
-            "updated_at": parse_datetime("2023-08-21T02:51:02.071Z"),
+            "updated_at": parse_datetime("2023-08-21T09:12:01.217Z"),
         },
         "connection_id": "<id>",
     })
@@ -200,7 +200,7 @@ async def main():
                 "currency": "CAD",
                 "customer_defined_code": "6170",
                 "description": "Comedo vilitas harum cupiditate animus quo iste.",
-                "id": "6476382c-7701-47f0-bb3d-da13f79eaae1",
+                "id": "da0e21ad-8aad-4d11-bbe0-914c084e848d",
                 "is_payable": False,
                 "metadata": [],
                 "name": "Savings Account",
@@ -213,7 +213,7 @@ async def main():
                     },
                 ],
                 "type": shared.Type.ACCOUNTS_RECEIVABLE,
-                "updated_at": parse_datetime("2023-08-21T02:51:02.071Z"),
+                "updated_at": parse_datetime("2023-08-21T09:12:01.217Z"),
             },
             "connection_id": "<id>",
         })
@@ -3734,7 +3734,7 @@ with UnifiedTo(
             "currency": "CAD",
             "customer_defined_code": "6170",
             "description": "Comedo vilitas harum cupiditate animus quo iste.",
-            "id": "6476382c-7701-47f0-bb3d-da13f79eaae1",
+            "id": "da0e21ad-8aad-4d11-bbe0-914c084e848d",
             "is_payable": False,
             "metadata": [],
             "name": "Savings Account",
@@ -3747,7 +3747,7 @@ with UnifiedTo(
                 },
             ],
             "type": shared.Type.ACCOUNTS_RECEIVABLE,
-            "updated_at": parse_datetime("2023-08-21T02:51:02.071Z"),
+            "updated_at": parse_datetime("2023-08-21T09:12:01.217Z"),
         },
         "connection_id": "<id>",
     },
@@ -3781,7 +3781,7 @@ with UnifiedTo(
             "currency": "CAD",
             "customer_defined_code": "6170",
             "description": "Comedo vilitas harum cupiditate animus quo iste.",
-            "id": "6476382c-7701-47f0-bb3d-da13f79eaae1",
+            "id": "da0e21ad-8aad-4d11-bbe0-914c084e848d",
             "is_payable": False,
             "metadata": [],
             "name": "Savings Account",
@@ -3794,7 +3794,7 @@ with UnifiedTo(
                 },
             ],
             "type": shared.Type.ACCOUNTS_RECEIVABLE,
-            "updated_at": parse_datetime("2023-08-21T02:51:02.071Z"),
+            "updated_at": parse_datetime("2023-08-21T09:12:01.217Z"),
         },
         "connection_id": "<id>",
     })
@@ -3842,7 +3842,7 @@ with UnifiedTo(
                 "currency": "CAD",
                 "customer_defined_code": "6170",
                 "description": "Comedo vilitas harum cupiditate animus quo iste.",
-                "id": "6476382c-7701-47f0-bb3d-da13f79eaae1",
+                "id": "da0e21ad-8aad-4d11-bbe0-914c084e848d",
                 "is_payable": False,
                 "metadata": [],
                 "name": "Savings Account",
@@ -3855,7 +3855,7 @@ with UnifiedTo(
                     },
                 ],
                 "type": shared.Type.ACCOUNTS_RECEIVABLE,
-                "updated_at": parse_datetime("2023-08-21T02:51:02.071Z"),
+                "updated_at": parse_datetime("2023-08-21T09:12:01.217Z"),
             },
             "connection_id": "<id>",
         })
@@ -3933,7 +3933,7 @@ with UnifiedTo(
             "currency": "CAD",
             "customer_defined_code": "6170",
             "description": "Comedo vilitas harum cupiditate animus quo iste.",
-            "id": "6476382c-7701-47f0-bb3d-da13f79eaae1",
+            "id": "da0e21ad-8aad-4d11-bbe0-914c084e848d",
             "is_payable": False,
             "metadata": [],
             "name": "Savings Account",
@@ -3946,7 +3946,7 @@ with UnifiedTo(
                 },
             ],
             "type": shared.Type.ACCOUNTS_RECEIVABLE,
-            "updated_at": parse_datetime("2023-08-21T02:51:02.071Z"),
+            "updated_at": parse_datetime("2023-08-21T09:12:01.217Z"),
         },
         "connection_id": "<id>",
     })
@@ -3981,7 +3981,7 @@ with UnifiedTo(
             "currency": "CAD",
             "customer_defined_code": "6170",
             "description": "Comedo vilitas harum cupiditate animus quo iste.",
-            "id": "6476382c-7701-47f0-bb3d-da13f79eaae1",
+            "id": "da0e21ad-8aad-4d11-bbe0-914c084e848d",
             "is_payable": False,
             "metadata": [],
             "name": "Savings Account",
@@ -3994,7 +3994,7 @@ with UnifiedTo(
                 },
             ],
             "type": shared.Type.ACCOUNTS_RECEIVABLE,
-            "updated_at": parse_datetime("2023-08-21T02:51:02.071Z"),
+            "updated_at": parse_datetime("2023-08-21T09:12:01.217Z"),
         },
         "connection_id": "<id>",
     })
@@ -4137,7 +4137,7 @@ with UnifiedTo(
             "currency": "CAD",
             "customer_defined_code": "6170",
             "description": "Comedo vilitas harum cupiditate animus quo iste.",
-            "id": "6476382c-7701-47f0-bb3d-da13f79eaae1",
+            "id": "da0e21ad-8aad-4d11-bbe0-914c084e848d",
             "is_payable": False,
             "metadata": [],
             "name": "Savings Account",
@@ -4150,7 +4150,7 @@ with UnifiedTo(
                 },
             ],
             "type": shared.Type.ACCOUNTS_RECEIVABLE,
-            "updated_at": parse_datetime("2023-08-21T02:51:02.071Z"),
+            "updated_at": parse_datetime("2023-08-21T09:12:01.217Z"),
         },
         "connection_id": "<id>",
     })

@@ -186,6 +186,23 @@ else:
         # QtBindingMissingModuleError (an ImportError) for QtOpenGLWidgets.
         from qtpy.QtWidgets import QOpenGLWidget
 
+# The VTK commit (https://gitlab.kitware.com/vtk/vtk) whose versions of the
+# files below this translation reflects. .github/scripts/check_vtk_upstream.py
+# parses both assignments without importing this module (keep them literal)
+# and a weekly workflow opens an issue when VTK's master has commits to these
+# files that are not ancestors of this commit. To resolve it, port the changes,
+# set this to the newest VTK master commit whose changes are now reflected
+# here, and close the issue.
+_VTK_UPSTREAM_COMMIT = "42ced431d31e759194ad60dd9cfe0fd459a76674"
+_VTK_UPSTREAM_FILES = (
+    "GUISupport/Qt/QVTKOpenGLNativeWidget.h",
+    "GUISupport/Qt/QVTKOpenGLNativeWidget.cxx",
+    "GUISupport/Qt/QVTKRenderWindowAdapter.h",
+    "GUISupport/Qt/QVTKRenderWindowAdapter.cxx",
+    # cursor map, input events and keysym tables
+    "Wrapping/Python/vtkmodules/qt/QVTKRenderWindowInteractor.py",
+)
+
 # OpenGL enums (PyOpenGL is not a dependency).
 GL_READ_FRAMEBUFFER = 0x8CA8
 GL_DRAW_FRAMEBUFFER = 0x8CA9
@@ -294,6 +311,18 @@ def _get_event_pos(ev):
         return ev.x(), ev.y()
 
 
+def _device_size(width, height, dpr):
+    """
+    Return a widget size in device pixels, as Qt sizes the widget's framebuffer.
+
+    C++ parity (``QSize * dpr``): Qt rounds halves up where Python's ``round``
+    rounds them to even, which at a fractional scale left the render a pixel
+    short of the framebuffer, and its top row or right column black.
+    """
+    size = QSize(width, height) * dpr
+    return max(1, size.width()), max(1, size.height())
+
+
 class QVTKRenderWindowInteractor(QOpenGLWidget):
     """A ``QOpenGLWidget`` housing a ``vtkGenericOpenGLRenderWindow``."""
 
@@ -310,6 +339,10 @@ class QVTKRenderWindowInteractor(QOpenGLWidget):
         8: Qt.CursorShape.SizeAllCursor,  # VTK_CURSOR_SIZEALL
         9: Qt.CursorShape.PointingHandCursor,  # VTK_CURSOR_HAND
         10: Qt.CursorShape.CrossCursor,  # VTK_CURSOR_CROSSHAIR
+        12: Qt.CursorShape.IBeamCursor,  # VTK_CURSOR_IBEAM
+        13: Qt.CursorShape.WaitCursor,  # VTK_CURSOR_WAIT
+        14: Qt.CursorShape.BusyCursor,  # VTK_CURSOR_PROGRESS
+        15: Qt.CursorShape.ForbiddenCursor,  # VTK_CURSOR_NOTALLOWED
     }
 
     def __init__(self, parent=None, **kw):
@@ -464,15 +497,23 @@ class QVTKRenderWindowInteractor(QOpenGLWidget):
             self._set_symbol_loader(tmp)
             tmp.OpenGLInitContext()
             return  # the fallback context is already current
-        self._fallback[0].makeCurrent(self._fallback[1])
+        try:
+            self._fallback[0].makeCurrent(self._fallback[1])
+        except RuntimeError:
+            # The binding deleted the context or surface: both are
+            # Python-owned and parentless, and PySide deletes such objects at
+            # interpreter exit, possibly before the window whose deletion
+            # drives Finalize here (gh-881). Nothing GL-side refers to them.
+            self._drop_fallback_context()
 
     def _drop_fallback_context(self):
         self._fallback_allowed = False
         if self._fallback is not None:
             ctx, _surface = self._fallback
-            if QOpenGLContext.currentContext() is ctx:
-                ctx.doneCurrent()
             self._fallback = None
+            with contextlib.suppress(RuntimeError):  # already deleted (gh-881)
+                if QOpenGLContext.currentContext() is ctx:
+                    ctx.doneCurrent()
 
     def _forget_context(self):
         """
@@ -631,8 +672,7 @@ class QVTKRenderWindowInteractor(QOpenGLWidget):
         if rw is None:
             return
         dpr = self.devicePixelRatioF()
-        dw = max(1, round(w * dpr))
-        dh = max(1, round(h * dpr))
+        dw, dh = _device_size(w, h, dpr)
         iren = rw.GetInteractor()
         if iren is not None:
             iren.UpdateSize(dw, dh)
@@ -682,8 +722,7 @@ class QVTKRenderWindowInteractor(QOpenGLWidget):
         # Rendering may change the current context (progress events triggering
         # other widgets): restore the widget's context AND backing FBO binding.
         self.makeCurrent()
-        dpr = self.devicePixelRatioF()
-        rect = QRect(0, 0, max(1, round(self.width() * dpr)), max(1, round(self.height() * dpr)))
+        rect = QRect(0, 0, *_device_size(self.width(), self.height(), self.devicePixelRatioF()))
         self._blit(self.defaultFramebufferObject(), rect)
         st.Pop()
 
@@ -1074,7 +1113,7 @@ _KEYSYMS = {
     Qt.Key.Key_Backspace: "BackSpace",
     Qt.Key.Key_Tab: "Tab",
     Qt.Key.Key_Backtab: "Tab",
-    # Qt.Key.Key_Clear : 'Clear',
+    Qt.Key.Key_Clear: "Clear",
     Qt.Key.Key_Return: "Return",
     Qt.Key.Key_Enter: "Return",
     Qt.Key.Key_Shift: "Shift_L",
@@ -1084,14 +1123,16 @@ _KEYSYMS = {
     Qt.Key.Key_CapsLock: "Caps_Lock",
     Qt.Key.Key_Escape: "Escape",
     Qt.Key.Key_Space: "space",
-    # Qt.Key.Key_Prior : 'Prior',
-    # Qt.Key.Key_Next : 'Next',
+    Qt.Key.Key_PageUp: "Prior",
+    Qt.Key.Key_PageDown: "Next",
     Qt.Key.Key_End: "End",
     Qt.Key.Key_Home: "Home",
     Qt.Key.Key_Left: "Left",
     Qt.Key.Key_Up: "Up",
     Qt.Key.Key_Right: "Right",
     Qt.Key.Key_Down: "Down",
+    Qt.Key.Key_Select: "Select",
+    Qt.Key.Key_Execute: "Execute",
     Qt.Key.Key_SysReq: "Snapshot",
     Qt.Key.Key_Insert: "Insert",
     Qt.Key.Key_Delete: "Delete",
@@ -1134,6 +1175,7 @@ _KEYSYMS = {
     Qt.Key.Key_Z: "z",
     Qt.Key.Key_Asterisk: "asterisk",
     Qt.Key.Key_Plus: "plus",
+    Qt.Key.Key_Bar: "bar",
     Qt.Key.Key_Minus: "minus",
     Qt.Key.Key_Period: "period",
     Qt.Key.Key_Slash: "slash",

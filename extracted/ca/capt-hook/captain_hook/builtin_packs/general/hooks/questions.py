@@ -10,6 +10,7 @@ from spawnllm import Binary, BinaryAnswer, Refused
 from captain_hook import (
     Allow,
     BaseHookEvent,
+    Block,
     Cmd,
     CustomCondition,
     Event,
@@ -21,8 +22,10 @@ from captain_hook import (
     Signal,
     Signals,
     T,
+    Tool,
     UsedSkill,
     Warn,
+    hook,
     on,
 )
 from captain_hook.primitives.llm import consume_signals, matched_signals
@@ -153,6 +156,28 @@ NAMED_WAITS = (
     "- Your review verdict on the memory stack, which only you can give."
 )
 
+READY_FOR_YOUR_APPROVE = (
+    "#412 is ready for your Approve: https://github.com/acme/app/pull/412. CI is green on head `963937dd7` and both "
+    "review bots approved it.\n"
+    "\n"
+    "**What happens after you Approve, as you picked:** I merge it, cut a staging release, and run these against a "
+    "test team on staging:\n"
+    "- a direct download returns 200\n"
+    "- a duplicate upload counts as stored\n"
+    "\n"
+    "I report each result to you before anything ships to production.\n"
+    "\n"
+    "The inbox connection that announces CI and review events dropped. A check now runs every 15 minutes instead, so "
+    "your Approve can take up to 15 minutes to be picked up."
+)
+
+LAND_ASK = T.assistant(
+    T.tool(
+        "AskUserQuestion",
+        questions=[{"question": "#412 is green and needs your own Approve. How do you want to land it?"}],
+    )
+)
+
 DESK_WAKE = (
     'Another Claude session sent a message: <agent-message from="landing-desk"> Two PRs landed '
     "as squashes on dev. </agent-message>"
@@ -167,10 +192,14 @@ NARRATE_SIGNALS = Signals(
         Signal(pattern=r"(?i)\bheld (?:for|on|until) (?:your|you)\b", weight=2),
         Signal(pattern=rf"(?i)\b(?:needs?|awaits?|awaiting|requires?) (?:your|you)\b{NO_COMMAND_FOR_YOU}", weight=2),
         Signal(
-            pattern=r"(?i)\byour (?:\w+ ){0,2}(?:reads?|reviews?|approvals?|sign-?offs?|clicks?|hand[- ]?steps?)\b",
+            pattern=(
+                r"(?i)\byour (?:\w+ ){0,2}"
+                r"(?:reads?|reviews?|approv(?:es?|als?)|sign-?offs?|clicks?|hand[- ]?steps?)\b"
+            ),
             weight=2,
         ),
         Signal(pattern=r"(?i)\byour (?:go|go-?ahead|word|nod|ok|okay)\b(?!-to)", weight=2),
+        Signal(pattern=r"(?i)\b(?:after|once|when|until) you approve\b", weight=2),
         Signal(pattern=r"(?i)\bbring (?:it|them|this|that|these|those) (?:back )?to you\b", weight=2),
         Signal(
             pattern=r"(?i)\b(?:comes?|goes) (?:back )?to you for (?:an? )?(?:approval|review|read|sign-?off)\b",
@@ -548,6 +577,24 @@ def narration(evt: BaseHookEvent) -> dict[str, object]:
             decide=BLOCKING,
             transcript=[T.assistant("Holding for your pick: merge now or wait for the follow-up?")],
         ): Warn(pattern=r"board \(cc-present\)"),
+        Input(
+            decide=BLOCKING,
+            transcript=[
+                T.user("land it"),
+                LAND_ASK,
+                T.assistant(T.tool("Bash", command="gh pr view 412")),
+                T.assistant(READY_FOR_YOUR_APPROVE),
+            ],
+        ): Warn(pattern="AskUserQuestion"),
+        Input(
+            transcript=[
+                T.user("land it"),
+                LAND_ASK,
+                T.assistant(READY_FOR_YOUR_APPROVE),
+                T.assistant(T.tool("AskUserQuestion", questions=[{"question": "Merge #412?"}])),
+            ]
+        ): Allow(),
+        Input(transcript=[T.assistant("I approve only an update-only plan; anything else comes to you.")]): Allow(),
     },
 )
 def narrate_then_wait(evt: BaseHookEvent) -> HookResult | None:
@@ -566,3 +613,82 @@ def narrate_then_wait(evt: BaseHookEvent) -> HookResult | None:
             return evt.warn(NARRATE_MESSAGE)
         case _:
             return None
+
+
+PR_CONTEXT = re.compile(r"(?i)#\d+|\bPR\b|\bpull request\b|\bmerg(?:e|es|ed|ing)\b|\bland(?:s|ing)?\b")
+APPROVAL_HANDOFF = re.compile(
+    r"(?i)\byou(?:r own)? approve\b|\b(?:click|press|hit) (?:the )?approve\b"
+    r"|\bapprove (?:it |this |the pr |#\d+ )?on github\b"
+)
+LEADING_APPROVE = re.compile(r"(?i)^\s*approve\b")
+
+
+class HandsOffPrApproval(CustomCondition):
+    """True when an ask about landing a PR tells the user to approve it themselves instead of asking to merge."""
+
+    def check(self, evt: BaseHookEvent) -> bool:
+        questions = evt.input.raw.get("questions") or ()
+        labels = [option.get("label", "") for question in questions for option in question.get("options") or ()]
+        text = "\n".join(
+            [
+                *(question.get("question", "") for question in questions),
+                *labels,
+                *(option.get("description", "") for question in questions for option in question.get("options") or ()),
+            ]
+        )
+        return PR_CONTEXT.search(text) is not None and (
+            APPROVAL_HANDOFF.search(text) is not None or any(LEADING_APPROVE.match(label) for label in labels)
+        )
+
+
+def land_ask(question: str, *options: tuple[str, str]) -> Input:
+    return Input(
+        tool="AskUserQuestion",
+        tool_input={
+            "questions": [
+                {
+                    "question": question,
+                    "header": "Land PR",
+                    "options": [{"label": label, "description": description} for label, description in options],
+                }
+            ]
+        },
+    )
+
+
+hook(
+    Event.PreToolUse,
+    only_if=[Tool("AskUserQuestion"), HandsOffPrApproval()],
+    message=(
+        "The user's pick on a ready PR is the approval, so never ask them to approve or click Approve on GitHub. "
+        "Ask `Merge #<N>?` with options such as `Merge, staging, then prod`, and merge on that pick."
+    ),
+    block=True,
+    tests={
+        land_ask(
+            "#412 is green and bot-approved. How do you want to land it?",
+            ("Approve, staging test, then prod", "You Approve on GitHub; I merge after"),
+            ("Hold", "Leave it open."),
+        ): Block(pattern="Merge #<N>"),
+        land_ask(
+            "#412 needs your own Approve on GitHub before I merge. Ready?",
+            ("Done, merge it", "I clicked Approve."),
+            ("Hold", "Leave it open."),
+        ): Block(pattern="Merge #<N>"),
+        land_ask(
+            "Merge #412 now?",
+            ("Merge, staging, then prod", "I merge now, test on staging, then release."),
+            ("Don't merge yet", "It stays open while you look at the diff."),
+        ): Allow(),
+        land_ask(
+            "Approve the cache plan?",
+            ("Approve", "I build it as written."),
+            ("Revise", "I change the plan first."),
+        ): Allow(),
+        land_ask(
+            "Merge #412? Both review bots approved head 963937dd7.",
+            ("Merge", "I merge now."),
+            ("Hold", "Leave it open."),
+        ): Allow(),
+    },
+)

@@ -1,7 +1,7 @@
 """Bounded, stateless delivery of one requested MCP result.
 
 The source owns collection ordering. This module owns delivery of a source page:
-request -> authenticated read -> useful page or exact fragment -> final text cap.
+request -> authenticated read -> useful page, its whole rows, or exact fragment -> final text cap.
 Cursors carry positions, fingerprints and the request's own arguments, never
 source contents or credentials.
 """
@@ -169,7 +169,7 @@ def decode(cursor: str | None, request: str | Request) -> dict:
         if value["b"] != request_id:
             raise ValueError
         state = value["s"]
-        for key in ("offset", "length", "index"):
+        for key in ("offset", "length", "index", "row"):
             if key in state and (type(state[key]) is not int or state[key] < 0):
                 raise ValueError
         if state.get("native") is not None and not isinstance(state["native"], str):
@@ -318,7 +318,7 @@ def _advance_state(state: dict, native: str) -> dict:
     advanced = {
         k: v
         for k, v in state.items()
-        if k not in {"offset", "length", "hash", "format", "path", "after", "source_budget", "source_pin"}
+        if k not in {"offset", "length", "row", "hash", "format", "path", "after", "source_budget", "source_pin"}
     }
     advanced["native"] = native
     return advanced
@@ -444,7 +444,7 @@ def page(
     *,
     finish: Callable[[dict], dict] | None = None,
 ) -> dict:
-    """Fit a whole source page or emit exact, resumable fragments of it.
+    """Fit a whole source page, else its whole rows (`_send_rows`), else emit exact, resumable fragments of it.
 
     `finish` wraps a page (for example, a batch item) BEFORE every size check.
     Cursor state includes the original native page cursor: advancing a fragment
@@ -464,7 +464,7 @@ def page(
     # _source_state can turn the service's partial into complete (the atomic
     # overflow marker is not a gap here), so defaults are dropped AFTER it.
     whole = _get_compact_unless_verbose(whole, args)
-    if "offset" not in state and budget.fits(wrap(whole)):
+    if "offset" not in state and "row" not in state and budget.fits(wrap(whole)):
         return wrap(whole)
 
     stable = _get_stable_payload(payload)
@@ -489,6 +489,19 @@ def page(
     fingerprint = _digest(content)
     if state.get("hash", fingerprint) != fingerprint:
         raise ContinuationError("source_changed: requested content changed; restart the read.")
+    if document is None and "offset" not in state:
+        rows = _send_rows(payload, stable, args, state, request, budget, wrap, fingerprint, next_native, next_cursor)
+        if rows is not None:
+            return rows
+    sha256 = fingerprint
+    if document is None and "row" in state:
+        # A later budget fits no whole row of the rest (`token_budget` may change between calls): the rest's rows
+        # go out as exact fragments of their own JSON, from the row the cursor names, never the rows already sent.
+        key = _get_rows_key(stable)
+        if key is None:
+            raise ContinuationError("source_changed: requested content changed; restart the read.")
+        content = serialize({"data": {key: stable["data"][key][state["row"]:]}})
+        sha256 = _digest(content)
     offset = state.get("offset", 0)
     if offset >= len(content) and (offset or content):
         raise ContinuationError("Invalid continuation position; restart the read.")
@@ -546,7 +559,7 @@ def page(
                 "offset": offset,
                 "text": content[offset:end],
                 "total_chars": len(content),
-                "sha256": fingerprint,
+                "sha256": sha256,
                 "complete": not more,
             },
             "completeness": (
@@ -611,6 +624,93 @@ def page(
                 "Request metadata exceeds this budget; use a larger token_budget."
             )
     return best
+
+
+def _get_rows_key(stable: dict) -> str | None:
+    """The page's rows: `data`'s largest list of objects (by its JSON), else None."""
+    data = stable.get("data")
+    if not isinstance(data, dict):
+        return None
+    lists = [(len(serialize(value)), key) for key, value in data.items()
+             if isinstance(value, list) and value and all(isinstance(item, dict) for item in value)]
+    return max(lists)[1] if lists else None
+
+
+def _send_rows(
+    payload: dict,
+    stable: dict,
+    args: dict,
+    state: dict,
+    request: str | Request,
+    budget: Budget,
+    wrap: Callable[[dict], dict],
+    fingerprint: str,
+    next_native: str | None,
+    next_cursor: str | None,
+) -> dict | None:
+    """The largest run of WHOLE rows from `state["row"]` that fits, and a cursor to the rest; None when the page has
+    no rows or one row alone cannot fit, so it goes out as exact fragments instead.
+
+    A row cut mid-way lost what sorted after the cut: live run 3ec64418's failed-episodes page sent 6 rows and a 7th
+    without its `task_name`, and the agent reported an episode with no task. A slice is the page's own JSON with
+    fewer rows: the first carries every other field too, a later one only its rows; `rows_sent` says which
+    (`start` to `end` of `total`, from 0) and the cursor re-reads the same page (`hash`), never skipping a row.
+    """
+    key = _get_rows_key(stable)
+    if key is None:
+        return None
+    rows = stable["data"][key]
+    total, start = len(rows), state.get("row", 0)
+    if start >= total:
+        raise ContinuationError("Invalid continuation position; restart the read.")
+    source = _source_state(payload)
+    cut = {**source, "state": "partial",
+           "missing": list(dict.fromkeys([*source.get("missing", []), "truncated_by_token_budget"]))}
+
+    def make_slice(begin: int, end: int) -> dict:
+        more = end < total
+        data = {**stable["data"], key: rows[begin:end]} if begin == 0 else {key: rows[begin:end]}
+        result = {**stable, "data": data} if begin == 0 else {"data": data}
+        result["completeness"] = cut if more else source
+        result["rows_sent"] = {"field": f"data.{key}", "start": begin, "end": end, "total": total}
+        cursor_state = {**state, "row": end, "hash": fingerprint, "after": next_native}
+        result["next_cursor"] = encode(cursor_state, request) if more else next_cursor
+        return wrap(_get_compact_unless_verbose(result, args))
+
+    def fit_slice(begin: int, end: int) -> dict | None:
+        """The slice when it fits; one whose cursor passes the size caps does not."""
+        try:
+            result = make_slice(begin, end)
+        except ContinuationError:
+            return None
+        return result if budget.fits(result) else None
+
+    def take(begin: int) -> tuple[int, dict] | None:
+        """The slice from `begin`: every remaining row when they fit (the last slice carries no cursor), else the
+        most whole rows that fit beside a cursor; None when not one row does."""
+        if (result := fit_slice(begin, total)) is not None:
+            return total, result
+        low, high, best = begin + 1, total - 1, None
+        while low <= high:
+            end = (low + high) // 2
+            if (result := fit_slice(begin, end)) is not None:
+                best, low = (end, result), end + 1
+            else:
+                high = end - 1
+        return best
+
+    if start:
+        # None: this budget fits no row of the rest, which then goes out as fragments (`page`).
+        return taken[1] if (taken := take(start)) is not None else None
+    # Decided on the first slice, for the whole page: walk it at this budget, and fragment it if any slice holds
+    # no whole row.
+    first, begin = None, 0
+    while begin < total:
+        if (taken := take(begin)) is None:
+            return None
+        first = first or taken[1]
+        begin = taken[0]
+    return first
 
 
 def _fits(budget: Budget, candidate: Callable[[int], dict], end: int) -> bool:
@@ -815,7 +915,7 @@ def _batch(
         if _next(result):
             whole["next_cursor"] = encode(_advance_state(item_state, _next(result)), request)
         combined = wrap(_get_compact_unless_verbose(whole, args))
-        if budget.fits(combined) and "offset" not in item_state:
+        if budget.fits(combined) and "offset" not in item_state and "row" not in item_state:
             rows, missing = combined["rows"], combined.get("missing", [])
             fitted = combined
             if _next(result):

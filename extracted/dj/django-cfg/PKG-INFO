@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: django-cfg
-Version: 2.4.221
+Version: 2.4.222
 Summary: Build SaaS apps with Django using typed settings and reusable modules.
 Project-URL: Homepage, https://djangocfg.cmdop.ai
 Project-URL: Documentation, https://djangocfg.cmdop.ai
@@ -115,6 +115,7 @@ Requires-Dist: djangorestframework-stubs[compatible-mypy]<4.0,>=3.16.8; extra ==
 Requires-Dist: factory-boy>=3.0; extra == 'dev'
 Requires-Dist: fakeredis>=2.0; extra == 'dev'
 Requires-Dist: flake8>=5.0; extra == 'dev'
+Requires-Dist: hatchling<1.32,>=1.27; extra == 'dev'
 Requires-Dist: isort>=5.0; extra == 'dev'
 Requires-Dist: mkdocs-material>=9.0; extra == 'dev'
 Requires-Dist: mkdocs>=1.5; extra == 'dev'

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: rime-api
-Version: 0.5.0
+Version: 0.6.0
 Summary: Generated protocol definitions for Rime text-to-speech and speech-to-text
 Project-URL: Documentation, https://docs.rime.ai
 Project-URL: Repository, https://github.com/rimelabs/rime-api

@@ -60,6 +60,8 @@ _LAZY: dict[str, str] = {
     "span": "fluent.fluent",
     "update_config": "fluent.fluent",
     "Run": "run.run",
+    "Audio": "run.media",
+    "Image": "run.media",
     "SpanHandle": "run.metrics.spans",
     "FailureContext": "run.context.context",
     "UnitContext": "run.context.context",
@@ -111,6 +113,7 @@ if TYPE_CHECKING:  # eager names for type checkers / IDEs; never executed at run
         update_config,
     )
     from .run.run import Run
+    from .run.media import Audio, Image
     from .run.metrics.spans import SpanHandle
     from .run.context.context import FailureContext, UnitContext
     from .delivery.outbox.waiter import DeliveryIncomplete
@@ -118,6 +121,7 @@ if TYPE_CHECKING:  # eager names for type checkers / IDEs; never executed at run
 
 __all__ = [
     "Aligned",
+    "Audio",
     "Authorship",
     "ChartView",
     "DeliveryIncomplete",
@@ -129,6 +133,7 @@ __all__ = [
     "EventsReadClient",
     "FROM_ENV",
     "FailureContext",
+    "Image",
     "KeyMetricsView",
     "PaneView",
     "ParallelView",

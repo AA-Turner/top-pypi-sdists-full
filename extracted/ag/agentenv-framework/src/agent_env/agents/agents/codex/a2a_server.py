@@ -61,6 +61,7 @@ from agentenv_protocol.a2a_agent import (
     enable,
     extension,
 )
+from agentenv_protocol.a2a_agent.peer_agents import PEER_MCP_SERVER_NAME
 from agentenv_protocol.transfers import ReadObject, TransferError, Uploaded, download, upload
 from starlette.applications import Starlette
 from starlette.exceptions import HTTPException
@@ -252,6 +253,8 @@ class CodexConfig(AgentConfig):
     max_turns: int | None = None
     # Which of the CLI's own tools it may use. With any selection, the MCP tools agent-env gives it stay.
     builtin_tools: codex_config.CodexTools | None = None
+    # Whether a turn gets the SDK's peer_agents MCP tools, to message the task's other agents.
+    peer_tools: bool = True
     # False: the CLI's own web search is off whatever builtin_tools selects.
     web_tools: bool = True
 
@@ -758,6 +761,10 @@ class CodexAgent(DurableSessionRefs, AgentEnvAgent):
                     if event.get("type") == "thread.started" and event.get("thread_id"):
                         self.set_session_ref_for_context(context_id, event["thread_id"])
 
+                # peer_tools False turns the SDK's peer_agents server off for this turn's CLI run alone: config.toml,
+                # which concurrent turns share, keeps its entry, so a turn that wants it can't hand it back to this one.
+                mcp_servers = {name: server for name, server in request.mcp_servers.items()
+                               if cfg.peer_tools or name != PEER_MCP_SERVER_NAME}
                 try:
                     await codex_config.write_mcp_servers(request.mcp_servers)
                     # The catalog read a selection may need counts against the turn's time limit.
@@ -784,8 +791,10 @@ class CodexAgent(DurableSessionRefs, AgentEnvAgent):
                             event_callback=_record_event,
                             aux_callback=request.trajectory.aux if _builds_atif(request) else None,
                             max_turns=cfg.max_turns,
-                            mcp_urls=[info["url"] for info in request.mcp_servers.values()],
-                            config_overrides=[*codex_config.role_overrides(request.mcp_servers, cfg.role),
+                            mcp_urls=[info["url"] for info in mcp_servers.values()],
+                            config_overrides=[*codex_config.role_overrides(mcp_servers, cfg.role),
+                                              *codex_config.disabled_server_overrides(
+                                                  request.mcp_servers.keys() - mcp_servers.keys()),
                                               *codex_config.builtin_tools_overrides(
                                                   cfg.builtin_tools, web_tools=cfg.web_tools),
                                               *catalog],

@@ -36,15 +36,17 @@ class RESTResponse(io.IOBase):
         self.urllib3_response = resp
         self.status = resp.status
         self.reason = resp.reason
+        # urllib3 2.6.0 removed HTTPResponse.getheaders()/getheader(); every release has .headers.
+        self.headers = resp.headers
         self.data = resp.data
 
     def getheaders(self):
         """Returns a dictionary of the response headers."""
-        return self.urllib3_response.getheaders()
+        return self.headers
 
     def getheader(self, name, default=None):
         """Returns a given response header."""
-        return self.urllib3_response.getheader(name, default)
+        return self.headers.get(name, default)
 
 
 class RESTClientObject(object):

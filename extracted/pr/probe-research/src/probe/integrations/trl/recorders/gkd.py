@@ -42,6 +42,8 @@ class GkdRecorder(Recorder):
         self._writer = DATASET
         #: The `_maybe_generate` call in progress: its step and call ordinal (its rows' keys), and its live rows.
         self._call: tuple[int, int] = (0, 0)
+        #: The pass that call's micro-batch was drawn in (`tracker.get_data_epoch`).
+        self._data_epoch: int | None = None
         self._live = LiveBatch()
 
     def get_unsupported(self) -> dict[str, str]:
@@ -66,6 +68,7 @@ class GkdRecorder(Recorder):
             self._writer = DATASET
             step = self.tracker.get_step()
             self._call = (step, self.tracker.take_call("train", step))  # taken first: the live rows' keys use it
+            self._data_epoch = self.tracker.get_data_epoch()
             self._live = LiveBatch()
             take_carried(inputs)
             try:
@@ -119,7 +122,8 @@ class GkdRecorder(Recorder):
             return
         writer = self._writer
         parts = self.tracker.make_labeled_parts(batch, step, split="train", writer=self._get_writer_ref(writer, step),
-                                                extras={"gkd_source": writer}, call=self._call[1])  # fmt: skip
+                                                extras={"gkd_source": writer}, call=self._call[1],
+                                                data_epoch=self._data_epoch)  # fmt: skip
         for part in parts:
             if part.get("role", "generator") == "generator":
                 self._live.link(part)

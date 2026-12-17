@@ -5,9 +5,17 @@ import json
 import time
 import uuid
 from bisect import bisect_right
-from collections.abc import AsyncIterator, Callable, Collection, Iterable, Iterator, Sequence
+from collections.abc import (
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Collection,
+    Iterable,
+    Iterator,
+    Sequence,
+)
 from dataclasses import dataclass, field
-from typing import Protocol, Self
+from typing import Literal, Protocol, Self
 
 from ...runtime.agents.control_plane import SESSION_UNREADABLE, SessionControlPlaneError
 from ...runtime.agents.models import ChildLineage
@@ -22,6 +30,10 @@ from ...runtime.session.callbacks import CALLBACK_BATCH_MARKER, closed_without_a
 from ...runtime.session.definition import SessionDefinition
 from ...runtime.session.events.completion import TRANSIENT_BATCH_MARKER
 from ...runtime.session.events.state import SessionEventBatch
+from ...runtime.session.replay_cursor import (
+    ReplayEofVerdict,
+    ReplayFence,
+)
 from ...runtime.task_ownership import wait_for_owned_task
 from ...session_values import CancelledTermination, FailedTermination, ProtocolError
 from .cold_history import ColdHistory, ColdHistoryRetiredError
@@ -30,6 +42,8 @@ from .local_store import (
     LocalSessionReceipts,
     LocalSessionSnapshot,
     SavedChildLineage,
+    SavedSessionFence,
+    _parse_event_id,
 )
 from .models.base import SessionModel
 from .models.callbacks import CancelledCallbackOutcome, TreeCallback
@@ -155,26 +169,34 @@ def _as_stored(
                 yield HistoryEntryCompletedEvent(entry=event.entry)
 
 
+def compute_saved_event_retention(
+    events: Sequence[ClientEvent],
+    event_count: int,
+    *,
+    max_retained_events: int,
+    refuses_cursors_before_saved_events: bool,
+) -> tuple[list[ClientEvent], int, int]:
+    """Compute retained saved events, ``trimmed_through``, and ``reads_on_through``.
+
+    Shared by ``LocalSessionRecord.from_snapshot`` and lock-free ``tail_saved_events`` so held,
+    reopened, and lock-free readers agree identically on retention and cursor expiry.
+    """
+    event_list = list(events)
+    no_file_held_before = (
+        _require_event_number(event_list[0].event_id) - 1 if event_list else event_count
+    )
+    if len(event_list) > max_retained_events:
+        dropped = event_list[:-max_retained_events]
+        kept = event_list[-max_retained_events:]
+        trimmed_through = max(no_file_held_before, _require_event_number(dropped[-1].event_id))
+        return kept, trimmed_through, -1
+    reads_on_through = -1 if refuses_cursors_before_saved_events else no_file_held_before
+    return event_list, no_file_held_before, reads_on_through
+
+
 def _event_id(session_id: str, number: int) -> EventId:
     """The ID of a Session's event: it names the Session, so another Session refuses it."""
     return f"local:{session_id}:{number}"
-
-
-def _parse_event_id(event_id: str) -> tuple[str | None, int | None]:
-    """The Session and the event number an event ID names.
-
-    The Session is ``None`` for an ID without one (``local:N``); the number is ``None`` for an ID
-    this host does not give.
-    """
-    prefix, _, rest = event_id.partition(":")
-    owner, separator, number = rest.rpartition(":")
-    if (
-        prefix != "local"
-        or not (number.isascii() and number.isdigit())
-        or (number.startswith("0") and number != "0")
-    ):
-        return None, None
-    return (owner if separator else None), int(number)
 
 
 class LocalSessionProcedureError(RuntimeError):
@@ -309,15 +331,143 @@ class LocalChangeSignal:
 
 
 class SessionEventLog(Protocol):
-    """Keep the committed events of one Session after the process stops."""
+    """Keep the committed events of one Session after the process stops, with lock-free replay."""
 
     async def append(
-        self, batch_id: str, events: Sequence[ClientEvent], *, start: SessionState
+        self,
+        batch_id: str,
+        events: Sequence[ClientEvent],
+        *,
+        start: SessionState,
+        previous_event_number: int | None = None,
     ) -> None:
         """Keep one committed batch, or raise.
 
-        ``start`` is the Session state before the batch; a log that is still empty keeps it
-        first.
+        ``start`` is the Session state before the batch; a log that is still empty keeps it first.
+        ``previous_event_number`` links this batch to the prior durable event number for gap checks.
+        """
+        ...
+
+    async def rollback_last_append(self) -> None:
+        """Truncate the log back to its size before the most recent append."""
+        ...
+
+    async def truncate_after_event_number(self, max_event_number: int) -> None:
+        """Remove any uncommitted trailing entries numbered above ``max_event_number``."""
+        ...
+
+    async def remove(self, *, ignore_symlink_parent: bool = False) -> None:
+        """Remove this Session's persisted event log if present."""
+        ...
+
+    async def exists(self) -> bool:
+        """Whether this Session's event log file currently exists on disk."""
+        ...
+
+    async def open_cursor(
+        self,
+        session_id: str,
+        *,
+        after_event_id: EventId | None = None,
+        known_tip_event_number: int | None = None,
+        required_batch_ids: frozenset[str] | None = None,
+        expected_created_at: int | None = None,
+    ) -> "SessionEventLogCursor":
+        """Open a read-only cursor strictly after ``after_event_id``."""
+        ...
+
+    def open_tail_source(
+        self,
+        params: EventsReadParams,
+        *,
+        read_fence: Callable[[], Awaitable[SavedSessionFence | None]] | None = None,
+        initial_fence: SavedSessionFence | None = None,
+    ) -> "LockFreeTailSource":
+        """Open a per-store lock-free tail source for ``params``."""
+        ...
+
+
+type LockFreeTailPrepareStatus = Literal["ready", "ended", "stopped"]
+type LockFreeTailStepStatus = Literal["more", "wait", "ended"]
+
+
+class LockFreeTailSource(Protocol):
+    """Per-store source plugged into the shared lock-free tail loop."""
+
+    @property
+    def poll_interval_seconds(self) -> float: ...
+
+    @property
+    def latest_event_id(self) -> EventId: ...
+
+    async def prepare(
+        self,
+        after: int,
+        cursor_str: str,
+        *,
+        should_stop: Callable[[], bool],
+    ) -> LockFreeTailPrepareStatus:
+        """Validate the starting cursor against the store before ``TransportStreamStarted``."""
+        ...
+
+    async def read_next(self, batch_size: int) -> tuple[list[ClientEvent], LockFreeTailStepStatus]:
+        """Read the next batch of committed events and report whether to loop, wait, or end."""
+        ...
+
+
+class SessionEventLogCursor(Protocol):
+    """Incremental read-only cursor over committed events stored in one Session's event log."""
+
+    @property
+    def latest_event_id(self) -> EventId:
+        """The latest committed event ID seen up through the current log position."""
+        ...
+
+    @property
+    def last_event_number(self) -> int:
+        """The highest event number consumed or acknowledged by this cursor."""
+        ...
+
+    @property
+    def last_seen_durable_number(self) -> int:
+        """The highest durable event number scanned from the log (including skipped duplicates)."""
+        ...
+
+    @property
+    def terminated(self) -> bool:
+        """Whether the scanned portion of the log already observed Session termination."""
+        ...
+
+    @property
+    def at_eof(self) -> bool:
+        """Whether the cursor currently sits at EOF with no buffered unread event."""
+        ...
+
+    def evaluate_eof(self, fence: ReplayFence | None) -> ReplayEofVerdict:
+        """Classify EOF against a committed fence: caught up, terminated, or missing owed data."""
+        ...
+
+    def verify_handoff(
+        self,
+        *,
+        fence: ReplayFence,
+        required_through: int,
+        trimmed_through: int = 0,
+        event_log_gap_through: int = 0,
+    ) -> None:
+        """Verify no durable events are missing before handing off to the in-memory event ring."""
+        ...
+
+    async def read_batch(
+        self,
+        *,
+        limit: int,
+        max_event_number: int | None = None,
+    ) -> tuple[list[ClientEvent], bool]:
+        """Read up to ``limit`` committed events strictly after the last yielded event.
+
+        Returns ``(events, exhausted)`` where ``exhausted`` is ``True`` when the file reached
+        EOF or the next event exceeds ``max_event_number``.
         """
         ...
 
@@ -388,6 +538,24 @@ class LocalSessionRecord:
     # Events this process numbered, the dropped deltas included.
     numbered_events: int = 0
     accepted_batch_ids: set[str] = field(default_factory=set)
+    # Highest durable event number committed so far (`0` on a new Session, `None` when reopened
+    # from a legacy snapshot written before `last_durable_event_number` was persisted).
+    last_durable_event_number: int | None = 0
+    # Highest event number at or below which `events.jsonl` may have missing or rejected rows
+    # after an append or rollback failure: persisted in snapshots so readers refuse opt-in replay
+    # below this floor even across reopens or lock-free reads.
+    event_log_gap_through_event_number: int = 0
+    # Committed event count to truncate `events.jsonl` back to before the next append after a
+    # failed rollback left an uncommitted row at a reused event number.
+    pending_event_log_repair_through: int | None = None
+    # Unrepaired rejected-write ceiling held in memory until the next commit either truncates
+    # it away or persists it into `event_log_gap_through_event_number`.
+    pending_event_log_gap_through: int = 0
+    # When True and ``event_log`` is readable, cursors older than ``max_retained_events`` replay
+    # from ``events.jsonl`` before handing off to in-memory live events.
+    replay_from_event_log: bool = False
+    # True when this record was reopened from a saved snapshot rather than newly created.
+    reopened: bool = False
     # Events that earlier processes numbered. A reopened Session numbers its events after them,
     # so an event ID never names two events, also in the event log.
     event_number_base: int = 0
@@ -439,6 +607,7 @@ class LocalSessionRecord:
         *,
         saved_events: Sequence[ClientEvent] = (),
         refuses_cursors_before_saved_events: bool = False,
+        replay_from_event_log: bool = False,
         subagent_policy: SubagentPolicy | None = None,
         max_retained_events: int = DEFAULT_LOCAL_SESSION_RESIDENCY_POLICY.max_retained_events,
     ) -> Self:
@@ -453,6 +622,11 @@ class LocalSessionRecord:
         A saved child was admitted: its root saved it as a child only once it ran.
         """
         lineage = snapshot.lineage
+        last_durable = (
+            snapshot.last_durable_event_number
+            if snapshot.last_durable_event_number is not None
+            else (0 if snapshot.event_count == 0 else None)
+        )
         record = cls(
             session_id=snapshot.session_id,
             root_session_id=snapshot.session_id,
@@ -463,6 +637,10 @@ class LocalSessionRecord:
             definition=snapshot.definition,
             max_retained_events=max_retained_events,
             accepted_batch_ids=set(snapshot.accepted_batch_ids),
+            last_durable_event_number=last_durable,
+            event_log_gap_through_event_number=snapshot.event_log_gap_through_event_number,
+            replay_from_event_log=replay_from_event_log,
+            reopened=True,
             event_number_base=snapshot.event_count,
             # A closing process unloads its Sessions without ending them, so a saved end came
             # from a disposal or a cancel: the Session serves reads and refuses commands.
@@ -471,21 +649,15 @@ class LocalSessionRecord:
             saved_snapshot_unknown_fields=saved_unknown_fields(snapshot),
             saved_lineage_unknown_fields=saved_unknown_fields(lineage),
         )
-        record.events = list(saved_events)
-        no_file_held_before = (
-            _require_event_number(record.events[0].event_id) - 1
-            if record.events
-            else snapshot.event_count
+        retained, trimmed_through, reads_on_through = compute_saved_event_retention(
+            saved_events,
+            snapshot.event_count,
+            max_retained_events=max_retained_events,
+            refuses_cursors_before_saved_events=refuses_cursors_before_saved_events,
         )
-        record.trimmed_through_event_number = no_file_held_before
-        record._trim_retained_events()
-        # A cap raised since the save to at least the number of events the files hold trims
-        # none either, so its older cursors follow the same rule.
-        if (
-            record.trimmed_through_event_number == no_file_held_before
-            and not refuses_cursors_before_saved_events
-        ):
-            record.reads_on_through_event_number = no_file_held_before
+        record.events = retained
+        record.trimmed_through_event_number = trimmed_through
+        record.reads_on_through_event_number = reads_on_through
         if lineage is not None:
             record.root_session_id = lineage.root_session_id
             record.parent_session_id = lineage.parent_session_id
@@ -708,6 +880,8 @@ class LocalSessionRecord:
             session_id = state.session.id
             staged_events: list[ClientEvent] = []
             cold_ids = cold.ids if cold is not None else frozenset()
+            start_index = self.event_number_base + self.numbered_events
+            previous_committed_id = _event_id(self.session_id, start_index)
             for payload in _as_stored(batch.events, state.history, cold_ids):
                 if isinstance(payload, SessionUpdatedEvent | SessionTerminatedEvent):
                     payload = payload.model_copy(
@@ -722,7 +896,7 @@ class LocalSessionRecord:
                             )
                         }
                     )
-                event_index = self.event_number_base + self.numbered_events + len(staged_events) + 1
+                event_index = start_index + len(staged_events) + 1
                 event = ClientEvent(
                     event_id=_event_id(self.session_id, event_index),
                     emitted_at=batch.emitted_at,
@@ -733,7 +907,9 @@ class LocalSessionRecord:
                 state = reduce_session_event(
                     state,
                     event,
-                    previous_event_id=_event_id(self.session_id, event_index - 1),
+                    previous_event_id=(
+                        staged_events[-1].event_id if staged_events else previous_committed_id
+                    ),
                     cold_entry_ids=cold_ids,
                 )
                 staged_events.append(event)
@@ -800,6 +976,22 @@ class LocalSessionRecord:
             )
             return session.model_copy(deep=True)
 
+    def set_initial_created_at(self, created_at: int) -> None:
+        """Install the Runtime's authoritative ``created_at`` before any event is published."""
+        state = self.state
+        if state is None or state.session.created_at == created_at:
+            return
+        self.state = state.model_copy(
+            update={
+                "session": state.session.model_copy(
+                    update={
+                        "created_at": created_at,
+                        "updated_at": max(state.session.updated_at, created_at),
+                    }
+                )
+            }
+        )
+
     async def save(self) -> None:
         """Save the read model now, for a change that no event batch carries.
 
@@ -826,50 +1018,148 @@ class LocalSessionRecord:
         durable = TRANSIENT_BATCH_MARKER not in batch_id or any(
             isinstance(event.payload, HistoryEntryAddedEvent) for event in events
         )
-        if self.event_log is not None and durable:
-            try:
-                await self.event_log.append(batch_id, events, start=self._require_state())
-            except Exception as error:
-                logger.warning(
-                    "local_session_event_log_append_failed",
-                    session_id=self.session_id,
-                    batch_id=batch_id,
-                    error_type=type(error).__name__,
-                    exc_info=True,
-                )
         # A new process numbers a retried call's deltas from 0 again: never refuse them.
         dedupe = dedupe and TRANSIENT_BATCH_MARKER not in batch_id
-        if durable:
-            await self._save(
-                state, accepted_batch_id=batch_id if dedupe else None, new_events=events
+
+        async def _persist_and_publish() -> None:
+            next_tip = self.event_number_base + self.numbered_events + len(events)
+            next_durable = next_tip if durable and events else self.last_durable_event_number
+            appended_to_log = False
+            append_failed = False
+            # Append to the event log before saving the snapshot so a crash between the two
+            # leaves `batch_id` out of `accepted_batch_ids` and reopen replays the batch cleanly
+            # instead of dropping it from `events.jsonl`.
+            if self.event_log is not None and durable:
+                if self.pending_event_log_repair_through is not None:
+                    try:
+                        await self.event_log.truncate_after_event_number(
+                            self.pending_event_log_repair_through
+                        )
+                    except Exception as repair_error:
+                        append_failed = True
+                        logger.warning(
+                            "local_session_event_log_repair_failed",
+                            session_id=self.session_id,
+                            batch_id=batch_id,
+                            error_type=type(repair_error).__name__,
+                            exc_info=True,
+                        )
+                    else:
+                        self.pending_event_log_repair_through = None
+                        self.pending_event_log_gap_through = 0
+                if not append_failed:
+                    try:
+                        await self.event_log.append(
+                            batch_id,
+                            events,
+                            start=self._require_state(),
+                            previous_event_number=self.last_durable_event_number,
+                        )
+                        appended_to_log = True
+                    except Exception as error:
+                        append_failed = True
+                        logger.warning(
+                            "local_session_event_log_append_failed",
+                            session_id=self.session_id,
+                            batch_id=batch_id,
+                            error_type=type(error).__name__,
+                            exc_info=True,
+                        )
+            if durable:
+                previous_last_durable = self.last_durable_event_number
+                previous_gap_through = self.event_log_gap_through_event_number
+                self.last_durable_event_number = next_durable
+                if append_failed:
+                    self.event_log_gap_through_event_number = max(
+                        self.event_log_gap_through_event_number,
+                        self.pending_event_log_gap_through,
+                        next_tip,
+                    )
+                try:
+                    await self._save(
+                        state,
+                        accepted_batch_id=batch_id if dedupe else None,
+                        new_events=events,
+                    )
+                except Exception:
+                    self.last_durable_event_number = previous_last_durable
+                    self.event_log_gap_through_event_number = previous_gap_through
+                    if self.event_log is not None and (appended_to_log or append_failed):
+                        try:
+                            await self.event_log.rollback_last_append()
+                        except Exception as rollback_error:
+                            committed_tip = self.event_number_base + self.numbered_events
+                            self.pending_event_log_repair_through = committed_tip
+                            self.pending_event_log_gap_through = max(
+                                self.pending_event_log_gap_through,
+                                next_tip,
+                            )
+                            logger.warning(
+                                "local_session_event_log_rollback_failed",
+                                session_id=self.session_id,
+                                batch_id=batch_id,
+                                error_type=type(rollback_error).__name__,
+                                exc_info=True,
+                            )
+                    raise
+                except BaseException:
+                    # Cancellation does not abort the save's owned write: leave `events.jsonl`
+                    # intact so it matches the save if it lands, while reopen trims any
+                    # uncommitted tail if it does not.
+                    self.last_durable_event_number = previous_last_durable
+                    self.event_log_gap_through_event_number = previous_gap_through
+                    raise
+            self.state = state
+            self.events.extend(events)
+            for event in events:
+                if isinstance(event.payload, CallbackResolvedEvent):
+                    self._record_resolved_callback(
+                        event.payload.callback_id,
+                        closed_without_answer(event.payload.outcome),
+                    )
+            self.numbered_events += len(events)
+            if dedupe:
+                self.accepted_batch_ids.add(batch_id)
+            if not durable:
+                self.transient_event_ids.update(event.event_id for event in events)
+            else:
+                if state.active_turn_id is None:
+                    # The Turn ended, or the Session did.
+                    self.drop_transient_events()
+                elif self.transient_event_ids:
+                    completed_entry_ids = {
+                        event.payload.entry.id
+                        for event in events
+                        if isinstance(event.payload, HistoryEntryCompletedEvent)
+                    }
+                    if completed_entry_ids:
+                        self._drop_transient_events_for_entries(completed_entry_ids)
+                self._trim_retained_events()
+            self.condition.notify_all()
+
+        needs_io = durable and (
+            (
+                self.files is not None
+                and self.definition is not None
+                and self.agent_config is not None
+                and self.start_params is not None
             )
-        self.state = state
-        self.events.extend(events)
-        for event in events:
-            if isinstance(event.payload, CallbackResolvedEvent):
-                self._record_resolved_callback(
-                    event.payload.callback_id,
-                    closed_without_answer(event.payload.outcome),
-                )
-        self.numbered_events += len(events)
-        if dedupe:
-            self.accepted_batch_ids.add(batch_id)
-        if not durable:
-            self.transient_event_ids.update(event.event_id for event in events)
+            or self.event_log is not None
+        )
+        if needs_io:
+            # Finish save, audit append, and in-memory publication atomically under `condition`
+            # before propagating caller cancellation so no two commits can reuse one event ID.
+            _, cancellation = await wait_for_owned_task(
+                asyncio.create_task(_persist_and_publish()),
+                failure_note=(
+                    f"Finishing durable commit {batch_id!r} for local Session "
+                    f"{self.session_id!r} failed"
+                ),
+            )
+            if cancellation is not None:
+                raise cancellation
         else:
-            if state.active_turn_id is None:
-                # The Turn ended, or the Session did.
-                self.drop_transient_events()
-            elif self.transient_event_ids:
-                completed_entry_ids = {
-                    event.payload.entry.id
-                    for event in events
-                    if isinstance(event.payload, HistoryEntryCompletedEvent)
-                }
-                if completed_entry_ids:
-                    self._drop_transient_events_for_entries(completed_entry_ids)
-            self._trim_retained_events()
-        self.condition.notify_all()
+            await _persist_and_publish()
 
     def _drop_transient_events_for_entries(self, entry_ids: set[str]) -> None:
         dropped = {
@@ -971,11 +1261,58 @@ class LocalSessionRecord:
             start_params=self.start_params,
             accepted_batch_ids=accepted_batch_ids,
             event_count=self.event_number_base + self.numbered_events + len(new_events),
+            last_durable_event_number=self.last_durable_event_number,
+            event_log_gap_through_event_number=self._effective_event_log_gap_through(),
             receipts=self.receipts.model_copy(deep=True),
         )
         restore_unknown_fields(snapshot, self.saved_snapshot_unknown_fields)
         await self.files.save(snapshot, cold=self.cold, events=events)
         self.unsaved_events.clear()
+
+    def _effective_event_log_gap_through(self) -> int:
+        return max(self.event_log_gap_through_event_number, self.pending_event_log_gap_through)
+
+    def _replay_fence(self) -> ReplayFence:
+        return ReplayFence(
+            event_count=self.event_number_base + self.numbered_events,
+            last_durable_event_number=self.last_durable_event_number,
+            terminated=self.closed,
+            accepted_batch_ids=frozenset(self.accepted_batch_ids),
+            event_log_gap_through=self._effective_event_log_gap_through(),
+        )
+
+    async def _open_log_cursor(
+        self,
+        log: SessionEventLog,
+        cursor: str,
+        after: int,
+    ) -> SessionEventLogCursor:
+        floor = self.trimmed_through_event_number
+        if after < self._effective_event_log_gap_through():
+            raise LocalSessionEventCursorExpiredError(cursor, self.session_id)
+        known_tip = self.event_number_base + self.numbered_events
+        try:
+            log_cursor = await log.open_cursor(
+                self.session_id,
+                after_event_id=cursor,
+                known_tip_event_number=known_tip,
+                required_batch_ids=frozenset(self.accepted_batch_ids) if not self.events else None,
+                expected_created_at=self._require_state().session.created_at,
+            )
+        except LocalSessionEventCursorExpiredError:
+            raise
+        except LocalSessionEventCursorError as error:
+            # The cursor is within this Session's known event count, so its absence from the
+            # log means the log does not cover it (for example after a failed append).
+            raise LocalSessionEventCursorExpiredError(cursor, self.session_id) from error
+        if log_cursor.at_eof:
+            log_cursor.verify_handoff(
+                fence=self._replay_fence(),
+                required_through=floor,
+                trimmed_through=floor,
+                event_log_gap_through=self.event_log_gap_through_event_number,
+            )
+        return log_cursor
 
     async def read_events(
         self,
@@ -998,10 +1335,73 @@ class LocalSessionRecord:
         # cursor without a Session id is one an older Harness gave: it is taken as this Session's.
         if after is None or after > self.event_number_base + self.numbered_events:
             raise LocalSessionEventCursorError(cursor, self.session_id)
-        if self._expired(after):
-            raise LocalSessionEventCursorExpiredError(cursor, self.session_id)
+        log = self.event_log if self.replay_from_event_log else None
+        log_cursor: SessionEventLogCursor | None = None
+        if log is None:
+            if self._expired(after):
+                raise LocalSessionEventCursorExpiredError(cursor, self.session_id)
+        elif after < self.trimmed_through_event_number:
+            log_cursor = await self._open_log_cursor(log, cursor, after)
         yield TransportStreamStarted()
+        latest_event_id = self._last_event_id
         while True:
+            if log is not None:
+                while True:
+                    if attachment_closed():
+                        latest_event_id = self._last_event_id
+                        break
+                    floor = self.trimmed_through_event_number
+                    if after >= floor:
+                        if log_cursor is not None:
+                            log_cursor.verify_handoff(
+                                fence=self._replay_fence(),
+                                required_through=floor,
+                                trimmed_through=floor,
+                                event_log_gap_through=self._effective_event_log_gap_through(),
+                            )
+                        log_cursor = None
+                        break
+                    if after < self._effective_event_log_gap_through():
+                        raise LocalSessionEventCursorExpiredError(
+                            _event_id(self.session_id, after), self.session_id
+                        )
+                    if log_cursor is None:
+                        log_cursor = await self._open_log_cursor(
+                            log,
+                            _event_id(self.session_id, after),
+                            after,
+                        )
+                    max_durable = (
+                        min(floor, self.last_durable_event_number)
+                        if self.last_durable_event_number is not None
+                        else floor
+                    )
+                    events, exhausted = await log_cursor.read_batch(
+                        limit=params.batch_size,
+                        max_event_number=max_durable,
+                    )
+                    if after < self._effective_event_log_gap_through():
+                        raise LocalSessionEventCursorExpiredError(
+                            _event_id(self.session_id, after), self.session_id
+                        )
+                    after = max(after, log_cursor.last_seen_durable_number)
+                    if events:
+                        after = max(after, _require_event_number(events[-1].event_id))
+                        yield ClientEventBatch(events=events)
+                        continue
+                    if exhausted:
+                        log_cursor.verify_handoff(
+                            fence=self._replay_fence(),
+                            required_through=max_durable,
+                            trimmed_through=max_durable,
+                            event_log_gap_through=self._effective_event_log_gap_through(),
+                        )
+                        after = max(after, floor)
+                        log_cursor = None
+                        break
+            if attachment_closed():
+                latest_event_id = self._last_event_id
+                break
             async with self.condition:
                 # By number, not by position: an ended Turn's deltas leave ``events``.
                 while (
@@ -1017,9 +1417,12 @@ class LocalSessionRecord:
                     latest_event_id = self._last_event_id
                     break
                 if self._expired(after):
-                    raise LocalSessionEventCursorExpiredError(
-                        _event_id(self.session_id, after), self.session_id
-                    )
+                    if log is None:
+                        raise LocalSessionEventCursorExpiredError(
+                            _event_id(self.session_id, after), self.session_id
+                        )
+                    log_cursor = None
+                    continue
                 index = self._first_event_after(after)
                 if index < len(self.events):
                     events = self.events[index : index + params.batch_size]

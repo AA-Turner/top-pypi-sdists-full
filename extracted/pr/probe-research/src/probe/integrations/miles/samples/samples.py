@@ -15,6 +15,7 @@ from typing import Any
 
 from probe.integrations._live import to_pass_mark
 from probe.integrations._rl_owner import HookGuard
+from probe.integrations.miles.samples.data_epoch import read_current_epoch, read_data_epoch
 from probe.integrations.miles.samples.events import get_event_recorder
 from probe.integrations.miles.samples.harbor_keys import HARBOR_KEYS
 from probe.integrations.miles.samples.mapping import (
@@ -131,14 +132,17 @@ class RolloutCapture:
         config = MappingConfig.from_args(args, run_id=_get_run_id(args))
         gpu = _make_gpu_binding(args)
         parts = []
+        epoch = read_current_epoch()  # the pass training is in at this checkpoint (plan C1)
         for dataset, entry in (data or {}).items():
             samples = list(_iter_samples(entry.get("samples") or [])) if isinstance(entry, Mapping) else []
             name = _FILTER_NAME.sub("_", str(dataset))[:64]
             for position, sample in enumerate(samples):
                 key = get_harbor_key(sample) or f"eval:{rollout_id}:{call}:{name}:{position}"
                 group = f"eval:{rollout_id}:{call}:{name}:{getattr(sample, 'group_index', position)}"
-                parts.append(_build_one(sample, key, "eval", rollout_id, config, scheduled=rollout_id, group=group,
-                                        gpu=gpu))
+                part = _build_one(sample, key, "eval", rollout_id, config, scheduled=rollout_id, group=group, gpu=gpu)
+                if part is not None and epoch is not None:
+                    part["data_epoch"] = epoch
+                parts.append(part)
         GUARD.bind(writer)
         writer.log([part for part in parts if part is not None], step=rollout_id)
         gpu.send(writer)
@@ -239,6 +243,8 @@ def _build_parts(samples: list, rollout_id: int, config: MappingConfig, *, is_as
         group = build_group_key(rollout_id if scheduled is None else scheduled, getattr(sample, "group_index", None))
         part = _build_one(sample, key, "train", rollout_id, config, scheduled=scheduled, group=group,
                           drop_reason=drop_reason, gpu=gpu)
+        if part is not None and (epoch := _read_data_epoch(sample)) is not None:
+            part["data_epoch"] = epoch  # the pass its prompt was drawn in (an eval's: `log_eval`)
         if part is not None:
             parts.append(part)
             groups.setdefault(group, {"task_key": part.get("task_key"), "scenario": part.get("scenario"),
@@ -262,6 +268,11 @@ def _build_one(sample: Any, key: str, split: str, step: int, config: MappingConf
     except Exception as exc:  # noqa: BLE001 -- GPU readings never cost a sample
         logger.debug("Probe could not bind a Miles sample's GPU readings: %s", exc)
     return part
+
+
+def _read_data_epoch(sample: Any) -> int | None:
+    metadata = getattr(sample, "metadata", None)
+    return read_data_epoch(metadata) if isinstance(metadata, Mapping) else None
 
 
 def _make_gpu_binding(args: Any) -> Any:

@@ -20,26 +20,37 @@
 #  @Create Date: Tue Nov 12 16:38:51 CST 2024
 #
 import argparse
-import configparser
 import shlex
+import textwrap
 
 from os import makedirs, remove as rmfile
 from os.path import abspath, exists, join as joinpath, relpath
 
 from . import logger, CliError
 from .project import Project
-from .shell import PyarmorShell
+from .shell import PyarmorShell, load_project_domain, load_configer
+from .packer import Packer
+from .plugin import Plugin9
 
 
 class Commander:
+
+    EPILOG = textwrap.dedent("""
+    Refer to
+    https://pyarmor.eke.org.cn/docs/en/stable/man.html
+    """)
 
     def init_parser(self, subparsers):
         parser = subparsers.add_parser(
             'init',
             aliases=['i'],
             formatter_class=argparse.RawDescriptionHelpFormatter,
-            description='init project in current path',
-            help='init project in current path'
+            description='Create project or append project scripts',
+            epilog=self.EPILOG,
+        )
+        parser.add_argument(
+            '-d', '--debug', action='count',
+            help=argparse.SUPPRESS
         )
 
         parser.add_argument(
@@ -54,23 +65,27 @@ class Commander:
         parser.add_argument(
             '-m', '--module', metavar='FILE',
             dest='modules', action='append',
-            help='append extra module'
+            help='append extra modules'
         )
         parser.add_argument(
             '-p', '--package', metavar='PATH',
             dest='packages', action='append',
-            help='append extra package'
+            help='append extra packages'
         )
 
         parser.add_argument(
             '-x', '--exclude', metavar='PATTERN',
             dest='excludes', action='append',
-            help='exclude file or path'
+            help='exclude files or paths'
         )
 
         parser.add_argument(
             '-r', '--recursive', action='store_true',
-            help='Search modules and packages recursively'
+            help=argparse.SUPPRESS,
+        )
+        parser.add_argument(
+            '-a', '--auto-search', action='store_true',
+            help='auto search packages and scripts in project src',
         )
         parser.add_argument(
             '-C', '--clean', action='store_true',
@@ -84,147 +99,148 @@ class Commander:
             'env',
             aliases=['environ', 'e'],
             formatter_class=argparse.RawDescriptionHelpFormatter,
-            description='check and set Pyarmor environments',
-            help='check and set Pyarmor environments'
+            description='Check and set project settings',
+            epilog=self.EPILOG,
         )
 
-        # parser.add_argument(
-        #     '-i', '--interactive', action='store_true',
-        #     help='enable interactive mode'
-        # )
+        parser.add_argument(
+            '-d', '--debug', action='count',
+            help=argparse.SUPPRESS
+        )
 
         group = parser.add_argument_group(
             'select domain (default: project)'
         ).add_mutually_exclusive_group()
         group.add_argument(
-            '-l', '--local', dest='domain', default='local',
+            '-l', '--local', dest='domain', default='project',
             action="store_const", const='local',
-            help='enter local domain'
+            help=argparse.SUPPRESS
         )
         group.add_argument(
-            '-g', '--global', dest='domain', default='local',
+            '-g', '--global', dest='domain', default='project',
             action="store_const", const='global',
-            help='enter global domain'
+            help=argparse.SUPPRESS
         )
         group.add_argument(
-            '-p', '--project', dest='domain', default='local',
+            '-p', '--project', dest='domain', default='project',
             action="store_const", const='project',
-            help='enter project domain'
+            help=argparse.SUPPRESS
         )
 
         parser.add_argument(
             'exprs', metavar='VERB', nargs='*',
-            help='change option by info/ls/set/reset/push/pop'
+            help='{info | ls | set | reset | push | pop}'
         )
 
         parser.set_defaults(func=self.cmd_env)
 
     def build_parser(self, subparsers):
+        """
+        Except ECC script, all the other scripts could be executed
+        by both non-free and free threading Python.
+        """
         parser = subparsers.add_parser(
             'build',
             aliases=['b'],
             formatter_class=argparse.RawTextHelpFormatter,
-            help='obfuscate all the scripts in the project'
+            description='Obfuscate all the scripts in the project',
+            epilog=self.EPILOG,
+        )
+        parser.add_argument(
+            '-d', '--debug', action='count',
+            help=argparse.SUPPRESS
+        )
+
+        parser.add_argument(
+            '-O', '--output', metavar='PATH',
+            help='output path, default is "dist"'
         )
 
         group = parser.add_argument_group(
-            'select build target'
+            'generate different Pyarmor v9 obfuscated scripts'
         ).add_mutually_exclusive_group()
-        # group.add_argument(
-        #     '--std', dest='target', default='std',
-        #     action="store_const", const='std',
-        #     help='genetate standard obfuscated scripts'
-        # )
+
         group.add_argument(
-            '--rft', dest='target', default='std',
+            '--mini', dest='target', default='vmc',
+            action="store_const", const='mini',
+            help='generate MINI scripts (high performance)'
+        )
+        group.add_argument(
+            '--vmc', dest='target', default='vmc',
+            action="store_const", const='vmc',
+            help='generate VMC scripts'
+        )
+        group.add_argument(
+            '--ecc', dest='target', default='vmc',
+            action="store_const", const='ecc',
+            help='generate ECC scripts (need C compiler)'
+        )
+        group.add_argument(
+            '--rft', dest='target', default='vmc',
             action="store_const", const='rft',
             help='only refactor scripts'
         )
+
         group.add_argument(
-            '--mini', dest='target', default='std',
-            action="store_const", const='mini',
-            help='genetate high performance scripts'
-        )
-        group.add_argument(
-            '--mini-rft', dest='target', default='std',
+            '--mini-rft', dest='target', default='vmc',
             action="store_const", const='mini-rft',
-            help='generate scripts by combining --rft and --mini'
+            help='combine --rft and --mini'
         )
         group.add_argument(
-            '--vmc', dest='target', default='std',
-            action="store_const", const='vmc',
-            help='genetate scripts with vmc code'
-        )
-        group.add_argument(
-            '--vmc-rft', dest='target', default='std',
+            '--vmc-rft', dest='target', default='vmc',
             action="store_const", const='vmc-rft',
-            help='generate scripts by combining --rft and --vmc'
+            help='combine --rft and --vmc'
         )
         group.add_argument(
-            '--ecc', dest='target', default='std',
-            action="store_const", const='ecc',
-            help='genetate scripts with embedded C code'
-        )
-        group.add_argument(
-            '--ecc-rft', dest='target', default='std',
+            '--ecc-rft', dest='target', default='vmc',
             action="store_const", const='ecc-rft',
-            help='generate scripts by combining --rft and --ecc'
+            help='combine --rft and --ecc'
         )
+
         group.add_argument(
-            '--ecc-nogil', dest='target', default='std',
+            '--ecc-nogil', dest='target', default='vmc',
             action="store_const", const='ecc-nogil',
-            help='genetate ECC scripts for free-threading Python'
+            help='generate ECC scripts for free threading'
         )
         group.add_argument(
-            '--ecc-rft-nogil', dest='target', default='std',
+            '--ecc-rft-nogil', dest='target', default='vmc',
             action="store_const", const='ecc-rft-nogil',
-            help=('generate scripts by combining --rft and --ecc'
-                  ' for free-threading Python')
+            help='combining --rft and --ecc for free threading'
         )
         group.add_argument(
-            '--list', dest='target', default='std',
+            '--wasm', dest='target', default='vmc',
+            action="store_const", const='wasm',
+            help=argparse.SUPPRESS
+        )
+
+        group = parser.add_argument_group(
+            'pack final scripts to one bundle'
+        )
+        group.add_argument(
+            '--pack',
+            choices=('onefile', 'F', 'onedir', 'D')
+        )
+
+        group = parser.add_argument_group(
+            'other actions'
+        ).add_mutually_exclusive_group()
+        group.add_argument(
+            '-L', '--list', dest='target', default='vmc',
             action="store_const", const='list',
             help='list project scripts, modules and packages'
         )
         group.add_argument(
-            '--types', dest='target', default='std',
+            '--types', dest='target', default='vmc',
             action="store_const", const='types',
             help=argparse.SUPPRESS
         )
         group.add_argument(
             '--randname', type=int, metavar='{0,1}',
-            help='Build random name pool'
+            help='build random name pool'
         )
         group.add_argument(
             '--autofix', type=int, choices=(0, 1, 2, 3),
-            help='Generate refactor rules by autofix mode'
-        )
-
-        # parser.add_argument(
-        #     '--pack', metavar='MODE',
-        #     help='specify pack mode, onefile or onedir'
-        # )
-
-        # sgroup = parser.add_argument_group(
-        #     title='these options only for --std target',
-        # )
-        # sgroup.add_argument(
-        #     '--restrict',
-        #     default=1, choices=(0, 1, 2),
-        #     help='set restrict mode (default: 1)'
-        # )
-        # sgroup.add_argument(
-        #     '--assert-import', action="store_true",
-        #     help='check imported module is obfuscated'
-        # )
-        # sgroup.add_argument(
-        #     '--assert-call', action="store_true",
-        #     help='check function is obfuscated before call'
-        # )
-
-        parser.add_argument(
-            '-O', '--output', metavar='PATH',
-            help='output path, default is "dist"'
+            help='autofix refactor errors'
         )
 
         # parser.add_argument(
@@ -233,6 +249,89 @@ class Commander:
         # )
 
         parser.set_defaults(func=self.cmd_build)
+
+    def _simple_parser(self):
+        parser = argparse.ArgumentParser(add_help=False)
+        parser.add_argument(
+            '-d', '--debug', action='count',
+            help=argparse.SUPPRESS
+        )
+        parser.add_argument(
+            '-x', '--level', action='count', default=0,
+            help='use multiple times to increase security'
+        )
+        parser.add_argument(
+            '-f', '--rft', action='store_true',
+            help='refactor the scripts'
+        )
+        parser.add_argument(
+            '--fresh', action='store_true',
+            help='use default settings'
+        )
+        parser.add_argument(
+            '-O', '--output', metavar='PATH', default='dist',
+            help='output path, default is "dist"'
+        )
+        return parser
+
+    def obf_parser(self, subparsers):
+        parser = subparsers.add_parser(
+            'obf',
+            aliases=['o'],
+            description='Obfuscate scripts',
+            formatter_class=argparse.RawTextHelpFormatter,
+            epilog=self.EPILOG,
+            parents=[self._simple_parser()],
+        )
+        parser.add_argument(
+            'inputs', metavar='SCRIPT', nargs='+',
+            help='scripts and packages to be obfuscated'
+        )
+        parser.set_defaults(func=self.cmd_obf)
+
+    def pack_parser(self, subparsers):
+        parser = subparsers.add_parser(
+            'pack',
+            formatter_class=argparse.RawTextHelpFormatter,
+            description='Obfuscate scripts, then pack to bundle',
+            epilog=self.EPILOG,
+            parents=[self._simple_parser()],
+        )
+        group = parser.add_argument_group(
+            'pack obfuscated scripts to'
+        ).add_mutually_exclusive_group()
+        group.add_argument(
+            '-D', '--onedir', dest='mode', default='onedir',
+            action="store_const", const='onedir',
+            help='one folder (default)'
+        )
+        group.add_argument(
+            '-F', '--onefile', dest='mode', default='onedir',
+            action="store_const", const='onefile',
+            help='one executable file'
+        )
+        parser.add_argument(
+            'script', metavar='SCRIPT', nargs=1,
+            help='list script to be packed'
+        )
+        parser.set_defaults(func=self.cmd_pack)
+
+    def auth_parser(self, subparsers):
+        parser = subparsers.add_parser(
+            'auth',
+            formatter_class=argparse.RawTextHelpFormatter,
+            description='Start auth server for local dockers',
+            epilog=self.EPILOG,
+        )
+        parser.add_argument(
+            '-b', '--background', action='store_true',
+            help='Enable daemon mode'
+        )
+        parser.add_argument(
+            'regfile', nargs='?',
+            help='group device registration file for this machine'
+        )
+        parser.set_defaults(func=self.cmd_auth)
 
     def main_parser(self):
         parser = argparse.ArgumentParser(
@@ -256,6 +355,8 @@ class Commander:
         self.env_parser(subparsers)
         self.init_parser(subparsers)
         self.build_parser(subparsers)
+        self.obf_parser(subparsers)
+        self.pack_parser(subparsers)
 
         return parser
 
@@ -268,17 +369,10 @@ class Commander:
             parser.print_help()
 
     def cmd_init(self, ctx, args):
-        logger.debug('init %s', args)
-
-        sep = ','
-        cfgsep = ' '
-        data = {}
-
-        cfg = configparser.ConfigParser(
-            empty_lines_in_values=False,
-            interpolation=configparser.ExtendedInterpolation(),
-        )
-        cfg.read([ctx.local_config], encoding=ctx.encoding)
+        encoding = ctx.encoding
+        cfgfile = ctx.local_config
+        cfgpath = ctx.project_cfgpath()
+        cfg = load_configer([cfgfile], encoding, cfgpath)
 
         sectname = 'project'
         if args.clean:
@@ -289,19 +383,26 @@ class Commander:
             if cfg.has_section('rft'):
                 logger.debug('remove cfg section: rft')
                 cfg.remove_section('rft')
-            propath = joinpath(ctx.local_path, 'project')
+            proname = None
             for name in ['rft_autofix.rules']:
-                profile = joinpath(propath, name)
+                profile = joinpath(ctx.project_path(proname), name)
                 if exists(profile):
                     logger.debug('remove file: %s', profile)
                     rmfile(profile)
+
+        # Since v9.3.2, add project version
+        version = '1'
 
         if cfg.has_section(sectname):
             logger.info('change project settings')
         else:
             cfg.add_section(sectname)
+            cfg.set(sectname, 'version', version)
 
         sect = cfg[sectname]
+        data = {}
+        sep = ','
+
         if args.src:
             src = abspath(args.src)
             if not sect.get('src'):
@@ -339,69 +440,61 @@ class Commander:
         if args.packages:
             data['packages'] = format_path(args.packages)
 
-        if args.recursive:
-            data['recursive'] = '1'
+        auto_search = args.recursive or args.auto_search
+        if auto_search:
+            data['auto_search'] = '1'
+            data.pop('recursive', None)
 
         for key, value in data.items():
             old = sect.get(key)
             if old is not None:
                 logger.info('overwrite %s: %s', key, old)
-            if isinstance(value, (tuple, list)):
-                value = cfgsep.join([
-                    x.replace(' ', '%20%') for x in value
-                ])
-            sect[key] = value
+            sect[key] = (
+                '\n'.join(value)
+                if isinstance(value, (tuple, list)) else
+                value
+            )
 
-        logger.info('project information')
         for key, value in cfg.items(sectname):
+            if key in ('cfgpath',):
+                continue
             if key in ('src',):
                 value = relpath(value)
             logger.info('%-20s: %s', key, value)
 
+        # Fix src path
+        relsrc = relpath(src, cfgpath)
+        cfg.set('project', 'src', joinpath('${cfgpath}', relsrc))
+
         makedirs(ctx.local_path, exist_ok=True)
-        with open(ctx.local_config, 'w', encoding=ctx.encoding) as f:
+        with open(cfgfile, 'w', encoding=encoding) as f:
             cfg.write(f)
         logger.info('project saved')
 
-    def cmd_build(self, ctx, args):
-        """Obfuscate all scripts, modules and packages in project
-
-        Show project information:
-
-            pyarmor i
-
-        Generate plain scripts which no extra extension, the final
-        scripts could be taken as input for Nuitka, Cython etc.:
-
-            pyarmor build --rft
-
-        Generate high performance scripts:
-
-            pyarmor build --mini
-
-        """
-        logger.debug('build %s', args)
-        cfg = configparser.ConfigParser(
-            empty_lines_in_values=False,
-            interpolation=configparser.ExtendedInterpolation(),
-        )
-        cfg.read([ctx.local_config], encoding=ctx.encoding)
-
+    def check_pyarmor_version(self, ctx, minor, major):
         x, y = ctx.python_version
-        if not (x == 3 and y > 8 and y < 16):
-            raise CliError('`pyarmor build` only works for Python 3.9+')
+        if not (x == 3 and (minor <= y <= major)):
+            raise CliError(f'unsupported Python 3.{y}')
 
-        sectname = 'project'
-        if not cfg.has_section(sectname):
-            raise CliError('no project information')
+    def cmd_build(self, ctx, args):
+        """Obfuscate all project scripts, modules and packages."""
+        self.check_pyarmor_version(ctx, 9, 15)
 
-        cfgdata = dict(cfg.items(sectname))
-        logger.debug('project: %s', cfgdata)
+        domain = load_project_domain(ctx, [ctx.local_config])
+        env = {sect.name: sect for sect in domain.sections}
+        env['project'] = {
+            opt.name: opt.value for opt in domain.options
+            if opt.value is not None
+        }
+        Plugin9.install(ctx, env)
 
         project = Project(ctx)
         logger.info('load project ...')
-        project.load(cfgdata)
+        project.load(env)
         logger.info('load project end')
+
+        packer = Packer(project, args.pack, args.output)
+        packer.analysis()
 
         if args.target == 'list':
             logger.info('project src: %s', relpath(project.src))
@@ -435,10 +528,9 @@ class Commander:
             logger.info('build rand-pool:%s end', value)
         else:
             logger.info('build target %s ...', args.target)
-            output = args.output if args.output else 'dist'
-            self._build(project, args.target, output)
-            if args.target.startswith('std'):
-                self._cmd_gen(args)
+            self._build(project, args.target, packer.obfpath)
+            Plugin9.post_build(ctx, output=args.output)
+            packer.build()
             logger.info('build target %s end', args.target)
 
     def _build(self, project, target, output, value=None):
@@ -447,54 +539,8 @@ class Commander:
         m = Pytransform3.init(self.ctx)
         m.pre_build(args)
 
-    def _cmd_gen(self, args):
-        """If build target is std, then call `pyarmor gen`
-
-        It will obfuscate the scripts with `pyarmor_runtime.so`
-
-        Most of obfuscated options are got from config file, not from
-        command line
-
-        Option `--pack` may be still got from command line
-        """
-        from .generate import Builder
-        from .plugin import Plugin
-
-        ctx = self.ctx
-        builder = Builder(ctx)
-        Plugin.install(ctx)
-        builder.process(args)
-        Plugin.post_build(ctx)
-
     def cmd_env(self, ctx, args):
-        """Check and change pyarmor settings
-
-        Enter interactive mode:
-
-            pyarmor env
-
-        Show project src
-
-           pyarmor env -p get src
-
-        Change project src
-
-           pyarmor env -p set src ../src
-
-        Append project excludes
-
-           pyarmor env -p push excludes "test*"
-
-        Remove project excludes
-
-           pyarmor env -p pop excludes "test*"
-
-        Clear project excludes
-
-           pyarmor env -p reset excludes
-
-        """
-        logger.debug('env %s', args)
+        """Get and set project settings."""
         logger.info('enter domain: %s', args.domain)
         shell = PyarmorShell(ctx, domain=args.domain)
 
@@ -502,6 +548,9 @@ class Commander:
             exprs = args.exprs
             n = len(exprs)
             if n < 2:
+                if exprs[0] == 'info':
+                    shell.do_info('')
+                    return
                 logger.error('missing parameters')
                 return
 
@@ -533,11 +582,70 @@ class Commander:
                 else:
                     logger.error('unknown verb "%s"', verb)
                     return
-
             shell.save()
-
         else:
-            shell.cmdloop()
+            shell.start()
+
+    def _cmd_obf(self, ctx, inputs, args, packmode=None):
+        if args.fresh:
+            logger.info('use default settings')
+            cfgfiles = []
+        else:
+            logger.info('use env settings')
+            cfgfiles = [ctx.local_config]
+        domain = load_project_domain(ctx, cfgfiles)
+        env = {sect.name: sect for sect in domain.sections}
+        project = {
+            opt.name: opt.value for opt in domain.options
+            if opt.value is not None
+        }
+        env['project'] = project
+        project['src'] = abspath('')
+        project['scripts'] = []
+        project['modules'] = []
+        project['packages'] = []
+
+        Plugin9.install(ctx, env)
+
+        target = ('mini' if args.level == 1 else
+                  'ecc' if args.level > 2 else
+                  'vmc')
+        if args.rft:
+            target += '-rft'
+        logger.info('build target: %s', target)
+        output = args.output
+
+        for path in inputs:
+            if not exists(path):
+                raise RuntimeError('no found "%s"' % path)
+            pos = 'scripts' if path.endswith('.py') else 'packages'
+            env['project'][pos].append(relpath(path))
+
+        project = Project(ctx)
+        project.load(env)
+
+        packer = Packer(project, packmode, output)
+        packer.analysis()
+
+        logger.info('start building ...')
+        self._build(project, target, packer.obfpath)
+        Plugin9.post_build(ctx, output=output)
+        packer.build()
+        logger.info('build output to "%s"', relpath(output))
+
+    def cmd_obf(self, ctx, args):
+        self._cmd_obf(ctx, args.inputs, args)
+
+    def cmd_pack(self, ctx, args):
+        self._cmd_obf(ctx, args.script, args, packmode=args.mode)
+
+    def cmd_auth(self, ctx, args):
+        import sys
+        from subprocess import check_call
+        args = [sys.executable, '-m', 'pyarmor.cli.docker']
+        n = sys.argv.index('auth')
+        args.extend(sys.argv[n+1:])
+        check_call(args)
 
 
 def test_main(args, target='rft', log=False):

@@ -1,0 +1,1 @@
+import"./rolldown-runtime-CWfV2p-C.js";function receiveServerFact(e,t){return t}function narrowServerFact(e,t){return t?e:!1}export{receiveServerFact as n,narrowServerFact as t};

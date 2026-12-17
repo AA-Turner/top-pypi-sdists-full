@@ -238,7 +238,6 @@ def test_load_workspace_from_url(app_url, url):
         assert ckwargs["variables"] == {
             "viewType": "project-view",
             "entityName": "test_entity",
-            "projectName": "test_project",
             "name": "test_project",
             "viewName": "nw-51cset95tvn-v",
         }
@@ -359,8 +358,9 @@ def _representative_panels() -> list:
     return panels
 
 
-def test_section_id_roundtrips_and_fresh_section_omits_it():
-    """A loaded section keeps its ``__id__``; a from-scratch section emits none."""
+def test_section_id_roundtrips_and_fresh_section_gets_one():
+    """A loaded section keeps its ``__id__``; a from-scratch section gets one
+    on its first save and keeps it, as a section made in the UI has."""
     view = _view_with_custom_panels(
         [{"__id__": "sec-1", "name": "Charts", "panels": []}]
     )
@@ -371,10 +371,11 @@ def test_section_id_roundtrips_and_fresh_section_omits_it():
     )
     assert section.id == "sec-1"
 
-    dumped = (
-        ws.Section(name="New")._to_model().model_dump(by_alias=True, exclude_none=True)
-    )
-    assert "__id__" not in dumped
+    fresh = ws.Section(name="New")
+    first = fresh._to_model().model_dump(by_alias=True, exclude_none=True)
+    second = fresh._to_model().model_dump(by_alias=True, exclude_none=True)
+    assert first["__id__"]
+    assert first["__id__"] == second["__id__"]
 
 
 def test_section_flags_roundtrip_and_fresh_section_omits_them():
@@ -657,8 +658,14 @@ def test_save_workspace():
         workspace.save()
         workspace.save_as_new_view()
 
-        assert mock_client.execute_graphql.call_count == 3
-        cargs_list = mock_client.execute_graphql.call_args_list
+        # Each save also asks the server for its features; this mock gives no
+        # list, so the saves send no client fields.
+        cargs_list = [
+            c
+            for c in mock_client.execute_graphql.call_args_list
+            if "upsertView" in c[0][0]
+        ]
+        assert len(cargs_list) == 3
 
         # Important: id SHOULD not be in the first call as view hasn't been created
         assert "id" not in cargs_list[0].kwargs["variables"]

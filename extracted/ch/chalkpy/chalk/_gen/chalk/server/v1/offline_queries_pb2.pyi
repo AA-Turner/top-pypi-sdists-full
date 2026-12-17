@@ -849,22 +849,35 @@ class OfflineQueryUtilizationSummary(_message.Message):
         pods: _Optional[_Iterable[_Union[OfflineQueryPodInfo, _Mapping]]] = ...,
     ) -> None: ...
 
+class OfflineQueryUtilizationFilters(_message.Message):
+    __slots__ = ("query_names", "resource_groups")
+    QUERY_NAMES_FIELD_NUMBER: _ClassVar[int]
+    RESOURCE_GROUPS_FIELD_NUMBER: _ClassVar[int]
+    query_names: _containers.RepeatedScalarFieldContainer[str]
+    resource_groups: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(
+        self, query_names: _Optional[_Iterable[str]] = ..., resource_groups: _Optional[_Iterable[str]] = ...
+    ) -> None: ...
+
 class GetOfflineQueryUtilizationSummariesRequest(_message.Message):
-    __slots__ = ("start_time", "end_time", "limit", "cursor")
+    __slots__ = ("start_time", "end_time", "limit", "cursor", "filters")
     START_TIME_FIELD_NUMBER: _ClassVar[int]
     END_TIME_FIELD_NUMBER: _ClassVar[int]
     LIMIT_FIELD_NUMBER: _ClassVar[int]
     CURSOR_FIELD_NUMBER: _ClassVar[int]
+    FILTERS_FIELD_NUMBER: _ClassVar[int]
     start_time: _timestamp_pb2.Timestamp
     end_time: _timestamp_pb2.Timestamp
     limit: int
     cursor: str
+    filters: OfflineQueryUtilizationFilters
     def __init__(
         self,
         start_time: _Optional[_Union[_timestamp_pb2.Timestamp, _Mapping]] = ...,
         end_time: _Optional[_Union[_timestamp_pb2.Timestamp, _Mapping]] = ...,
         limit: _Optional[int] = ...,
         cursor: _Optional[str] = ...,
+        filters: _Optional[_Union[OfflineQueryUtilizationFilters, _Mapping]] = ...,
     ) -> None: ...
 
 class GetOfflineQueryUtilizationSummariesResponse(_message.Message):
@@ -1453,3 +1466,194 @@ class ListOfflineQueryNamesResponse(_message.Message):
     query_names: _containers.RepeatedScalarFieldContainer[str]
     next_cursor: str
     def __init__(self, query_names: _Optional[_Iterable[str]] = ..., next_cursor: _Optional[str] = ...) -> None: ...
+
+class GetOfflineQueryUtilizationOverviewRequest(_message.Message):
+    __slots__ = ("start_time", "end_time", "time_zone", "filters")
+    START_TIME_FIELD_NUMBER: _ClassVar[int]
+    END_TIME_FIELD_NUMBER: _ClassVar[int]
+    TIME_ZONE_FIELD_NUMBER: _ClassVar[int]
+    FILTERS_FIELD_NUMBER: _ClassVar[int]
+    start_time: _timestamp_pb2.Timestamp
+    end_time: _timestamp_pb2.Timestamp
+    time_zone: str
+    filters: OfflineQueryUtilizationFilters
+    def __init__(
+        self,
+        start_time: _Optional[_Union[_timestamp_pb2.Timestamp, _Mapping]] = ...,
+        end_time: _Optional[_Union[_timestamp_pb2.Timestamp, _Mapping]] = ...,
+        time_zone: _Optional[str] = ...,
+        filters: _Optional[_Union[OfflineQueryUtilizationFilters, _Mapping]] = ...,
+    ) -> None: ...
+
+class OfflineQueryUtilizationGroupStats(_message.Message):
+    __slots__ = (
+        "query_count",
+        "measured_query_count",
+        "failed_query_count",
+        "pod_hours",
+        "cpu_weighted_mean_percent",
+        "cpu_p50_percent",
+        "cpu_p90_percent",
+        "memory_weighted_mean_percent",
+        "memory_peak_p50_percent",
+        "memory_peak_p95_percent",
+        "memory_peak_max_percent",
+        "memory_peak_p95_gib",
+        "node_memory_median_gib",
+        "node_used_peak_p95_percent",
+        "cpu_histogram",
+        "memory_peak_histogram",
+    )
+    QUERY_COUNT_FIELD_NUMBER: _ClassVar[int]
+    MEASURED_QUERY_COUNT_FIELD_NUMBER: _ClassVar[int]
+    FAILED_QUERY_COUNT_FIELD_NUMBER: _ClassVar[int]
+    POD_HOURS_FIELD_NUMBER: _ClassVar[int]
+    CPU_WEIGHTED_MEAN_PERCENT_FIELD_NUMBER: _ClassVar[int]
+    CPU_P50_PERCENT_FIELD_NUMBER: _ClassVar[int]
+    CPU_P90_PERCENT_FIELD_NUMBER: _ClassVar[int]
+    MEMORY_WEIGHTED_MEAN_PERCENT_FIELD_NUMBER: _ClassVar[int]
+    MEMORY_PEAK_P50_PERCENT_FIELD_NUMBER: _ClassVar[int]
+    MEMORY_PEAK_P95_PERCENT_FIELD_NUMBER: _ClassVar[int]
+    MEMORY_PEAK_MAX_PERCENT_FIELD_NUMBER: _ClassVar[int]
+    MEMORY_PEAK_P95_GIB_FIELD_NUMBER: _ClassVar[int]
+    NODE_MEMORY_MEDIAN_GIB_FIELD_NUMBER: _ClassVar[int]
+    NODE_USED_PEAK_P95_PERCENT_FIELD_NUMBER: _ClassVar[int]
+    CPU_HISTOGRAM_FIELD_NUMBER: _ClassVar[int]
+    MEMORY_PEAK_HISTOGRAM_FIELD_NUMBER: _ClassVar[int]
+    query_count: int
+    measured_query_count: int
+    failed_query_count: int
+    pod_hours: float
+    cpu_weighted_mean_percent: float
+    cpu_p50_percent: float
+    cpu_p90_percent: float
+    memory_weighted_mean_percent: float
+    memory_peak_p50_percent: float
+    memory_peak_p95_percent: float
+    memory_peak_max_percent: float
+    memory_peak_p95_gib: float
+    node_memory_median_gib: float
+    node_used_peak_p95_percent: float
+    cpu_histogram: _containers.RepeatedScalarFieldContainer[int]
+    memory_peak_histogram: _containers.RepeatedScalarFieldContainer[int]
+    def __init__(
+        self,
+        query_count: _Optional[int] = ...,
+        measured_query_count: _Optional[int] = ...,
+        failed_query_count: _Optional[int] = ...,
+        pod_hours: _Optional[float] = ...,
+        cpu_weighted_mean_percent: _Optional[float] = ...,
+        cpu_p50_percent: _Optional[float] = ...,
+        cpu_p90_percent: _Optional[float] = ...,
+        memory_weighted_mean_percent: _Optional[float] = ...,
+        memory_peak_p50_percent: _Optional[float] = ...,
+        memory_peak_p95_percent: _Optional[float] = ...,
+        memory_peak_max_percent: _Optional[float] = ...,
+        memory_peak_p95_gib: _Optional[float] = ...,
+        node_memory_median_gib: _Optional[float] = ...,
+        node_used_peak_p95_percent: _Optional[float] = ...,
+        cpu_histogram: _Optional[_Iterable[int]] = ...,
+        memory_peak_histogram: _Optional[_Iterable[int]] = ...,
+    ) -> None: ...
+
+class OfflineQueryUtilizationResourceGroupStats(_message.Message):
+    __slots__ = ("resource_group", "stats")
+    RESOURCE_GROUP_FIELD_NUMBER: _ClassVar[int]
+    STATS_FIELD_NUMBER: _ClassVar[int]
+    resource_group: str
+    stats: OfflineQueryUtilizationGroupStats
+    def __init__(
+        self,
+        resource_group: _Optional[str] = ...,
+        stats: _Optional[_Union[OfflineQueryUtilizationGroupStats, _Mapping]] = ...,
+    ) -> None: ...
+
+class OfflineQueryUtilizationQueryNameStats(_message.Message):
+    __slots__ = ("query_name", "resource_groups", "stats")
+    QUERY_NAME_FIELD_NUMBER: _ClassVar[int]
+    RESOURCE_GROUPS_FIELD_NUMBER: _ClassVar[int]
+    STATS_FIELD_NUMBER: _ClassVar[int]
+    query_name: str
+    resource_groups: _containers.RepeatedScalarFieldContainer[str]
+    stats: OfflineQueryUtilizationGroupStats
+    def __init__(
+        self,
+        query_name: _Optional[str] = ...,
+        resource_groups: _Optional[_Iterable[str]] = ...,
+        stats: _Optional[_Union[OfflineQueryUtilizationGroupStats, _Mapping]] = ...,
+    ) -> None: ...
+
+class OfflineQueryUtilizationTrendPoint(_message.Message):
+    __slots__ = (
+        "query_count",
+        "pod_hours",
+        "cpu_weighted_mean_percent",
+        "memory_weighted_mean_percent",
+        "node_used_peak_mean_percent",
+    )
+    QUERY_COUNT_FIELD_NUMBER: _ClassVar[int]
+    POD_HOURS_FIELD_NUMBER: _ClassVar[int]
+    CPU_WEIGHTED_MEAN_PERCENT_FIELD_NUMBER: _ClassVar[int]
+    MEMORY_WEIGHTED_MEAN_PERCENT_FIELD_NUMBER: _ClassVar[int]
+    NODE_USED_PEAK_MEAN_PERCENT_FIELD_NUMBER: _ClassVar[int]
+    query_count: int
+    pod_hours: float
+    cpu_weighted_mean_percent: float
+    memory_weighted_mean_percent: float
+    node_used_peak_mean_percent: float
+    def __init__(
+        self,
+        query_count: _Optional[int] = ...,
+        pod_hours: _Optional[float] = ...,
+        cpu_weighted_mean_percent: _Optional[float] = ...,
+        memory_weighted_mean_percent: _Optional[float] = ...,
+        node_used_peak_mean_percent: _Optional[float] = ...,
+    ) -> None: ...
+
+class OfflineQueryUtilizationTrendSeries(_message.Message):
+    __slots__ = ("resource_group", "points")
+    RESOURCE_GROUP_FIELD_NUMBER: _ClassVar[int]
+    POINTS_FIELD_NUMBER: _ClassVar[int]
+    resource_group: str
+    points: _containers.RepeatedCompositeFieldContainer[OfflineQueryUtilizationTrendPoint]
+    def __init__(
+        self,
+        resource_group: _Optional[str] = ...,
+        points: _Optional[_Iterable[_Union[OfflineQueryUtilizationTrendPoint, _Mapping]]] = ...,
+    ) -> None: ...
+
+class OfflineQueryUtilizationDailyTrend(_message.Message):
+    __slots__ = ("days", "series", "omitted_resource_groups")
+    DAYS_FIELD_NUMBER: _ClassVar[int]
+    SERIES_FIELD_NUMBER: _ClassVar[int]
+    OMITTED_RESOURCE_GROUPS_FIELD_NUMBER: _ClassVar[int]
+    days: _containers.RepeatedCompositeFieldContainer[_timestamp_pb2.Timestamp]
+    series: _containers.RepeatedCompositeFieldContainer[OfflineQueryUtilizationTrendSeries]
+    omitted_resource_groups: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(
+        self,
+        days: _Optional[_Iterable[_Union[_timestamp_pb2.Timestamp, _Mapping]]] = ...,
+        series: _Optional[_Iterable[_Union[OfflineQueryUtilizationTrendSeries, _Mapping]]] = ...,
+        omitted_resource_groups: _Optional[_Iterable[str]] = ...,
+    ) -> None: ...
+
+class GetOfflineQueryUtilizationOverviewResponse(_message.Message):
+    __slots__ = ("overall", "by_resource_group", "by_query_name", "daily_trend", "warnings")
+    OVERALL_FIELD_NUMBER: _ClassVar[int]
+    BY_RESOURCE_GROUP_FIELD_NUMBER: _ClassVar[int]
+    BY_QUERY_NAME_FIELD_NUMBER: _ClassVar[int]
+    DAILY_TREND_FIELD_NUMBER: _ClassVar[int]
+    WARNINGS_FIELD_NUMBER: _ClassVar[int]
+    overall: OfflineQueryUtilizationGroupStats
+    by_resource_group: _containers.RepeatedCompositeFieldContainer[OfflineQueryUtilizationResourceGroupStats]
+    by_query_name: _containers.RepeatedCompositeFieldContainer[OfflineQueryUtilizationQueryNameStats]
+    daily_trend: OfflineQueryUtilizationDailyTrend
+    warnings: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(
+        self,
+        overall: _Optional[_Union[OfflineQueryUtilizationGroupStats, _Mapping]] = ...,
+        by_resource_group: _Optional[_Iterable[_Union[OfflineQueryUtilizationResourceGroupStats, _Mapping]]] = ...,
+        by_query_name: _Optional[_Iterable[_Union[OfflineQueryUtilizationQueryNameStats, _Mapping]]] = ...,
+        daily_trend: _Optional[_Union[OfflineQueryUtilizationDailyTrend, _Mapping]] = ...,
+        warnings: _Optional[_Iterable[str]] = ...,
+    ) -> None: ...

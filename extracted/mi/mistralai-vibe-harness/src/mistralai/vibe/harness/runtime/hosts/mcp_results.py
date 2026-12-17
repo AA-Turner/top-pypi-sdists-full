@@ -8,9 +8,8 @@ survive.
 import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from typing import Literal, cast
+from typing import TYPE_CHECKING, Literal, cast
 
-from mcp import types as mcp_types
 from pydantic import BaseModel, JsonValue, TypeAdapter
 
 from ...core import protocol as core_protocol
@@ -22,6 +21,9 @@ from ..content import (
     tool_error_message,
 )
 from ..logging import get_logger
+
+if TYPE_CHECKING:
+    from mcp import types as mcp_types
 
 TOOL_CONTENT_REPLACED_EVENT = "harness.tool_content_replaced"
 
@@ -43,7 +45,7 @@ class McpResultParts:
     error_message: str = DEFAULT_TOOL_ERROR_MESSAGE
 
 
-def from_mcp_result(result: mcp_types.CallToolResult) -> McpResultParts:
+def from_mcp_result(result: "mcp_types.CallToolResult") -> McpResultParts:
     """Translate an MCP tool result block for block, as the server sent it.
 
     The model sees the server's content. The structured value is the server's
@@ -126,12 +128,12 @@ def with_structured_content_from_text(parts: McpResultParts) -> McpResultParts:
 
 
 def from_mcp_content(
-    blocks: Sequence[mcp_types.ContentBlock],
+    blocks: Sequence["mcp_types.ContentBlock"],
 ) -> list[core_protocol.ContentBlock]:
     return [from_mcp_content_block(block) for block in blocks]
 
 
-def from_mcp_content_block(block: mcp_types.ContentBlock) -> core_protocol.ContentBlock:
+def from_mcp_content_block(block: "mcp_types.ContentBlock") -> core_protocol.ContentBlock:
     return _from_wire_block(_wire(block))
 
 

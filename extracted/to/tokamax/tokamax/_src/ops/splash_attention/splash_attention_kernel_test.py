@@ -51,6 +51,13 @@ hp.settings.load_profile(name="deterministic")
 partial = functools.partial
 type Draw = hps.DrawFn
 
+ALL_QUANT_STRATEGIES = (
+    base.QuantizationStrategy.UNQUANTIZED,
+    base.QuantizationStrategy.CAST,
+    base.QuantizationStrategy.PER_TENSOR,
+    base.QuantizationStrategy.PER_AXIS,
+)
+
 
 @dataclasses.dataclass
 class ModelConfig:
@@ -78,6 +85,11 @@ def segment_ids_strategy(draw, seq_len: int) -> base.SegmentIds:
 
 def seed_strategy() -> hps.SearchStrategy[int]:
   return hps.integers(min_value=0, max_value=4)
+
+
+def quant_mode_strategy() -> hps.SearchStrategy[base.QuantizationStrategy]:
+  """Draws a quantization strategy, rather than sweeping all of them."""
+  return hps.sampled_from(ALL_QUANT_STRATEGIES)
 
 
 class Mask:
@@ -362,8 +374,305 @@ def _generate_inputs(
   return (q, k, v, sinks, segment_ids, do)
 
 
+def compute_nmse(actual: jax.Array, desired: jax.Array) -> jax.Array:
+  actual_f32 = actual.astype(jnp.float32)
+  desired_f32 = desired.astype(jnp.float32)
+  error_energy = jnp.sum((actual_f32 - desired_f32) ** 2)
+  ref_energy = jnp.sum(desired_f32**2)
+  return error_energy / (ref_energy + 1e-12)
+
+
 def attn_logits_soft_cap_strategy() -> hps.SearchStrategy[float | None]:
   return hps.one_of(hps.just(None), hps.floats(min_value=1.0, max_value=50.0))
+
+
+def _dequantize(x: jax.Array, scales: jax.Array | None) -> jax.Array:
+  x_f32 = x.astype(jnp.float32)
+  return x_f32 * scales.astype(jnp.float32) if scales is not None else x_f32
+
+
+def _run_bwd_quantized_case(
+    test_case: test_utils.SplashAttentionTestCase,
+    *,
+    is_mqa: bool,
+    q_quant_mode: base.QuantizationStrategy,
+    k_quant_mode: base.QuantizationStrategy,
+    v_quant_mode: base.QuantizationStrategy,
+    p_fwd_quant_mode: base.QuantizationStrategy = base.QuantizationStrategy.UNQUANTIZED,
+    p_bwd_quant_mode: base.QuantizationStrategy = (
+        base.QuantizationStrategy.UNQUANTIZED
+    ),
+    do_dp_quant_mode: base.QuantizationStrategy = (
+        base.QuantizationStrategy.UNQUANTIZED
+    ),
+    do_dv_quant_mode: base.QuantizationStrategy = (
+        base.QuantizationStrategy.UNQUANTIZED
+    ),
+    ds_dq_quant_mode: base.QuantizationStrategy = (
+        base.QuantizationStrategy.UNQUANTIZED
+    ),
+    ds_dk_quant_mode: base.QuantizationStrategy = (
+        base.QuantizationStrategy.UNQUANTIZED
+    ),
+    q_layout: splash.QKVLayout = splash.QKVLayout.HEAD_DIM_MINOR,
+    k_layout: splash.QKVLayout = splash.QKVLayout.HEAD_DIM_MINOR,
+    v_layout: splash.QKVLayout = splash.QKVLayout.HEAD_DIM_MINOR,
+    head_dim_qk: int = 128,
+    head_dim_v: int = 128,
+    use_base2_exp: bool = False,
+    save_residuals: bool = False,
+    dq_reduction_steps: int | None = None,
+    diag_band_skip: bool = False,
+    is_dynamic_mask: bool = False,
+    is_segmented: bool = False,
+    reuse_q_for_dk: bool = False,
+    o_tol: float = 1e-2,
+    bwd_tol: float = 2e-2,
+):
+  seq_len = 512
+  block = 256 if diag_band_skip else 128
+  num_q_heads = 4
+  num_kv_heads = 1 if is_mqa else 2
+
+  k1, k2, k3, k4 = random.split(random.key(0), 4)
+  q = (
+      random.normal(k1, (num_q_heads, seq_len, head_dim_qk))
+      / np.sqrt(head_dim_qk)
+  ).astype(jnp.bfloat16)
+  k_shape = (
+      (seq_len, head_dim_qk) if is_mqa else (num_kv_heads, seq_len, head_dim_qk)
+  )
+  v_shape = (
+      (seq_len, head_dim_v) if is_mqa else (num_kv_heads, seq_len, head_dim_v)
+  )
+  k = random.normal(k2, k_shape).astype(jnp.bfloat16)
+  v = random.normal(k3, v_shape).astype(jnp.bfloat16)
+  do = random.normal(k4, (num_q_heads, seq_len, head_dim_v)).astype(
+      jnp.bfloat16
+  )
+
+  def _quantize_inputs(q_in, k_in, v_in):
+    if reuse_q_for_dk:
+      q_dk, q_dk_scales = None, None
+    else:
+      q_dk, q_dk_scales = base.apply_quantization(
+          q_in,
+          quant_dtype=jnp.float8_e4m3fn,
+          strategy=q_quant_mode,
+          contract_axis=-2,
+      )
+    q_fwd, q_scales = base.apply_quantization(
+        q_in,
+        quant_dtype=jnp.float8_e4m3fn,
+        strategy=q_quant_mode,
+        contract_axis=-1,
+        apply_log2e_scaling=use_base2_exp,
+    )
+    k_dq, k_dq_scales = base.apply_quantization(
+        k_in,
+        quant_dtype=jnp.float8_e4m3fn,
+        strategy=k_quant_mode,
+        contract_axis=-2,
+    )
+    k_fwd, k_scales = base.apply_quantization(
+        k_in,
+        quant_dtype=jnp.float8_e4m3fn,
+        strategy=k_quant_mode,
+        contract_axis=-1,
+    )
+    v_dp, v_dp_scales = base.apply_quantization(
+        v_in,
+        quant_dtype=jnp.float8_e4m3fn,
+        strategy=v_quant_mode,
+        contract_axis=-1,
+    )
+    v_fwd, v_scales = base.apply_quantization(
+        v_in,
+        quant_dtype=jnp.float8_e4m3fn,
+        strategy=v_quant_mode,
+        contract_axis=-2,
+    )
+    return (
+        q_fwd,
+        q_scales,
+        q_dk,
+        q_dk_scales,
+        k_fwd,
+        k_scales,
+        k_dq,
+        k_dq_scales,
+        v_fwd,
+        v_scales,
+        v_dp,
+        v_dp_scales,
+    )
+
+  mask: Any = mask_lib.CausalMask(shape=(seq_len, seq_len))
+  mask_arr = jnp.array(mask[:, :])
+  if is_dynamic_mask:
+    mask = mask_arr
+
+  segment_ids = None
+  if is_segmented:
+    seg = jnp.concatenate([
+        jnp.zeros(200, dtype=jnp.int32),
+        jnp.ones(seq_len - 200, dtype=jnp.int32),
+    ])
+    segment_ids = splash.SegmentIds(q=seg, kv=seg)
+
+  config = splash.SplashConfig(
+      block_q=block,
+      block_kv=block,
+      block_kv_compute=block,
+      block_q_dkv=block,
+      block_kv_dkv=block,
+      block_kv_dkv_compute=block,
+      q_layout=q_layout,
+      k_layout=k_layout,
+      v_layout=v_layout,
+      use_fused_bwd_kernel=True,
+      use_base2_exp=use_base2_exp,
+      q_prescaled_log2e=use_base2_exp,
+      dq_reduction_steps=dq_reduction_steps,
+      qk_diag_skip=diag_band_skip,
+      diag_band_skip=diag_band_skip,
+      qk_diag_grid=2,
+      quant_config=splash.SplashQuantConfig(
+          p_fwd=p_fwd_quant_mode,
+          p_bwd=p_bwd_quant_mode,
+          do_dp=do_dp_quant_mode,
+          do_dv=do_dv_quant_mode,
+          ds_dq=ds_dq_quant_mode,
+          ds_dk=ds_dk_quant_mode,
+      ),
+      interpret=test_case.INTERPRET,
+  )
+  if is_mqa:
+    make_mask_fn: Callable[..., Any] = (
+        splash.make_dynamic_splash_mqa
+        if is_dynamic_mask
+        else splash.make_splash_mqa_single_device
+    )
+  else:
+    make_mask_fn = (
+        splash.make_dynamic_splash_mha
+        if is_dynamic_mask
+        else splash.make_splash_mha_single_device
+    )
+  attn = make_mask_fn(mask, config=config, save_residuals=save_residuals)
+
+  def attn_fn(q_in, k_in, v_in, seg_ids, sinks):
+    (
+        q_fwd,
+        q_scales,
+        q_dk,
+        q_dk_scales,
+        k_fwd,
+        k_scales,
+        k_dq,
+        k_dq_scales,
+        v_fwd,
+        v_scales,
+        v_dp,
+        v_dp_scales,
+    ) = _quantize_inputs(q_in, k_in, v_in)
+    return attn(
+        q_fwd,
+        k_fwd,
+        v_fwd,
+        seg_ids,
+        sinks,
+        q_scales=q_scales,
+        k_scales=k_scales,
+        v_scales=v_scales,
+        q_dk=q_dk,
+        q_dk_scales=q_dk_scales,
+        k_dq=k_dq,
+        k_dq_scales=k_dq_scales,
+        v_dp=v_dp,
+        v_dp_scales=v_dp_scales,
+    )
+
+  stats = None
+  if save_residuals:
+    (o, stats), attn_vjp = jax.vjp(attn_fn, q, k, v, segment_ids, None)
+    do_bwd = do.astype(o.dtype)
+    cotangents: Any = (do_bwd, jax.tree.map(jnp.zeros_like, stats))
+  else:
+    o, attn_vjp = jax.vjp(attn_fn, q, k, v, segment_ids, None)
+    do_bwd = do.astype(o.dtype)
+    cotangents = do_bwd
+  dq, dk, dv, _, _ = attn_vjp(cotangents)
+
+  (
+      q_fwd,
+      q_scales,
+      q_dk,
+      q_dk_scales,
+      k_fwd,
+      k_scales,
+      k_dq,
+      k_dq_scales,
+      v_fwd,
+      v_scales,
+      v_dp,
+      v_dp_scales,
+  ) = _quantize_inputs(q, k, v)
+  do_dp, do_dp_scales = base.apply_quantization(
+      do_bwd,
+      quant_dtype=jnp.float8_e4m3fn,
+      strategy=do_dp_quant_mode,
+      contract_axis=-1,
+  )
+  do_dv, do_dv_scales = base.apply_quantization(
+      do_bwd,
+      quant_dtype=jnp.float8_e4m3fn,
+      strategy=do_dv_quant_mode,
+      contract_axis=-2,
+  )
+  # Divide by LOG2E to undo the pre-scaling on q_fwd; base.attention_reference
+  # uses natural exp and does not apply log2e scaling.
+  q_dequant = _dequantize(q_fwd, q_scales) / (
+      splash.LOG2E if use_base2_exp else 1.0
+  )
+  k_dequant = _dequantize(k_fwd, k_scales)
+  v_dequant = _dequantize(v_fwd, v_scales)
+  o_ref, stats_ref = base.attention_reference(
+      q_dequant,
+      k_dequant,
+      v_dequant,
+      mask_arr,
+      segment_ids,
+      None,
+      is_mqa=is_mqa,
+      save_residuals=True,
+  )
+  dq_ref, dk_ref, dv_ref, _ = base.attention_reference_vjp(
+      _dequantize(do_dp, do_dp_scales),
+      q_dequant,
+      k_dequant,
+      _dequantize(v_dp, v_dp_scales),
+      mask_arr,
+      segment_ids,
+      None,
+      o.astype(jnp.float32),
+      stats_ref["logsumexp"],
+      is_mqa=is_mqa,
+      backward_impl="flash",
+      q_dk=q_dequant if q_dk is None else _dequantize(q_dk, q_dk_scales),
+      k_dq=_dequantize(k_dq, k_dq_scales),
+      do_dv=_dequantize(do_dv, do_dv_scales),
+      cast_p=p_bwd_quant_mode == base.QuantizationStrategy.CAST,
+  )
+
+  test_case.assertLess(compute_nmse(o, o_ref), o_tol)
+  if stats is not None:
+    test_case.assertLess(
+        compute_nmse(stats["logsumexp"], stats_ref["logsumexp"]), o_tol
+    )
+  test_case.assertLess(compute_nmse(dq, dq_ref), bwd_tol)
+  test_case.assertLess(compute_nmse(dk, dk_ref), bwd_tol)
+  test_case.assertLess(compute_nmse(dv, dv_ref), bwd_tol)
 
 
 @test_utils.thread_unsafe_test_class()  # hypothesis is not thread safe
@@ -527,6 +836,434 @@ class SplashAttentionTest(test_utils.SplashAttentionTestCase):
 
   @parameterized.product(
       is_mqa=(False, True),
+      attn_logits_soft_cap=(None,),
+      use_base2_exp=(False, True),
+  )
+  @hp.given(hps.data())
+  def test_splash_attention_fwd_quantized(
+      self,
+      is_mqa,
+      use_base2_exp,
+      attn_logits_soft_cap,
+      data,
+  ):
+    model_config = data.draw(model_config_strategy())
+    q_seq_len, kv_seq_len = model_config.q_seq_len, model_config.kv_seq_len
+    is_segmented = False
+    use_sinks = False
+    is_dynamic_mask = False
+    q, k, v, sinks, segment_ids, _ = _generate_inputs(
+        data, model_config, is_mqa, is_segmented, use_sinks
+    )
+    q = q / np.sqrt(model_config.head_dim_qk).astype(q.dtype)
+    q_quant_mode = data.draw(quant_mode_strategy(), label="q_quant_mode")
+    q, q_scales = base.apply_quantization(
+        q,
+        quant_dtype=jnp.float8_e4m3fn,
+        strategy=q_quant_mode,
+        contract_axis=-1,
+        apply_log2e_scaling=use_base2_exp,
+    )
+    if q_quant_mode in (
+        base.QuantizationStrategy.PER_TENSOR,
+        base.QuantizationStrategy.PER_AXIS,
+    ):
+      self.assertIsNotNone(q_scales)
+      self.assertEqual(q_scales.dtype, model_config.dtype)
+    else:
+      self.assertIsNone(q_scales)
+
+    k_quant_mode = data.draw(quant_mode_strategy(), label="k_quant_mode")
+    k, k_scales = base.apply_quantization(
+        k,
+        quant_dtype=jnp.float8_e4m3fn,
+        strategy=k_quant_mode,
+        contract_axis=-1,
+    )
+    if k_quant_mode in (
+        base.QuantizationStrategy.PER_TENSOR,
+        base.QuantizationStrategy.PER_AXIS,
+    ):
+      self.assertIsNotNone(k_scales)
+      self.assertEqual(k_scales.dtype, model_config.dtype)
+    else:
+      self.assertIsNone(k_scales)
+
+    v_quant_mode = data.draw(quant_mode_strategy(), label="v_quant_mode")
+    v, v_scales = base.apply_quantization(
+        v,
+        quant_dtype=jnp.float8_e4m3fn,
+        strategy=v_quant_mode,
+        contract_axis=-2,
+    )
+    if v_quant_mode in (
+        base.QuantizationStrategy.PER_TENSOR,
+        base.QuantizationStrategy.PER_AXIS,
+    ):
+      self.assertIsNotNone(v_scales)
+      self.assertEqual(v_scales.dtype, model_config.dtype)
+    else:
+      self.assertIsNone(v_scales)
+
+    p_fwd_quant_mode = data.draw(
+        quant_mode_strategy(), label="p_fwd_quant_mode"
+    )
+    mask = data.draw(mask_strategy(q_seq_len, kv_seq_len)).get_mask()
+    check_mask_no_empty_rows(mask, segment_ids)
+    if is_dynamic_mask:
+      mask = jnp.array(mask[:, :])
+    config = data.draw(block_sizes_strategy(q_seq_len, kv_seq_len))
+    if is_mqa:
+      if not is_dynamic_mask:
+        make_mask_fn = splash.make_splash_mqa_single_device
+      else:
+        make_mask_fn = splash.make_dynamic_splash_mqa
+    else:
+      if not is_dynamic_mask:
+        make_mask_fn = splash.make_splash_mha_single_device
+      else:
+        make_mask_fn = splash.make_dynamic_splash_mha
+
+    q_heads_per_kv_head = model_config.num_q_heads // model_config.num_kv_heads
+    if sinks is None and q_heads_per_kv_head % 2 == 0:
+      num_stacked_q_heads = 2
+    else:
+      num_stacked_q_heads = 1
+
+    config = dataclasses.replace(
+        config,
+        attn_logits_soft_cap=attn_logits_soft_cap,
+        use_base2_exp=use_base2_exp,
+        q_prescaled_log2e=use_base2_exp,
+        interpret=self.INTERPRET,
+        num_stacked_q_heads=num_stacked_q_heads,
+        quant_config=splash.SplashQuantConfig(p_fwd=p_fwd_quant_mode),
+    )
+
+    attn = make_mask_fn(mask, config=config, save_residuals=True)
+    attn_ref = partial(
+        base.attention_reference,
+        is_mqa=is_mqa,
+        save_residuals=True,
+        attn_logits_soft_cap=attn_logits_soft_cap,
+    )
+
+    o, stats = attn(
+        q,
+        k,
+        v,
+        segment_ids,
+        sinks,
+        q_scales=q_scales,
+        k_scales=k_scales,
+        v_scales=v_scales,
+    )
+
+    # Divide by LOG2E to undo the pre-scaling on q; base.attention_reference
+    # uses natural exp and does not apply log2e scaling.
+    q_dequant = (
+        q.astype(jnp.float32) * q_scales.astype(jnp.float32)
+        if q_scales is not None
+        else q.astype(jnp.float32)
+    ) / (splash.LOG2E if use_base2_exp else 1.0)
+    k_dequant = (
+        k.astype(jnp.float32) * k_scales.astype(jnp.float32)
+        if k_scales is not None
+        else k.astype(jnp.float32)
+    )
+    v_dequant = (
+        v.astype(jnp.float32) * v_scales.astype(jnp.float32)
+        if v_scales is not None
+        else v.astype(jnp.float32)
+    )
+
+    o_ref, stats_ref = attn_ref(
+        q_dequant,
+        k_dequant,
+        v_dequant,
+        jnp.array(mask[:, :]),
+        segment_ids,
+        sinks,
+    )
+
+    o_nmse = compute_nmse(o, o_ref)
+    o_tol = 0.01
+    self.assertLess(
+        o_nmse,
+        o_tol,
+        f"Forward output O NMSE {o_nmse:.6f} exceeded threshold {o_tol}",
+    )
+
+    lse_nmse = compute_nmse(stats["logsumexp"], stats_ref["logsumexp"])
+    lse_tol = 0.01
+    self.assertLess(
+        lse_nmse, lse_tol, f"Forward LSE NMSE exceeded threshold {lse_tol}"
+    )
+
+  @parameterized.named_parameters(
+      dict(
+          testcase_name="gqa_per_axis_diag_skip",
+          is_mqa=False,
+          q_quant_mode=base.QuantizationStrategy.PER_AXIS,
+          k_quant_mode=base.QuantizationStrategy.PER_AXIS,
+          v_quant_mode=base.QuantizationStrategy.PER_AXIS,
+          p_fwd_quant_mode=base.QuantizationStrategy.PER_AXIS,
+          use_base2_exp=True,
+          save_residuals=True,
+          dq_reduction_steps=3,
+          diag_band_skip=True,
+      ),
+      dict(
+          testcase_name="mqa_per_axis_seq_minor",
+          is_mqa=True,
+          q_quant_mode=base.QuantizationStrategy.PER_AXIS,
+          k_quant_mode=base.QuantizationStrategy.PER_AXIS,
+          v_quant_mode=base.QuantizationStrategy.PER_AXIS,
+          p_fwd_quant_mode=base.QuantizationStrategy.PER_TENSOR,
+          q_layout=splash.QKVLayout.SEQ_MINOR,
+          k_layout=splash.QKVLayout.SEQ_MINOR,
+          v_layout=splash.QKVLayout.SEQ_MINOR,
+          head_dim_qk=192,
+          head_dim_v=128,
+      ),
+      dict(
+          testcase_name="gqa_per_tensor_dynamic_segmented",
+          is_mqa=False,
+          q_quant_mode=base.QuantizationStrategy.PER_TENSOR,
+          k_quant_mode=base.QuantizationStrategy.PER_TENSOR,
+          v_quant_mode=base.QuantizationStrategy.PER_TENSOR,
+          use_base2_exp=True,
+          is_dynamic_mask=True,
+          is_segmented=True,
+      ),
+      dict(
+          testcase_name="mqa_per_tensor_dynamic",
+          is_mqa=True,
+          q_quant_mode=base.QuantizationStrategy.PER_TENSOR,
+          k_quant_mode=base.QuantizationStrategy.PER_TENSOR,
+          v_quant_mode=base.QuantizationStrategy.PER_TENSOR,
+          p_fwd_quant_mode=base.QuantizationStrategy.CAST,
+          use_base2_exp=True,
+          save_residuals=True,
+          dq_reduction_steps=3,
+          is_dynamic_mask=True,
+          reuse_q_for_dk=True,
+      ),
+      dict(
+          testcase_name="gqa_cast",
+          is_mqa=False,
+          q_quant_mode=base.QuantizationStrategy.CAST,
+          k_quant_mode=base.QuantizationStrategy.CAST,
+          v_quant_mode=base.QuantizationStrategy.CAST,
+          p_fwd_quant_mode=base.QuantizationStrategy.CAST,
+          use_base2_exp=True,
+          save_residuals=True,
+      ),
+      dict(
+          testcase_name="gqa_mixed_unquantized_per_axis",
+          is_mqa=False,
+          q_quant_mode=base.QuantizationStrategy.PER_AXIS,
+          k_quant_mode=base.QuantizationStrategy.UNQUANTIZED,
+          v_quant_mode=base.QuantizationStrategy.PER_TENSOR,
+          q_layout=splash.QKVLayout.SEQ_MINOR,
+          dq_reduction_steps=3,
+          is_segmented=True,
+      ),
+  )
+  def test_splash_attention_bwd_static_quantized(self, **kwargs):
+    _run_bwd_quantized_case(self, **kwargs)
+
+  @parameterized.named_parameters(
+      dict(
+          testcase_name="gqa_all_per_axis_diag_skip",
+          is_mqa=False,
+          q_quant_mode=base.QuantizationStrategy.PER_AXIS,
+          k_quant_mode=base.QuantizationStrategy.PER_AXIS,
+          v_quant_mode=base.QuantizationStrategy.PER_AXIS,
+          p_fwd_quant_mode=base.QuantizationStrategy.PER_AXIS,
+          p_bwd_quant_mode=base.QuantizationStrategy.PER_AXIS,
+          do_dp_quant_mode=base.QuantizationStrategy.PER_AXIS,
+          do_dv_quant_mode=base.QuantizationStrategy.PER_AXIS,
+          ds_dq_quant_mode=base.QuantizationStrategy.PER_AXIS,
+          ds_dk_quant_mode=base.QuantizationStrategy.PER_AXIS,
+          use_base2_exp=True,
+          save_residuals=True,
+          dq_reduction_steps=3,
+          diag_band_skip=True,
+      ),
+      dict(
+          testcase_name="mqa_all_per_tensor_seq_minor",
+          is_mqa=True,
+          q_quant_mode=base.QuantizationStrategy.PER_TENSOR,
+          k_quant_mode=base.QuantizationStrategy.PER_TENSOR,
+          v_quant_mode=base.QuantizationStrategy.PER_TENSOR,
+          p_fwd_quant_mode=base.QuantizationStrategy.PER_TENSOR,
+          p_bwd_quant_mode=base.QuantizationStrategy.PER_TENSOR,
+          do_dp_quant_mode=base.QuantizationStrategy.PER_TENSOR,
+          do_dv_quant_mode=base.QuantizationStrategy.PER_TENSOR,
+          ds_dq_quant_mode=base.QuantizationStrategy.PER_TENSOR,
+          ds_dk_quant_mode=base.QuantizationStrategy.PER_TENSOR,
+          q_layout=splash.QKVLayout.SEQ_MINOR,
+          k_layout=splash.QKVLayout.SEQ_MINOR,
+          v_layout=splash.QKVLayout.SEQ_MINOR,
+          head_dim_qk=192,
+          head_dim_v=128,
+      ),
+      dict(
+          testcase_name="gqa_all_cast",
+          is_mqa=False,
+          q_quant_mode=base.QuantizationStrategy.CAST,
+          k_quant_mode=base.QuantizationStrategy.CAST,
+          v_quant_mode=base.QuantizationStrategy.CAST,
+          p_fwd_quant_mode=base.QuantizationStrategy.CAST,
+          p_bwd_quant_mode=base.QuantizationStrategy.CAST,
+          do_dp_quant_mode=base.QuantizationStrategy.CAST,
+          do_dv_quant_mode=base.QuantizationStrategy.CAST,
+          ds_dq_quant_mode=base.QuantizationStrategy.CAST,
+          ds_dk_quant_mode=base.QuantizationStrategy.CAST,
+          save_residuals=True,
+      ),
+      dict(
+          testcase_name="mqa_mixed_dynamic_segmented",
+          is_mqa=True,
+          q_quant_mode=base.QuantizationStrategy.PER_AXIS,
+          k_quant_mode=base.QuantizationStrategy.PER_AXIS,
+          v_quant_mode=base.QuantizationStrategy.PER_AXIS,
+          p_fwd_quant_mode=base.QuantizationStrategy.PER_TENSOR,
+          p_bwd_quant_mode=base.QuantizationStrategy.PER_TENSOR,
+          do_dp_quant_mode=base.QuantizationStrategy.PER_AXIS,
+          do_dv_quant_mode=base.QuantizationStrategy.UNQUANTIZED,
+          ds_dq_quant_mode=base.QuantizationStrategy.PER_AXIS,
+          ds_dk_quant_mode=base.QuantizationStrategy.PER_TENSOR,
+          use_base2_exp=True,
+          is_dynamic_mask=True,
+          is_segmented=True,
+      ),
+  )
+  def test_splash_attention_bwd_dynamic_quantized(self, **kwargs):
+    _run_bwd_quantized_case(self, **kwargs)
+
+  @parameterized.product(
+      recipe=("dq_dk_dv", "dv_only", "dk_only", "dq_only"),
+      diag_band_skip=(False, True),
+  )
+  def test_decoupled_bwd_quant_modes(
+      self,
+      recipe: str,
+      diag_band_skip: bool,
+  ):
+    seq_len, block, head_dim = 512, 256, 128
+    q_heads, kv_heads = 4, 2
+    kq, kk, kv, kdo = random.split(random.key(7), 4)
+    q = random.normal(kq, (q_heads, seq_len, head_dim), dtype=jnp.bfloat16)
+    q = q / jnp.sqrt(jnp.array(head_dim, dtype=jnp.bfloat16))
+    k = random.normal(kk, (kv_heads, seq_len, head_dim), dtype=jnp.bfloat16)
+    v = random.normal(kv, (kv_heads, seq_len, head_dim), dtype=jnp.bfloat16)
+    do = random.normal(kdo, (q_heads, seq_len, head_dim), dtype=jnp.bfloat16)
+    mask = mask_lib.CausalMask(shape=(seq_len, seq_len))
+
+    unq = base.QuantizationStrategy.UNQUANTIZED
+    pa = base.QuantizationStrategy.PER_AXIS
+    quant_dv = recipe in ("dq_dk_dv", "dv_only")
+    quant_dk = recipe in ("dq_dk_dv", "dk_only")
+    quant_dq = recipe in ("dq_dk_dv", "dq_only")
+
+    cfg = splash.SplashConfig(
+        block_q=block,
+        block_kv=block,
+        block_kv_compute=block,
+        block_q_dkv=block,
+        block_kv_dkv=block,
+        block_kv_dkv_compute=block,
+        use_fused_bwd_kernel=True,
+        dq_reduction_steps=3,
+        use_base2_exp=True,
+        qk_diag_skip=diag_band_skip,
+        diag_band_skip=diag_band_skip,
+        qk_diag_grid=2,
+        interpret=self.INTERPRET,
+        quant_config=splash.SplashQuantConfig(
+            p_fwd=unq,
+            do_dp=unq,
+            p_bwd=pa if quant_dv else unq,
+            do_dv=pa if quant_dv else unq,
+            ds_dq=pa if quant_dq else unq,
+            ds_dk=pa if quant_dk else unq,
+        ),
+    )
+    if quant_dk:
+      q_dk, q_dk_scales = base.apply_quantization(
+          q,
+          quant_dtype=jnp.float8_e4m3fn,
+          strategy=pa,
+          contract_axis=-2,
+      )
+    else:
+      q_dk = q_dk_scales = None
+    if quant_dq:
+      k_dq, k_dq_scales = base.apply_quantization(
+          k,
+          quant_dtype=jnp.float8_e4m3fn,
+          strategy=pa,
+          contract_axis=-2,
+      )
+    else:
+      k_dq = k_dq_scales = None
+
+    attn = splash.make_splash_mha_single_device(
+        mask, config=cfg, save_residuals=True
+    )
+
+    def _run(q_in, k_in, v_in, do_in):
+      (o, stats), vjp_fn = jax.vjp(
+          functools.partial(
+              attn,
+              q_dk=q_dk,
+              q_dk_scales=q_dk_scales,
+              k_dq=k_dq,
+              k_dq_scales=k_dq_scales,
+          ),
+          q_in,
+          k_in,
+          v_in,
+          None,
+          None,
+      )
+      cotangents = (do_in, jax.tree.map(jnp.zeros_like, stats))
+      dq, dk, dv, _, _ = vjp_fn(cotangents)
+      return o, dq, dk, dv
+
+    o, dq, dk, dv = jax.jit(_run)(q, k, v, do)
+    o_ref, stats_ref = base.attention_reference(
+        q.astype(jnp.float32),
+        k.astype(jnp.float32),
+        v.astype(jnp.float32),
+        jnp.array(mask[:, :]),
+        None,
+        None,
+        is_mqa=False,
+        save_residuals=True,
+    )
+    dq_ref, dk_ref, dv_ref, _ = base.attention_reference_vjp(
+        do.astype(jnp.float32),
+        q.astype(jnp.float32),
+        k.astype(jnp.float32),
+        v.astype(jnp.float32),
+        jnp.array(mask[:, :]),
+        None,
+        None,
+        o_ref.astype(jnp.float32),
+        stats_ref["logsumexp"],
+        is_mqa=False,
+        backward_impl="flash",
+    )
+    self.assertLess(compute_nmse(o, o_ref), 1e-3)
+    self.assertLess(compute_nmse(dq, dq_ref), 5e-3)
+    self.assertLess(compute_nmse(dk, dk_ref), 5e-3)
+    self.assertLess(compute_nmse(dv, dv_ref), 5e-3)
+
+  @parameterized.product(
+      is_mqa=(False, True),
       is_segmented=(False, True),
       is_dynamic_mask=(False, True),
       # use_max_logit_estimate=(None, "const", "value_1d", "value_2d"),
@@ -559,19 +1296,10 @@ class SplashAttentionTest(test_utils.SplashAttentionTestCase):
         data, model_config, is_mqa, is_segmented, use_sinks=use_sinks
     )
     q = q / np.sqrt(model_config.head_dim_qk).astype(q.dtype)
-    q_quant_mode = data.draw(hp.strategies.booleans())
-    if q_quant_mode:
-      q = q.astype(jnp.float8_e4m3fn)
-    k_quant_mode = data.draw(hp.strategies.booleans())
-    if k_quant_mode:
-      k = k.astype(jnp.float8_e4m3fn)
-    has_fp8_input = q_quant_mode or k_quant_mode
 
     # The reference kernel does the LOG2(E) scaling inside the kernel, so if
-    # q_prescaled_log2e is on we make a copy.
-    q_in = q
-    if q_prescaled_log2e:
-      q_in = q * math.log2(math.e)
+    # q_prescaled_log2e is on we make a prescaled copy for the kernel.
+    q_in = q * math.log2(math.e) if q_prescaled_log2e else q
     attn_logits_soft_cap = data.draw(attn_logits_soft_cap_strategy())
     mask = data.draw(mask_strategy(q_seq_len, kv_seq_len)).get_mask()
     check_mask_no_empty_rows(mask, segment_ids)
@@ -651,9 +1379,7 @@ class SplashAttentionTest(test_utils.SplashAttentionTestCase):
         save_residuals=True,
         attn_logits_soft_cap=attn_logits_soft_cap,
     )
-    if has_fp8_input:
-      o_tol = dict(atol=8e-2, rtol=2e-1)
-    elif use_sinks:
+    if use_sinks:
       o_tol = dict(atol=1e-2, rtol=1e-2)
     elif (use_base2_exp or use_max_logit_estimate is not None
           or not fuse_reciprocal):
@@ -683,21 +1409,17 @@ class SplashAttentionTest(test_utils.SplashAttentionTestCase):
     if q_prescaled_log2e:
       dq *= math.log2(math.e)
 
-    dq_atol = 2.0 if has_fp8_input else (8e-2 if use_base2_exp else 2e-2)
-    dk_atol = 2.0 if has_fp8_input else (7e-2 if use_base2_exp else 2e-2)
-    dv_atol = 5e-1 if has_fp8_input else (2e-2 if use_base2_exp else 2e-2)
-    dq_rtol = 1.5e-1 if has_fp8_input else 3e-2
-    dk_rtol = 1.5e-1 if has_fp8_input else 3e-2
-    dv_rtol = 1.5e-1 if has_fp8_input else 3e-2
+    dq_atol = 8e-2 if use_base2_exp else 2e-2
+    dk_atol = 7e-2 if use_base2_exp else 2e-2
+    dv_atol = 2e-2
+    dq_rtol = 3e-2
+    dk_rtol = 3e-2
+    dv_rtol = 3e-2
     self._assert_allclose(dq, dq_ref, atol=dq_atol, rtol=dq_rtol)
     self._assert_allclose(dk, dk_ref, atol=dk_atol, rtol=dk_rtol)
     self._assert_allclose(dv, dv_ref, atol=dv_atol, rtol=dv_rtol)
     if use_sinks:
-      dsinks_atol = 5e-1 if has_fp8_input else 4e-3
-      dsinks_rtol = 1.5e-1 if has_fp8_input else 6e-3
-      self._assert_allclose(
-          dsinks, dsinks_ref, atol=dsinks_atol, rtol=dsinks_rtol
-      )
+      self._assert_allclose(dsinks, dsinks_ref, atol=4e-3, rtol=2e-2)
 
   @parameterized.product(
       mode=("forward", "backward"),
@@ -1809,6 +2531,69 @@ class SplashAttentionDropoutTest(test_utils.SplashAttentionTestCase):
     for r, g in zip(grads(False), grads(True)):
       self._assert_allclose(g, r, atol=2e-2, rtol=2e-2)
 
+  @parameterized.parameters(False, True)
+  def test_sublane_residuals_bit_exact(self, fuse_reciprocal):
+    """Residual rows (block_q % 128 == 0) match lane-broadcast residuals.
+
+    block_q=64 keeps the forward residuals lane-broadcast; 128 stores them as
+    sublane rows. The output, stats, dq, dk and dv are bit-identical.
+    """
+    seq_len, num_heads = 1024, 2
+    k1, k2, k3, k4 = random.split(random.key(0), 4)
+    q = random.normal(k1, (num_heads, seq_len, 128), jnp.bfloat16)
+    k = random.normal(k2, (num_heads, seq_len, 128), jnp.bfloat16)
+    v = random.normal(k3, (num_heads, seq_len, 128), jnp.bfloat16)
+    do = random.normal(k4, (num_heads, seq_len, 128), jnp.bfloat16)
+    mask = mask_lib.CausalMask(shape=(seq_len, seq_len))
+
+    def run(bq):
+      config = splash.SplashConfig(
+          block_q=bq,
+          block_kv=256,
+          block_kv_compute=256,
+          block_q_dkv=256,
+          block_kv_dkv=256,
+          block_kv_dkv_compute=256,
+          use_fused_bwd_kernel=True,
+          residual_checkpoint_name="context",
+          fuse_reciprocal=fuse_reciprocal,
+          interpret=self.INTERPRET,
+      )
+      attn = splash.make_splash_mha_single_device(mask, config=config)
+      attn_stats = splash.make_splash_mha_single_device(
+          mask, config=config, save_residuals=True
+      )
+
+      def fwd_bwd(q, k, v, do):
+        out, vjp = jax.vjp(attn, q, k, v)
+        _, stats = attn_stats(q, k, v)
+        return out, stats["logsumexp"], stats["max_logits"], *vjp(do)
+
+      # The forward kernel's residual outputs (logsumexp or l, and max logits)
+      # use the row layout only when bq is a multiple of 128.
+      jaxpr = jax.make_jaxpr(lambda q, k, v: jax.vjp(attn, q, k, v)[0])(q, k, v)
+      pallas_eqns = [
+          sub_e
+          for e in jaxpr.jaxpr.eqns
+          if e.primitive.name == "jit"
+          for sub_e in e.params["jaxpr"].eqns
+          if sub_e.primitive.name == "pallas_call"
+      ]
+      expected_residual_shape = (
+          (num_heads, splash.NUM_SUBLANES, seq_len)
+          if bq % splash.NUM_LANES == 0
+          else (num_heads, seq_len, splash.NUM_LANES)
+      )
+      self.assertEqual(
+          [x.aval.shape for x in pallas_eqns[0].outvars[1:]],
+          [expected_residual_shape, expected_residual_shape],
+      )
+
+      return jax.jit(fwd_bwd)(q, k, v, do)
+
+    for r, o in zip(run(64), run(128)):
+      np.testing.assert_array_equal(np.asarray(o), np.asarray(r))
+
   @parameterized.product(
       mask_kind=("causal", "local", "full"),
       is_mqa=(False, True),
@@ -2102,9 +2887,11 @@ class SplashAttentionDropoutTest(test_utils.SplashAttentionTestCase):
     seq_len, num_heads, block = 1024, 2, 512
     head_dim_qk, head_dim_v = 192, 128
     k1, k2, k3, k4 = random.split(random.key(2), 4)
-    q = (random.normal(k1, (num_heads, seq_len, head_dim_qk)) * 0.5).astype(
-        qk_dtype
-    )
+    is_fp8 = qk_dtype == "float8_e4m3fn"
+    q_f32 = random.normal(k1, (num_heads, seq_len, head_dim_qk)) * 0.5
+    if is_fp8:
+      q_f32 = q_f32 * math.log2(math.e)
+    q = q_f32.astype(qk_dtype)
     k = (random.normal(k2, (num_heads, seq_len, head_dim_qk)) * 0.5).astype(
         qk_dtype
     )
@@ -2142,6 +2929,7 @@ class SplashAttentionDropoutTest(test_utils.SplashAttentionTestCase):
           v_layout=kv_layout,
           use_fused_bwd_kernel=True,
           use_base2_exp=True,
+          q_prescaled_log2e=is_fp8,
           attn_logits_soft_cap=soft_cap,
           qk_diag_grid=qk_diag_grid,
           interpret=self.INTERPRET,
@@ -2168,6 +2956,529 @@ class SplashAttentionDropoutTest(test_utils.SplashAttentionTestCase):
     opt_vals = run(True)
     for r, g in zip(ref_vals, opt_vals):
       self._assert_allclose(g, r, atol=2e-2, rtol=2e-2)
+
+  @parameterized.parameters(
+      (512, 1024, 128, jnp.bfloat16, True),
+      (1024, 1024, 256, jnp.bfloat16, True),
+      (512, 1024, 256, jnp.bfloat16, False),
+      (512, 1024, 256, jnp.float32, True),
+      (1024, 256, 256, jnp.bfloat16, False),
+      (128, 128, 128, jnp.bfloat16, False),
+      (256, 2048, 192, jnp.bfloat16, False),
+      (1024, 1024, 512, jnp.bfloat16, False),
+      (2048, 2048, 512, jnp.bfloat16, True),
+      (128, 128, 32, jnp.float32, True),
+      (512, 512, 128, jnp.float8_e4m3fn, False),
+      (512, 512, 128, jnp.float8_e5m2, False),
+      (512, 512, 124, jnp.bfloat16, False),
+  )
+  def test_use_transposed_dq_matmul(
+      self, k_rows, q_cols, head_dim, k_dtype, expected
+  ):
+    self.assertEqual(
+        splash._use_transposed_dq_matmul(k_rows, q_cols, head_dim, k_dtype),
+        expected,
+    )
+
+  @parameterized.parameters(jnp.float8_e4m3fn, jnp.float8_e5m2)
+  def test_dq_matmul_sub16bit_avoids_8bit_transpose(self, k_dtype):
+    ds = jax.ShapeDtypeStruct((512, 512), jnp.float32)
+    ds_lo = jax.ShapeDtypeStruct((512, 512), jnp.bfloat16)
+    k = jax.ShapeDtypeStruct((512, 128), k_dtype)
+    jaxpr = jax.make_jaxpr(splash._dq_matmul)(ds, ds_lo, k)
+    transposes = [
+        e for e in jaxpr.jaxpr.eqns if e.primitive.name == "transpose"
+    ]
+    self.assertNotEmpty(transposes)
+    for eqn in transposes:
+      aval = eqn.invars[0].aval
+      assert isinstance(aval, jax.core.ShapedArray)
+      self.assertGreaterEqual(aval.dtype.itemsize, 2)
+
+  @parameterized.named_parameters(
+      dict(
+          testcase_name="d64_bf16_transposed",
+          head_dim=64,
+          seq_len=512,
+          bq=256,
+          bkv=256,
+          dtype=jnp.bfloat16,
+          diag_band_skip=False,
+          k_layout=splash.QKVLayout.HEAD_DIM_MINOR,
+      ),
+      dict(
+          testcase_name="d128_bf16_small_direct",
+          head_dim=128,
+          seq_len=256,
+          bq=128,
+          bkv=128,
+          dtype=jnp.bfloat16,
+          diag_band_skip=False,
+          k_layout=splash.QKVLayout.HEAD_DIM_MINOR,
+      ),
+      dict(
+          testcase_name="d128_bf16_transposed",
+          head_dim=128,
+          seq_len=1024,
+          bq=512,
+          bkv=512,
+          dtype=jnp.bfloat16,
+          diag_band_skip=False,
+          k_layout=splash.QKVLayout.HEAD_DIM_MINOR,
+      ),
+      dict(
+          testcase_name="d128_bf16_band_skip",
+          head_dim=128,
+          seq_len=1024,
+          bq=512,
+          bkv=512,
+          dtype=jnp.bfloat16,
+          diag_band_skip=True,
+          k_layout=splash.QKVLayout.HEAD_DIM_MINOR,
+      ),
+      dict(
+          testcase_name="d128_bf16_seq_minor",
+          head_dim=128,
+          seq_len=1024,
+          bq=512,
+          bkv=512,
+          dtype=jnp.bfloat16,
+          diag_band_skip=False,
+          k_layout=splash.QKVLayout.SEQ_MINOR,
+      ),
+      dict(
+          testcase_name="d256_bf16_direct",
+          head_dim=256,
+          seq_len=512,
+          bq=256,
+          bkv=256,
+          dtype=jnp.bfloat16,
+          diag_band_skip=False,
+          k_layout=splash.QKVLayout.HEAD_DIM_MINOR,
+      ),
+      dict(
+          testcase_name="d256_bf16_transposed_band_skip",
+          head_dim=256,
+          seq_len=2048,
+          bq=1024,
+          bkv=1024,
+          dtype=jnp.bfloat16,
+          diag_band_skip=True,
+          k_layout=splash.QKVLayout.HEAD_DIM_MINOR,
+      ),
+      dict(
+          testcase_name="d256_bf16_narrow_q_direct",
+          head_dim=256,
+          seq_len=1024,
+          bq=256,
+          bkv=1024,
+          dtype=jnp.bfloat16,
+          diag_band_skip=False,
+          k_layout=splash.QKVLayout.HEAD_DIM_MINOR,
+      ),
+      dict(
+          testcase_name="d256_f32_transposed",
+          head_dim=256,
+          seq_len=1024,
+          bq=1024,
+          bkv=512,
+          dtype=jnp.float32,
+          diag_band_skip=False,
+          k_layout=splash.QKVLayout.HEAD_DIM_MINOR,
+      ),
+      dict(
+          testcase_name="d512_bf16_direct",
+          head_dim=512,
+          seq_len=512,
+          bq=256,
+          bkv=256,
+          dtype=jnp.bfloat16,
+          diag_band_skip=False,
+          k_layout=splash.QKVLayout.HEAD_DIM_MINOR,
+      ),
+      dict(
+          testcase_name="d512_bf16_band_skip",
+          head_dim=512,
+          seq_len=512,
+          bq=256,
+          bkv=256,
+          dtype=jnp.bfloat16,
+          diag_band_skip=True,
+          k_layout=splash.QKVLayout.HEAD_DIM_MINOR,
+      ),
+  )
+  def test_dkv_dq_matmul_equivalence(
+      self, head_dim, seq_len, bq, bkv, dtype, diag_band_skip, k_layout
+  ):
+    """Fused dkv with reused cast ds and byte-cost dq matmul matches f32 ref."""
+    num_q_heads, num_kv_heads = 2, 1
+    k1, k2, k3, k4 = random.split(random.key(11), 4)
+    scale = head_dim**-0.5
+    q = (
+        random.normal(k1, (num_q_heads, seq_len, head_dim), jnp.float32) * scale
+    ).astype(dtype)
+    k = random.normal(k2, (num_kv_heads, seq_len, head_dim), dtype)
+    v = random.normal(k3, (num_kv_heads, seq_len, head_dim), dtype)
+    do = random.normal(k4, (num_q_heads, seq_len, head_dim), dtype)
+    mask = mask_lib.CausalMask(shape=(seq_len, seq_len))
+    config = splash.SplashConfig(
+        block_q=bq,
+        block_kv=bkv,
+        block_kv_compute=bkv,
+        block_q_dkv=bq,
+        block_kv_dkv=bkv,
+        block_kv_dkv_compute=bkv,
+        k_layout=k_layout,
+        use_fused_bwd_kernel=True,
+        use_base2_exp=True,
+        qk_diag_skip=diag_band_skip,
+        qk_diag_grid=2,
+        diag_band_skip=diag_band_skip,
+        dq_reduction_steps=3 if diag_band_skip else None,
+        interpret=self.INTERPRET,
+    )
+    attn = splash.make_splash_mha_single_device(mask, config=config)
+    out, vjp = jax.vjp(attn, q, k, v)
+    dq, dk, dv = vjp(do)
+    ref_out, ref_vjp = jax.vjp(
+        lambda q_, k_, v_: base.attention_reference(
+            q_, k_, v_, mask[:, :], is_mqa=False
+        ),
+        q.astype(jnp.float32),
+        k.astype(jnp.float32),
+        v.astype(jnp.float32),
+    )
+    ref_dq, ref_dk, ref_dv = ref_vjp(do.astype(jnp.float32))
+    for g, r in zip((out, dq, dk, dv), (ref_out, ref_dq, ref_dk, ref_dv)):
+      self.assertTrue(jnp.isfinite(g).all())
+      self.assertLess(_rel_l2(g, r), 1e-2)
+
+  def test_sinks_grad_preserves_dtype(self):
+    seq_len, num_heads, head_dim = 128, 4, 128
+    k1, k2, k3, k4 = random.split(random.key(0), 4)
+    q = random.uniform(k1, (num_heads, seq_len, head_dim), dtype=jnp.bfloat16)
+    k = random.uniform(k2, (num_heads, seq_len, head_dim), dtype=jnp.bfloat16)
+    v = random.uniform(k3, (num_heads, seq_len, head_dim), dtype=jnp.bfloat16)
+    sinks = random.uniform(k4, (num_heads,), dtype=jnp.float32)
+    mask = mask_lib.CausalMask(shape=(seq_len, seq_len))
+    config = splash.SplashConfig(
+        block_q=128,
+        block_kv=128,
+        block_kv_compute=128,
+        block_q_dkv=128,
+        block_kv_dkv=128,
+        block_kv_dkv_compute=128,
+        interpret=self.INTERPRET,
+    )
+    attn = splash.make_splash_mha_single_device(mask, config=config)
+
+    # Second cotangent path (sinks * 0.0) exercises JAX add_tangents dtype.
+    def loss_fn(q_, k_, v_, sinks_):
+      out = attn(q_, k_, v_, sinks=sinks_)
+      return jnp.sum(out.astype(jnp.float32)) + jnp.sum(sinks_ * 0.0)
+
+    dq, dk, dv, dsinks = jax.grad(loss_fn, argnums=(0, 1, 2, 3))(q, k, v, sinks)
+    self.assertEqual(dsinks.dtype, jnp.float32)
+    self.assertTrue(jnp.isfinite(dsinks).all())
+    self.assertEqual(dq.dtype, jnp.bfloat16)
+    self.assertEqual(dk.dtype, jnp.bfloat16)
+    self.assertEqual(dv.dtype, jnp.bfloat16)
+
+  @parameterized.parameters((1, 3), (2, 2), (3, 1), (4, 1), (8, 1))
+  def test_dq_ring_slots(self, revisit_stride, expected):
+    self.assertEqual(splash._dq_ring_slots(revisit_stride), expected)
+
+  def test_dq_ring_slots_invalid(self):
+    for bad in (0, -1):
+      with self.assertRaises(ValueError):
+        splash._dq_ring_slots(bad)
+
+  def _dkv_pallas_eqn(self, fn, *args):
+    jaxpr = jax.make_jaxpr(fn)(*args)
+    pallas_eqns = []
+    for eqn in jaxpr.jaxpr.eqns:
+      if eqn.primitive.name != "jit":
+        continue
+      for sub_eqn in eqn.params["jaxpr"].eqns:
+        if sub_eqn.primitive.name == "pallas_call":
+          pallas_eqns.append(sub_eqn)
+    self.assertLen(pallas_eqns, 2)
+    return pallas_eqns[-1]
+
+  def _check_dq_ring_sizing(
+      self,
+      *,
+      num_q_heads,
+      num_kv_heads,
+      dq_reduction_steps,
+      expected_slots,
+      expected_buf,
+      q_seq_len=1024,
+      kv_seq_len=1024,
+      is_mqa=False,
+      bkv=256,
+      bkv_compute=256,
+      mask_kind="causal",
+      diag_band_skip=False,
+      use_segments=False,
+      dynamic_mask=False,
+      expect_dkv_in_vmem=False,
+  ):
+    """Checks the dkv kernel's dq ring shape and buffering, and its numerics."""
+    bq, head_dim = 256, 128
+    k1, k2, k3, k4 = random.split(random.key(19), 4)
+    kv_shape = (
+        (kv_seq_len, head_dim)
+        if is_mqa
+        else (num_kv_heads, kv_seq_len, head_dim)
+    )
+    q = (
+        random.normal(k1, (num_q_heads, q_seq_len, head_dim), jnp.float32)
+        * head_dim**-0.5
+    ).astype(jnp.bfloat16)
+    k = random.normal(k2, kv_shape, jnp.bfloat16)
+    v = random.normal(k3, kv_shape, jnp.bfloat16)
+    do = random.normal(k4, (num_q_heads, q_seq_len, head_dim), jnp.bfloat16)
+    if mask_kind == "causal":
+      mask = mask_lib.CausalMask(shape=(q_seq_len, kv_seq_len))
+    elif mask_kind == "almost_full":
+      # One masked entry forces a dynamic grid (`active_rows is not None`)
+      # while keeping all `kv_steps` blocks active on the single `q_block=0`.
+      arr = np.ones((q_seq_len, kv_seq_len), dtype=np.bool_)
+      arr[0, -1] = False
+      mask = mask_lib.NumpyMask(arr)
+    else:
+      mask = mask_lib.FullMask(_shape=(q_seq_len, kv_seq_len))
+    segment_ids = None
+    if use_segments:
+      seg = jnp.concatenate([
+          jnp.zeros(384, dtype=jnp.int32),
+          jnp.ones(q_seq_len - 384, dtype=jnp.int32),
+      ])
+      segment_ids = base.SegmentIds(q=seg, kv=seg)
+
+    config = splash.SplashConfig(
+        block_q=bq,
+        block_kv=bkv,
+        block_kv_compute=bkv_compute,
+        block_q_dkv=bq,
+        block_kv_dkv=bkv,
+        block_kv_dkv_compute=bkv_compute,
+        use_fused_bwd_kernel=True,
+        use_base2_exp=True,
+        qk_diag_skip=diag_band_skip,
+        diag_band_skip=diag_band_skip,
+        dq_reduction_steps=dq_reduction_steps,
+        interpret=self.INTERPRET,
+    )
+    if dynamic_mask:
+      attn = splash.make_dynamic_splash_mha(
+          jnp.asarray(mask[:, :]), config=config
+      )
+    elif is_mqa:
+      attn = splash.make_splash_mqa_single_device(mask, config=config)
+    else:
+      attn = splash.make_splash_mha_single_device(mask, config=config)
+
+    def bwd(q_, k_, v_, do_):
+      out_, vjp_ = jax.vjp(
+          lambda qq, kk, vv: attn(qq, kk, vv, segment_ids=segment_ids),
+          q_,
+          k_,
+          v_,
+      )
+      return (out_, *vjp_(do_))
+
+    dkv_eqn = self._dkv_pallas_eqn(bwd, q, k, v, do)
+    dq_aval = dkv_eqn.outvars[0].aval
+    assert isinstance(dq_aval, jax.core.ShapedArray)
+    expected_dq_shape = (
+        q.shape if expected_slots == 1 else (expected_slots, *q.shape)
+    )
+    self.assertEqual(dq_aval.shape, expected_dq_shape)
+    aliases = dict(dkv_eqn.params["input_output_aliases"])
+    self.assertIn(0, aliases.values())
+    if expect_dkv_in_vmem:
+      self.assertNotIn(1, aliases.values())
+      self.assertNotIn(2, aliases.values())
+    gm = dkv_eqn.params["grid_mapping"]
+    dq_out_bm = gm.block_mappings[gm.num_inputs]
+    self.assertEqual(dq_out_bm.pipeline_mode.buffer_count, expected_buf)
+
+    out, dq, dk, dv = jax.jit(bwd)(q, k, v, do)
+    ref_out, ref_vjp = jax.vjp(
+        lambda q_, k_, v_: base.attention_reference(
+            q_, k_, v_, mask[:, :], segment_ids=segment_ids, is_mqa=is_mqa
+        ),
+        q.astype(jnp.float32),
+        k.astype(jnp.float32),
+        v.astype(jnp.float32),
+    )
+    ref_dq, ref_dk, ref_dv = ref_vjp(do.astype(jnp.float32))
+    for g, r in zip((out, dq, dk, dv), (ref_out, ref_dq, ref_dk, ref_dv)):
+      self.assertTrue(jnp.isfinite(g).all())
+      self.assertLess(_rel_l2(g, r), 1e-2)
+
+  @parameterized.product(
+      q_heads_per_kv_head=(1, 2, 3, 4),
+      dq_reduction_steps=(1, 3),
+  )
+  def test_grouped_dkv_dq_ring_sizing(
+      self, q_heads_per_kv_head, dq_reduction_steps
+  ):
+    """Head-grouped dkv sizes dq slots by GQA ratio and matches reference."""
+    self._check_dq_ring_sizing(
+        num_q_heads=2 * q_heads_per_kv_head,
+        num_kv_heads=2,
+        dq_reduction_steps=dq_reduction_steps,
+        expected_slots=(
+            1
+            if dq_reduction_steps == 1
+            else splash._dq_ring_slots(q_heads_per_kv_head)
+        ),
+        expected_buf=(
+            1 if dq_reduction_steps == 1 and q_heads_per_kv_head < 3 else 2
+        ),
+        expect_dkv_in_vmem=q_heads_per_kv_head >= 3,
+    )
+
+  @parameterized.named_parameters(
+      dict(
+          testcase_name="g3_q_steps_1_dynamic_grid_dq3",
+          num_q_heads=3,
+          num_kv_heads=1,
+          dq_reduction_steps=3,
+          expected_slots=1,
+          expected_buf=2,
+          q_seq_len=256,
+          mask_kind="almost_full",
+      ),
+      dict(
+          testcase_name="g3_q_steps_1_dynamic_grid_dq1",
+          num_q_heads=3,
+          num_kv_heads=1,
+          dq_reduction_steps=1,
+          expected_slots=1,
+          expected_buf=2,
+          q_seq_len=256,
+          mask_kind="almost_full",
+      ),
+      dict(
+          testcase_name="g2_q_steps_1_dynamic_grid_dq3",
+          num_q_heads=2,
+          num_kv_heads=1,
+          dq_reduction_steps=3,
+          expected_slots=2,
+          expected_buf=2,
+          q_seq_len=256,
+          mask_kind="almost_full",
+      ),
+      dict(
+          testcase_name="mqa_g3_causal_dq1",
+          num_q_heads=3,
+          num_kv_heads=1,
+          dq_reduction_steps=1,
+          expected_slots=1,
+          expected_buf=2,
+          is_mqa=True,
+      ),
+      dict(
+          testcase_name="g3_bkv_ne_bkv_compute_dq3",
+          num_q_heads=6,
+          num_kv_heads=2,
+          dq_reduction_steps=3,
+          expected_slots=1,
+          expected_buf=2,
+          bkv=512,
+      ),
+      dict(
+          testcase_name="g4_diag_band_skip_dq1",
+          num_q_heads=4,
+          num_kv_heads=1,
+          dq_reduction_steps=1,
+          expected_slots=1,
+          expected_buf=2,
+          diag_band_skip=True,
+      ),
+      dict(
+          testcase_name="g3_segments_dq1",
+          num_q_heads=3,
+          num_kv_heads=1,
+          dq_reduction_steps=1,
+          expected_slots=1,
+          expected_buf=2,
+          use_segments=True,
+      ),
+      dict(
+          testcase_name="dyn_mask_g3_dq3",
+          num_q_heads=3,
+          num_kv_heads=1,
+          dq_reduction_steps=3,
+          expected_slots=1,
+          expected_buf=2,
+          dynamic_mask=True,
+      ),
+      dict(
+          testcase_name="dyn_mask_g2_dq3",
+          num_q_heads=4,
+          num_kv_heads=2,
+          dq_reduction_steps=3,
+          expected_slots=2,
+          expected_buf=2,
+          dynamic_mask=True,
+      ),
+      dict(
+          testcase_name="static_full_mha_stride8_dq3",
+          num_q_heads=2,
+          num_kv_heads=2,
+          dq_reduction_steps=3,
+          expected_slots=1,
+          expected_buf=2,
+          mask_kind="full",
+      ),
+      dict(
+          testcase_name="static_full_mha_stride8_dq1",
+          num_q_heads=2,
+          num_kv_heads=2,
+          dq_reduction_steps=1,
+          expected_slots=1,
+          expected_buf=2,
+          mask_kind="full",
+      ),
+      dict(
+          testcase_name="static_full_mha_stride2_dq3",
+          num_q_heads=2,
+          num_kv_heads=2,
+          dq_reduction_steps=3,
+          expected_slots=2,
+          expected_buf=2,
+          q_seq_len=256,
+          mask_kind="full",
+      ),
+      dict(
+          testcase_name="static_full_mha_stride2_dq1",
+          num_q_heads=2,
+          num_kv_heads=2,
+          dq_reduction_steps=1,
+          expected_slots=1,
+          expected_buf=1,
+          q_seq_len=256,
+          mask_kind="full",
+      ),
+      dict(
+          testcase_name="static_full_mha_stride1_dq3",
+          num_q_heads=1,
+          num_kv_heads=1,
+          dq_reduction_steps=3,
+          expected_slots=3,
+          expected_buf=2,
+          q_seq_len=256,
+          mask_kind="full",
+      ),
+  )
+  def test_dq_ring_sizing_edge_cases(self, **kwargs):
+    """Verifies dq ring sizing across G=3, q_steps=1, MQA, segments, static."""
+    self._check_dq_ring_sizing(**kwargs)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,1 @@
+import"./rolldown-runtime-CWfV2p-C.js";var e=`unknown`;function getCurrentNodeAddSource(){return e}function withNodeAddSource(t,n){let r=e;e=t;try{return n()}finally{e=r}}export{withNodeAddSource as n,getCurrentNodeAddSource as t};

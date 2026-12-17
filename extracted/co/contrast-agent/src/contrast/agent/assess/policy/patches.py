@@ -14,37 +14,6 @@ from contrast_vendor import wrapt
 logger = logging.getLogger("contrast")
 
 
-def build_assess_method_legacy(original_method, patch_policy):
-    """
-    Creates method to replace old method and call our assess code with the original method
-
-    :param original_method: method to call for result
-    :param patch_policy: PatchLocationPolicy containing all policy nodes for this patch
-    :return: Newly created patch function
-    """
-    propagation_scope_or_nullcontext = (
-        scope.propagation_scope
-        if patch_policy.propagator_nodes
-        else contextlib.nullcontext
-    )
-    trigger_scope_or_nullcontext = (
-        scope.trigger_scope if patch_policy.trigger_nodes else contextlib.nullcontext
-    )
-
-    def assess_method(*args, **kwargs):
-        result = None
-
-        try:
-            with propagation_scope_or_nullcontext(), trigger_scope_or_nullcontext():
-                result = original_method(*args, **kwargs)
-        finally:
-            analyze(patch_policy, result, args, kwargs)
-
-        return result
-
-    return add_watermark(assess_method)
-
-
 def build_assess_method(original_method, patch_policy):
     """
     identical to build_assess_method, but with a wrapt wrapper

@@ -144,7 +144,7 @@ def invalidate_all() -> None:
 
     EXAMPLES::
 
-        sage: # needs sage.libs.pari sage.symbolic
+        sage: # needs sage.libs.gap sage.libs.pari sage.symbolic
         sage: a = gap(2); b = gp(3)
         sage: a, b
         (2, 3)
@@ -156,8 +156,8 @@ def invalidate_all() -> None:
 
     However the maxima and gp sessions should still work out, though with their state reset::
 
-        sage: a = maxima(2); b = gp(3)                                                  # needs sage.libs.pari sage.symbolic
-        sage: a, b                                                                      # needs sage.libs.pari sage.symbolic
+        sage: a = maxima(2); b = gp(3)                                                  # needs sage.libs.pari sage.symbolic sage.libs.maxima
+        sage: a, b                                                                      # needs sage.libs.pari sage.symbolic sage.libs.maxima
         (2, 3)
     """
     for reference in expect_objects:

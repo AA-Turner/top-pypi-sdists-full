@@ -5,8 +5,10 @@ import asyncio
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
+from typing import TYPE_CHECKING
 
 from ...core import protocol as core_protocol
+from ...runtime.agents.models import ChildLineage
 from ...runtime.capabilities import (
     CapabilityRegistrationRegistry,
     McpCapabilityHost,
@@ -21,7 +23,6 @@ from ...runtime.completion.metadata import CompletionMetadata
 from ...runtime.completion.provider import CompletionProvider
 from ...runtime.completion.route_catalogue import CatalogueFetcherFactory
 from ...runtime.processes import DEFAULT_BACKGROUND_PROCESS_LIMIT, BackgroundProcessGateway
-from ...runtime.sandbox import SandboxResource
 from ...runtime.session.definition import SessionDefinition
 from ...runtime.session.journal import SessionJournal
 from ...runtime.tools.handler import BuiltinToolHandler, FilesystemHandler
@@ -30,6 +31,9 @@ from .local_admission import LocalMessageFiles
 from .local_execution import LocalSessionExecution, LocalSessionResource
 from .local_record import LocalSessionBindingContext, LocalSessionRecord
 from .models.state import Session
+
+if TYPE_CHECKING:
+    from ...runtime.sandbox import SandboxResource
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,7 +65,7 @@ class LocalSessionBinding:
     supports (limits, structured outputs, modalities, reasoning); ``no_completion_catalogue``
     asks no catalogue.
     ``completion_metadata`` goes on each of this Session's model calls, below the observation
-    context's ids and the Runtime's ``call_type``.
+    context's ids; when it omits ``call_type``, the Runtime supplies its default.
 
     A factory sets ``sandbox`` on a root Session only, and leaves it None on a child. When
     ``sandbox.durability`` is set, the root's Runtime coordinates the sandbox: it checkpoints it at
@@ -106,7 +110,7 @@ class LocalSessionBinding:
     message_files: LocalMessageFiles | None = None
     completion_budget: CompletionBudget | None = None
     completion_metadata: CompletionMetadata | None = None
-    sandbox: SandboxResource | None = None
+    sandbox: "SandboxResource | None" = None
 
 
 type LocalSessionBindingFactory = Callable[
@@ -168,6 +172,7 @@ class UnloadedChild:
     agent_path: str
     creation_order: int
     session: Session | None = None
+    lineage: ChildLineage | None = None
 
 
 class SessionTable:
@@ -269,6 +274,27 @@ class SessionTable:
         )
         self._unloaded_children[session_id] = child
         return child
+
+    def demote_to_unloaded_child(self, record: LocalSessionRecord, session: Session) -> None:
+        """Demote a held child to ``UnloadedChild``, keeping order and unloaded descendants."""
+        if record.parent_session_id is None or record.name is None:
+            raise ValueError(f"Only a child Session can be demoted: {record.session_id!r}")
+        self._records.pop(record.session_id, None)
+        residency = self._residencies.pop(record.session_id, None)
+        if residency is not None and residency.idle_task is not None:
+            residency.idle_task.cancel()
+        record.release_files()
+        self._unloaded_children[record.session_id] = UnloadedChild(
+            session_id=record.session_id,
+            root_session_id=record.root_session_id,
+            parent_session_id=record.parent_session_id,
+            name=record.name,
+            config_name=record.config_name,
+            agent_path=record.agent_path,
+            creation_order=record.creation_order,
+            session=session,
+            lineage=record.binding_context.lineage,
+        )
 
     def restore_unloaded_child(self, child: UnloadedChild) -> None:
         self._unloaded_children.setdefault(child.session_id, child)

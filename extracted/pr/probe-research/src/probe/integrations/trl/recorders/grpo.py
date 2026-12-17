@@ -135,6 +135,7 @@ class GrpoRecorder(Recorder):
             step = self.tracker.get_step()
             split = "train" if getattr(trainer.model, "training", True) else "eval"
             call = self.tracker.take_call(split, step)
+            epoch = self.tracker.get_data_epoch()  # as the batch is drawn
             self._call_prefix = f"{split}:{step}:{call}"
             self._live = guard.call("a live sample", self._start_live, inputs, step, split, call) or LiveBatch()
             try:
@@ -142,7 +143,7 @@ class GrpoRecorder(Recorder):
             except BaseException as exc:
                 guard.call("a live sample", self._live.end_rest, exc)
                 raise
-            guard.call("a generation batch", self._record, inputs, output, step, split, call)
+            guard.call("a generation batch", self._record, inputs, output, step, split, call, epoch)
             guard.call("a live sample", self._live.end_rest)
             return output
 
@@ -235,7 +236,8 @@ class GrpoRecorder(Recorder):
         return int((trainer.num_generations if split == "train" else
                     getattr(trainer, "num_generations_eval", None) or trainer.num_generations) or 1)
 
-    def _record(self, inputs: Sequence[Any], output: Mapping[str, Any], step: int, split: str, call: int) -> None:
+    def _record(self, inputs: Sequence[Any], output: Mapping[str, Any], step: int, split: str, call: int,
+                data_epoch: int | None = None) -> None:
         logs = self.trainer._logs
         row_facts = logs["extra"].pop(ROW_COLUMN, None)
         if not self.tracker.is_recording():
@@ -284,6 +286,8 @@ class GrpoRecorder(Recorder):
                         generated_by=[{"model": {"kind": "policy", "version": step}}])
             if sampling:
                 part["sampling"] = dict(sampling)
+            if data_epoch is not None:
+                part["data_epoch"] = data_epoch
             if int(getattr(accelerator, "num_processes", 1) or 1) > 1:
                 part["worker"] = f"rank{index // local}"
             arrays = self._get_token_arrays(index % local, output) if index // local == process else None

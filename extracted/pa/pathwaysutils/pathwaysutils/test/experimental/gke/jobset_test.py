@@ -757,6 +757,120 @@ class PathwaysJobSetTest(parameterized.TestCase):
     ]
     self.assertLen(shm_envs, 1)
 
+  @parameterized.named_parameters(
+      dict(
+          testcase_name="colocated_python_headless",
+          order=("colocated_python",),
+      ),
+      dict(
+          testcase_name="external_sidecar_custom_name_headless",
+          order=("external_cpp",),
+      ),
+      dict(
+          testcase_name="sidecar_before_user_workload",
+          order=("colocated_python", "user_workload"),
+      ),
+      dict(
+          testcase_name="sidecar_after_user_workload",
+          order=("user_workload", "colocated_python"),
+      ),
+  )
+  def test_add_sidecar_enables_proxy_sidecar_flag(self, order):
+    pw_jobset = self._create_jobset(topology="2x2", num_slices=1)
+    for step in order:
+      if step == "colocated_python":
+        pw_jobset.add_colocated_python(
+            image="gcr.io/my-project/colocated-python:latest"
+        )
+      elif step == "external_cpp":
+        pw_jobset.add_external_sidecar(
+            image="gcr.io/my-project/cpp-sidecar:latest", name="cpp"
+        )
+      elif step == "user_workload":
+        pw_jobset.add_user_workload(
+            image="gcr.io/my-project/trainer:latest", command="python3 train.py"
+        )
+
+    helper = JobSetManifestHelper(pw_jobset.to_dict())
+    head_containers = {
+        **helper.containers["pathways-head"],
+        **helper.init_containers["pathways-head"],
+    }
+    proxy_args = head_containers["pathways-proxy"]["args"]
+    self.assertEqual(
+        [a for a in proxy_args if a.startswith("--sidecar_name")],
+        ["--sidecar_name=external"],
+    )
+
+  @parameterized.named_parameters(
+      dict(
+          testcase_name="multiple_sidecars",
+          preset_args=None,
+          expected_sidecar_args=["--sidecar_name=external"],
+      ),
+      dict(
+          testcase_name="preset_equals_flag",
+          preset_args=["--sidecar_name=external"],
+          expected_sidecar_args=["--sidecar_name=external"],
+      ),
+      dict(
+          testcase_name="preset_separate_arg_flag",
+          preset_args=["--sidecar_name", "external"],
+          expected_sidecar_args=["--sidecar_name", "external"],
+      ),
+  )
+  def test_add_sidecar_deduplicates_and_preserves_proxy_sidecar_flag(
+      self, preset_args, expected_sidecar_args
+  ):
+    proxy_kwargs = {"args": list(preset_args)} if preset_args else None
+    pw_jobset = self._create_jobset(
+        topology="2x2", num_slices=1, proxy_container_kwargs=proxy_kwargs
+    )
+
+    pw_jobset.add_colocated_python(
+        image="gcr.io/my-project/colocated-python:latest"
+    ).add_external_sidecar(
+        image="gcr.io/my-project/cpp-sidecar:latest", name="cpp"
+    )
+
+    helper = JobSetManifestHelper(pw_jobset.to_dict())
+    proxy_args = helper.containers["pathways-head"]["pathways-proxy"]["args"]
+    sidecar_args = []
+    for i, arg in enumerate(proxy_args):
+      if arg == "--sidecar_name":
+        sidecar_args.extend(proxy_args[i : i + 2])
+      elif arg.startswith("--sidecar_name="):
+        sidecar_args.append(arg)
+    self.assertEqual(sidecar_args, expected_sidecar_args)
+
+  def test_add_sidecar_shared_pathways_service_has_no_proxy(self):
+    pw_jobset = self._create_jobset(
+        topology="2x2", num_slices=1, shared_pathways_service=True
+    )
+
+    pw_jobset.add_colocated_python(
+        image="gcr.io/my-project/colocated-python:latest"
+    )
+
+    helper = JobSetManifestHelper(pw_jobset.to_dict())
+    self.assertNotIn("pathways-proxy", helper.containers["pathways-head"])
+    self.assertIn(
+        "colocated-python-sidecar", helper.init_containers["pathways-worker"]
+    )
+
+  def test_add_sidecar_invalid_kwargs_does_not_mutate_proxy(self):
+    pw_jobset = self._create_jobset(topology="2x2", num_slices=1)
+
+    with self.assertRaises(ValueError):
+      pw_jobset.add_colocated_python(
+          image="gcr.io/my-project/colocated-python:latest",
+          not_a_field=True,
+      )
+
+    helper = JobSetManifestHelper(pw_jobset.to_dict())
+    proxy_args = helper.containers["pathways-head"]["pathways-proxy"]["args"]
+    self.assertFalse(any(a.startswith("--sidecar_name") for a in proxy_args))
+
   # Reference similar GKE / JobSet custom object unit test suites:
   # - Google3 GKE JobSet test suite: //depot/google3/cloud/ai/map/catmint/supervisor/client/python/orchestrators/gke_callbacks_test.py
   # - Upstream Kubernetes SIGs JobSet unit tests: https://github.com/kubernetes-sigs/jobset/blob/main/pkg/controllers/jobset_controller_test.go
@@ -1808,6 +1922,180 @@ class PathwaysJobSetTest(parameterized.TestCase):
         env_names = [e["name"] for e in container.get("env") or []]
         self.assertNotIn("TPU_LIBRARY_PATH", env_names, non_pw_name)
 
+  def test_with_metrics(self):
+    pw_jobset = self._create_jobset(topology="2x2", num_slices=1)
+    returned = pw_jobset.with_metrics("compilation|chip_seconds")
+    self.assertIs(returned, pw_jobset)
+
+    helper = JobSetManifestHelper(pw_jobset.to_dict())
+    for container_name in ("pathways-rm", "pathways-proxy", "pathways-worker"):
+      matches = helper.get_all_containers_by_name(container_name)
+      self.assertLen(matches, 1, container_name)
+      _, container = matches[0]
+      self.assertEqual(
+          container["args"][-1], "--metrics_regex=compilation|chip_seconds"
+      )
+      # The pod variables come before OTEL_RESOURCE_ATTRIBUTES, which uses
+      # them.
+      self.assertEqual(
+          container["env"][-4:],
+          [
+              {"name": "OTEL_SERVICE_NAME", "value": container_name},
+              {
+                  "name": "K8S_POD_NAME",
+                  "valueFrom": {"fieldRef": {"fieldPath": "metadata.name"}},
+              },
+              {
+                  "name": "K8S_POD_UID",
+                  "valueFrom": {"fieldRef": {"fieldPath": "metadata.uid"}},
+              },
+              {
+                  "name": "OTEL_RESOURCE_ATTRIBUTES",
+                  "value": (
+                      "k8s.pod.name=$(K8S_POD_NAME),k8s.pod.uid=$(K8S_POD_UID)"
+                  ),
+              },
+          ],
+          container_name,
+      )
+      self.assertNotIn(
+          "OTEL_EXPORTER_OTLP_ENDPOINT", [e["name"] for e in container["env"]]
+      )
+
+  def test_with_metrics_replaces_previous_values(self):
+    pw_jobset = self._create_jobset(
+        topology="2x2",
+        num_slices=1,
+        worker_container_kwargs={
+            "args": ["--metrics_regex=old"],
+            "env": {"OTEL_SERVICE_NAME": "old", "OTEL_RESOURCE_ATTRIBUTES": ""},
+        },
+    )
+    pw_jobset.with_metrics("first", endpoint="http://first:4317")
+    pw_jobset.with_metrics("second", endpoint="https://second.example.com")
+
+    helper = JobSetManifestHelper(pw_jobset.to_dict())
+    for container_name in ("pathways-rm", "pathways-proxy", "pathways-worker"):
+      _, container = helper.get_all_containers_by_name(container_name)[0]
+      self.assertEqual(
+          [a for a in container["args"] if a.startswith("--metrics_regex=")],
+          ["--metrics_regex=second"],
+          container_name,
+      )
+      env_names = [e["name"] for e in container["env"]]
+      self.assertLen(env_names, len(set(env_names)), container_name)
+      env = {e["name"]: e for e in container["env"]}
+      self.assertEqual(env["OTEL_SERVICE_NAME"]["value"], container_name)
+      self.assertEqual(
+          env["OTEL_EXPORTER_OTLP_ENDPOINT"]["value"],
+          "https://second.example.com",
+      )
+
+  def test_with_metrics_after_import(self):
+    pw_jobset = self._create_jobset(topology="2x2", num_slices=1)
+    pw_jobset.with_metrics("first")
+    temp_filepath = os.path.join(
+        self.create_tempdir().full_path, "jobset_metrics.yaml"
+    )
+    pw_jobset.export_yaml(temp_filepath)
+    imported = jobset.PathwaysJobSet.import_yaml(temp_filepath)
+    self.assertEqual(
+        normalize_k8s_spec(pw_jobset.to_dict()),
+        normalize_k8s_spec(imported.to_dict()),
+    )
+
+    imported.with_metrics("second")
+    helper = JobSetManifestHelper(imported.to_dict())
+    _, worker = helper.get_all_containers_by_name("pathways-worker")[0]
+    self.assertEqual(
+        [a for a in worker["args"] if a.startswith("--metrics_regex=")],
+        ["--metrics_regex=second"],
+    )
+    env_names = [e["name"] for e in worker["env"]]
+    self.assertLen(env_names, len(set(env_names)))
+
+  @parameterized.named_parameters(
+      dict(
+          testcase_name="all",
+          containers="all",
+          selected=("pathways-rm", "pathways-proxy", "pathways-worker"),
+      ),
+      dict(
+          testcase_name="worker",
+          containers="worker",
+          selected=("pathways-worker",),
+      ),
+      dict(
+          testcase_name="names",
+          containers=["pathways-rm", "pathways-proxy"],
+          selected=("pathways-rm", "pathways-proxy"),
+      ),
+  )
+  def test_with_metrics_selects_containers(self, containers, selected):
+    pw_jobset = self._create_jobset(topology="2x2", num_slices=1)
+    pw_jobset.add_colocated_python(
+        image="gcr.io/my-project/colocated-python:latest"
+    )
+    pw_jobset.add_user_workload(
+        image="us-docker.pkg.dev/my-project/test:v1",
+        command="python3 test.py",
+    )
+    pw_jobset.with_metrics(".", containers=containers)
+
+    helper = JobSetManifestHelper(pw_jobset.to_dict())
+    for container_name in (
+        "pathways-rm",
+        "pathways-proxy",
+        "pathways-worker",
+        "user-workload",
+        "colocated-python-sidecar",
+    ):
+      matches = helper.get_all_containers_by_name(container_name)
+      self.assertLen(matches, 1, container_name)
+      _, container = matches[0]
+      env_names = [e["name"] for e in container.get("env") or []]
+      if container_name in selected:
+        self.assertIn("--metrics_regex=.", container["args"], container_name)
+        self.assertIn("OTEL_RESOURCE_ATTRIBUTES", env_names, container_name)
+      else:
+        self.assertNotIn(
+            "--metrics_regex=.", container.get("args") or [], container_name
+        )
+        self.assertNotIn("OTEL_RESOURCE_ATTRIBUTES", env_names, container_name)
+
+  def test_with_metrics_applies_to_all_worker_topologies(self):
+    pw_jobset = self._create_jobset(topology="4x8", num_slices=1)
+    pw_jobset.add_worker_topology(
+        tpu_type="ct5lp-hightpu-8t", topology="2x4", num_slices=1
+    ).with_metrics(".")
+
+    helper = JobSetManifestHelper(pw_jobset.to_dict())
+    workers = helper.get_all_containers_by_name("pathways-worker")
+    self.assertLen(workers, 2)
+    for job_name, worker in workers:
+      self.assertIn("--metrics_regex=.", worker["args"], job_name)
+
+  @parameterized.named_parameters(
+      dict(
+          testcase_name="empty_regex",
+          metrics_regex="",
+          endpoint=None,
+          error="metrics_regex",
+      ),
+      dict(
+          testcase_name="endpoint_without_scheme",
+          metrics_regex=".",
+          endpoint="collector:4317",
+          error="endpoint",
+      ),
+  )
+  def test_with_metrics_rejects_invalid_arguments(
+      self, metrics_regex, endpoint, error
+  ):
+    pw_jobset = self._create_jobset(topology="2x2", num_slices=1)
+    with self.assertRaisesRegex(ValueError, error):
+      pw_jobset.with_metrics(metrics_regex, endpoint=endpoint)
+
   def test_add_gcsfuse_replaces_duplicate_mount_path(self):
     pw_jobset = self._create_jobset(topology="2x2", num_slices=1)
     pw_jobset.add_gcsfuse(
@@ -2267,6 +2555,276 @@ class PathwaysJobSetTest(parameterized.TestCase):
     )
     with self.assertRaisesRegex(ValueError, "imported JobSet"):
       imported.add_worker_topology(tpu_type="v5e", topology="2x2", num_slices=1)
+
+  @parameterized.named_parameters(
+      dict(
+          testcase_name="tpu7x_4x4x8_twisted",
+          tpu_type="tpu7x",
+          topology="4x4x8_twisted",
+          expected_instance_type="tpu7x:4x4x8_twisted",
+          expected_accel="tpu7x",
+          expected_vms=32,
+      ),
+      dict(
+          testcase_name="tpu7x_4x8x8_twisted_uppercase",
+          tpu_type="tpu7x-standard-4t",
+          topology=" 4X8X8_TWISTED ",
+          expected_instance_type="tpu7x:4x8x8_twisted",
+          expected_accel="tpu7x",
+          expected_vms=64,
+      ),
+  )
+  def test_twisted_topology_enables_dynamic_slicing(
+      self,
+      tpu_type,
+      topology,
+      expected_instance_type,
+      expected_accel,
+      expected_vms,
+  ):
+    pw_jobset = self._create_jobset(
+        tpu_type=tpu_type, topology=topology, num_slices=2
+    )
+    helper = JobSetManifestHelper(pw_jobset.to_dict())
+
+    rm_args = helper.containers["pathways-head"]["pathways-rm"]["args"]
+    self.assertIn("--instance_count=2", rm_args)
+    self.assertIn(f"--instance_type={expected_instance_type}", rm_args)
+
+    worker_spec = helper.jobs["pathways-worker"]["template"]["spec"]
+    self.assertEqual(worker_spec["completions"], expected_vms)
+    self.assertEqual(worker_spec["parallelism"], expected_vms)
+
+    expected_topology = topology.strip().lower()
+    self.assertEqual(
+        helper.pod_specs["pathways-worker"]["nodeSelector"],
+        {"cloud.google.com/gke-tpu-accelerator": expected_accel},
+    )
+    self.assertEqual(
+        helper.pod_metadatas["pathways-worker"]["annotations"],
+        {"cloud.google.com/gke-tpu-slice-topology": expected_topology},
+    )
+
+  def test_untwisted_topology_uses_static_slicing(self):
+    static_untwisted = self._create_jobset(
+        tpu_type="tpu7x", topology="4x4x8_untwisted", num_slices=1
+    )
+    static_helper = JobSetManifestHelper(static_untwisted.to_dict())
+    self.assertIn(
+        "--instance_type=tpu7x:4x4x8_untwisted",
+        static_helper.containers["pathways-head"]["pathways-rm"]["args"],
+    )
+    self.assertEqual(
+        static_helper.pod_specs["pathways-worker"]["nodeSelector"],
+        {
+            "cloud.google.com/gke-tpu-accelerator": "tpu7x",
+            "cloud.google.com/gke-tpu-topology": "4x4x8",
+        },
+    )
+    self.assertEqual(
+        static_helper.pod_metadatas["pathways-worker"]["annotations"],
+        {
+            "alpha.jobset.sigs.k8s.io/exclusive-topology": (
+                "cloud.google.com/gke-nodepool"
+            )
+        },
+    )
+
+  @parameterized.named_parameters(
+      dict(
+          testcase_name="unspecified_suffix",
+          topology="4x4x4",
+          expected_instance_type="tpu7x:4x4x4",
+          expected_gke_topology="4x4x4",
+      ),
+      dict(
+          testcase_name="explicit_untwisted_suffix",
+          topology="4x4x8_untwisted",
+          expected_instance_type="tpu7x:4x4x8_untwisted",
+          expected_gke_topology="4x4x8",
+      ),
+      dict(
+          testcase_name="explicit_twisted_suffix",
+          topology="4x4x8_twisted",
+          expected_instance_type="tpu7x:4x4x8_twisted",
+          expected_gke_topology="4x4x8_twisted",
+      ),
+  )
+  def test_explicit_dynamic_slicing(
+      self, topology, expected_instance_type, expected_gke_topology
+  ):
+    pw_jobset = self._create_jobset(
+        tpu_type="tpu7x",
+        topology=topology,
+        num_slices=1,
+        dynamic_slicing=True,
+    )
+    helper = JobSetManifestHelper(pw_jobset.to_dict())
+    self.assertIn(
+        f"--instance_type={expected_instance_type}",
+        helper.containers["pathways-head"]["pathways-rm"]["args"],
+    )
+    self.assertEqual(
+        helper.pod_specs["pathways-worker"]["nodeSelector"],
+        {"cloud.google.com/gke-tpu-accelerator": "tpu7x"},
+    )
+    self.assertEqual(
+        helper.pod_metadatas["pathways-worker"]["annotations"],
+        {"cloud.google.com/gke-tpu-slice-topology": expected_gke_topology},
+    )
+
+  def test_add_worker_topology_with_twisted_and_static_slices(self):
+    pw_jobset = (
+        self._create_jobset(
+            tpu_type="tpu7x",
+            topology="4x4x8_twisted",
+            num_slices=1,
+            dynamic_slicing=True,
+        )
+        .add_worker_topology(
+            tpu_type="tpu7x",
+            topology="4x4x4",
+            num_slices=1,
+            dynamic_slicing=False,
+        )
+        .add_worker_topology(tpu_type="v5e", topology="4x8", num_slices=1)
+        .add_worker_topology(tpu_type="tpu7x", topology="4x4x8", num_slices=1)
+    )
+    helper = JobSetManifestHelper(pw_jobset.to_dict())
+
+    rm_args = helper.containers["pathways-head"]["pathways-rm"]["args"]
+    self.assertIn(
+        "--expected_instances="
+        "tpu7x:4x4x8_twisted,tpu7x:4x4x4,tpuv5e:4x8,tpu7x:4x4x8",
+        rm_args,
+    )
+    self.assertEqual(
+        helper.jobs["pathways-worker-0"]["template"]["spec"]["completions"], 32
+    )
+    self.assertEqual(
+        helper.pod_specs["pathways-worker-0"]["nodeSelector"],
+        {"cloud.google.com/gke-tpu-accelerator": "tpu7x"},
+    )
+    self.assertEqual(
+        helper.pod_metadatas["pathways-worker-0"]["annotations"],
+        {"cloud.google.com/gke-tpu-slice-topology": "4x4x8_twisted"},
+    )
+
+    self.assertEqual(
+        helper.jobs["pathways-worker-1"]["template"]["spec"]["completions"], 16
+    )
+    self.assertEqual(
+        helper.pod_specs["pathways-worker-1"]["nodeSelector"],
+        {
+            "cloud.google.com/gke-tpu-accelerator": "tpu7x",
+            "cloud.google.com/gke-tpu-topology": "4x4x4",
+        },
+    )
+    self.assertEqual(
+        helper.pod_specs["pathways-worker-2"]["nodeSelector"],
+        {
+            "cloud.google.com/gke-tpu-accelerator": "tpu-v5-lite-podslice",
+            "cloud.google.com/gke-tpu-topology": "4x8",
+        },
+    )
+    self.assertEqual(
+        helper.jobs["pathways-worker-3"]["template"]["spec"]["completions"], 32
+    )
+    self.assertEqual(
+        helper.pod_specs["pathways-worker-3"]["nodeSelector"],
+        {"cloud.google.com/gke-tpu-accelerator": "tpu7x"},
+    )
+    self.assertEqual(
+        helper.pod_metadatas["pathways-worker-3"]["annotations"],
+        {"cloud.google.com/gke-tpu-slice-topology": "4x4x8"},
+    )
+
+    with self.assertRaisesRegex(ValueError, "only supported for tpu7x"):
+      pw_jobset.add_worker_topology(
+          tpu_type="v5p",
+          topology="4x4x8",
+          num_slices=1,
+          dynamic_slicing=True,
+      )
+
+    temp_filepath = os.path.join(
+        self.create_tempdir().full_path, "twisted_roundtrip.yaml"
+    )
+    pw_jobset.export_yaml(temp_filepath)
+    imported = jobset.PathwaysJobSet.import_yaml(temp_filepath)
+    self.assertEqual(
+        normalize_k8s_spec(pw_jobset.to_dict()),
+        normalize_k8s_spec(imported.to_dict()),
+    )
+
+  @parameterized.named_parameters(
+      dict(
+          testcase_name="v5e_twisted",
+          tpu_type="v5e",
+          topology="4x4x8_twisted",
+          dynamic_slicing=None,
+          expected_error="only supported for tpu7x",
+      ),
+      dict(
+          testcase_name="v6e_twisted",
+          tpu_type="v6e",
+          topology="4x4x8_twisted",
+          dynamic_slicing=None,
+          expected_error="only supported for tpu7x",
+      ),
+      dict(
+          testcase_name="v5p_twisted",
+          tpu_type="v5p",
+          topology="4x4x8_twisted",
+          dynamic_slicing=None,
+          expected_error="only supported for tpu7x",
+      ),
+      dict(
+          testcase_name="v4_twisted",
+          tpu_type="v4",
+          topology="4x4x8_twisted",
+          dynamic_slicing=None,
+          expected_error="only supported for tpu7x",
+      ),
+      dict(
+          testcase_name="v5p_dynamic_slicing_true",
+          tpu_type="v5p",
+          topology="4x4x8",
+          dynamic_slicing=True,
+          expected_error="only supported for tpu7x",
+      ),
+      dict(
+          testcase_name="v5e_dynamic_slicing_true",
+          tpu_type="v5e",
+          topology="4x8",
+          dynamic_slicing=True,
+          expected_error="only supported for tpu7x",
+      ),
+      dict(
+          testcase_name="2d_twisted_on_tpu7x",
+          tpu_type="tpu7x",
+          topology="4x8_twisted",
+          dynamic_slicing=None,
+          expected_error="requires a 3D topology",
+      ),
+      dict(
+          testcase_name="twisted_with_dynamic_slicing_false",
+          tpu_type="tpu7x",
+          topology="4x4x8_twisted",
+          dynamic_slicing=False,
+          expected_error="requires dynamic_slicing=True",
+      ),
+  )
+  def test_invalid_twisted_topology_configurations(
+      self, tpu_type, topology, dynamic_slicing, expected_error
+  ):
+    with self.assertRaisesRegex(ValueError, expected_error):
+      self._create_jobset(
+          tpu_type=tpu_type,
+          topology=topology,
+          num_slices=1,
+          dynamic_slicing=dynamic_slicing,
+      )
 
 
 if __name__ == "__main__":

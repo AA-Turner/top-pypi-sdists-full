@@ -22,6 +22,8 @@ from superdoc import (  # noqa: E402
 
 PROVIDERS = ('openai', 'anthropic', 'vercel', 'generic')
 
+_PERFORM_ACTION_TOOL = {'type': 'function', 'function': {'name': 'superdoc_perform_action'}}
+
 
 # ---------------------------------------------------------------------------
 # Registry
@@ -247,7 +249,7 @@ def test_create_agent_toolkit_binds_preset_and_exclusions(monkeypatch):
 
         def get_tools(self, provider, *, cache=False, exclude_actions=None):
             recorded['tools_exclusions'] = exclude_actions
-            return {'tools': ['t'], 'cacheStrategy': 'none'}
+            return {'tools': [_PERFORM_ACTION_TOOL], 'cacheStrategy': 'none'}
 
     monkeypatch.setattr(tools_api, 'get_preset', lambda preset=None: _RecordingPreset())
 
@@ -345,7 +347,7 @@ def test_create_agent_toolkit_binds_policy_to_all_three(monkeypatch):
 
         def get_tools(self, provider, *, cache=False, **policy):
             recorded['tools'] = policy
-            return {'tools': ['t'], 'cacheStrategy': 'none'}
+            return {'tools': [_PERFORM_ACTION_TOOL], 'cacheStrategy': 'none'}
 
     monkeypatch.setattr(tools_api, 'get_preset', lambda preset=None: _RecordingPreset())
 
@@ -379,7 +381,7 @@ def test_create_agent_toolkit_accepts_snake_case_policy_keys(monkeypatch):
 
         def get_tools(self, provider, *, cache=False, **policy):
             recorded['tools'] = policy
-            return {'tools': ['t'], 'cacheStrategy': 'none'}
+            return {'tools': [_PERFORM_ACTION_TOOL], 'cacheStrategy': 'none'}
 
     monkeypatch.setattr(tools_api, 'get_preset', lambda preset=None: _RecordingPreset())
     tools_api.create_agent_toolkit({

@@ -127,6 +127,22 @@ def completion_input_messages(
     return _as_otel([_completion_message(message) for message in messages])
 
 
+def split_completion_input_messages(
+    messages: Sequence[CompletionMessage],
+) -> "tuple[list[OperationDataValue] | None, list[OtelGenAiMessage]]":
+    instructions: list[TextPart] = [
+        _text_part(m.content)
+        for m in messages
+        if isinstance(m, CompletionSystemMessage) and m.content
+    ]
+    return (
+        cast("list[OperationDataValue]", instructions) if instructions else None,
+        completion_input_messages(
+            [m for m in messages if not isinstance(m, CompletionSystemMessage)]
+        ),
+    )
+
+
 def completion_output_messages(
     response: core_protocol.CompletionResult,
 ) -> "list[OtelGenAiMessage]":
@@ -135,6 +151,18 @@ def completion_output_messages(
         "role": "assistant",
         "parts": _assistant_parts(response.parts, _completion_result_part),
         "finish_reason": response.finish_reason,
+    }
+    return _as_otel([message])
+
+
+def agent_output_messages(
+    output: Sequence[core_protocol.ContentBlock],
+    stop_reason: core_protocol.TurnStopReason | None,
+) -> "list[OtelGenAiMessage]":
+    message: _Message = {
+        "role": "assistant",
+        "parts": [_content_block_part(b) for b in output],
+        "finish_reason": stop_reason or "stop",
     }
     return _as_otel([message])
 
@@ -154,14 +182,17 @@ def tool_definitions(tools: Sequence[CompletionToolDefinition]) -> "list[Operati
     return cast("list[OperationDataValue]", definitions)
 
 
-def tool_result(result: core_protocol.ToolSuccessResult) -> "OperationDataValue":
+def tool_result(
+    result: core_protocol.ToolSuccessResult | core_protocol.ToolFailureResult,
+) -> "OperationDataValue":
     """Build the convention's free-form `gen_ai.tool.call.result` object.
 
     The GenAI convention expects an object with no prescribed envelope. Prefer
     the tool's own structured result when present; otherwise wrap the sanitized
     content blocks in an object. Binary payloads (image/audio bytes, blob
     resources) are described by modality/mime, never inlined (see module
-    docstring); `_meta`/`annotations` are dropped.
+    docstring); `_meta`/`annotations` are dropped. A failure's error is not part
+    of it: its code and message go to `error.type` and the span status.
     """
     if result.structured_content is not None:
         return cast("OperationDataValue", result.structured_content)

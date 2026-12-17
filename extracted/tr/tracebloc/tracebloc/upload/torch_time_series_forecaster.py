@@ -14,6 +14,7 @@ from tracebloc.utils.constants import (
 )
 from tracebloc.utils.time_series_utils import get_time_series_dataloader
 from tracebloc.utils.custom_loss_probe import assert_custom_loss_robust
+from tracebloc.validation.pytorch_checks import smoke_batch_size
 
 
 class TorchTimeSeriesForecaster(TorchSmokeLoop, Model, TorchChecks):
@@ -129,7 +130,7 @@ class TorchTimeSeriesForecaster(TorchSmokeLoop, Model, TorchChecks):
             sequence_length=self.sequence_length,
             forecast_horizon=self.forecast_horizon,
             num_features=self.num_feature_points,
-            batch_size=self.batch_size,
+            batch_size=smoke_batch_size(self.batch_size),
         )
         return dataloader, criterion
 

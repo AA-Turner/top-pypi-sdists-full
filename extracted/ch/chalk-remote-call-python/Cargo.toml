@@ -1,0 +1,2 @@
+"workspace" = { "members" = ["chalk-remote-call-rs/*"], "resolver" = "2", "dependencies" = { "hyper-util" = "0.1.11", "tower" = "0.4" } }
+"patch" = { "crates-io" = { "redis" = { "git" = "https://github.com/chalk-ai/redis-rs", "rev" = "5e655db" } } }

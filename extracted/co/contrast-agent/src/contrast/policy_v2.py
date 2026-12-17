@@ -452,7 +452,7 @@ ai_usage: list[PolicyDefinition] = (
             ),
             (
                 "google.genai._gaos.google_genai",
-                ["GeminiNextGenInteractions.create"],
+                ["GeminiNextGenInteractions.create", "GeminiNextGenDecisions.create"],
             ),
         ]
     ]

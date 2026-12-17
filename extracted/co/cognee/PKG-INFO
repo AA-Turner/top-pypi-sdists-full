@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: cognee
-Version: 1.6.14
+Version: 1.6.15
 Summary: Cognee - is a library for enriching LLM context with a semantic layer for better understanding and reasoning.
 Project-URL: Homepage, https://www.cognee.ai
 Project-URL: Repository, https://github.com/topoteretes/cognee
@@ -129,7 +129,7 @@ Provides-Extra: gliner
 Requires-Dist: gliner2[local]<3,>=2.0.0; extra == 'gliner'
 Requires-Dist: protobuf>=5.29.6; extra == 'gliner'
 Requires-Dist: sentencepiece>=0.2.0; extra == 'gliner'
-Requires-Dist: torch<3,>=2.1; extra == 'gliner'
+Requires-Dist: torch<2.16,>=2.1; extra == 'gliner'
 Provides-Extra: gliner-remote-amqp
 Requires-Dist: aio-pika<10,>=9.4; extra == 'gliner-remote-amqp'
 Provides-Extra: gliner-remote-grpc

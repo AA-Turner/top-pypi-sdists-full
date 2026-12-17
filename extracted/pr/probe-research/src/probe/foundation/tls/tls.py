@@ -6,6 +6,7 @@ Why, the tiers and the shared-context rules: DESIGN.md (tls.py).
 from __future__ import annotations
 
 import os
+import re
 import ssl
 import threading
 
@@ -36,6 +37,11 @@ _warned: set[tuple[str, str]] = set()
 
 #: (variable, value, what is wrong with it), collected while building.
 _Problem = tuple[str, str, str]
+#: certifi's certificates as read once by `keep_certifi_bundle` (a Probe service's relay, at its start), if it was: a
+#: context built later never reads the file again, so one built for a new caller while the home its venv lives on
+#: stopped answering never waits on it (cluster smoke S6).
+_kept_certifi: list[str] = []
+_PEM_CERTIFICATE = re.compile(r"-----BEGIN CERTIFICATE-----.+?-----END CERTIFICATE-----\n?", re.S)
 
 
 def _reset_lock_after_fork() -> None:
@@ -215,9 +221,29 @@ def _defaults() -> ssl.SSLContext:
                 except (OSError, ValueError):
                     pass
     try:
-        import certifi
+        if _kept_certifi:
+            context.load_verify_locations(cadata=_kept_certifi[0])
+        else:
+            import certifi
 
-        context.load_verify_locations(cafile=certifi.where())
+            context.load_verify_locations(cafile=certifi.where())
     except Exception:  # noqa: BLE001 -- certifi absent or its bundle unreadable
         pass
     return context
+
+
+def keep_certifi_bundle() -> None:
+    """Read certifi's bundle now and build every later context from that copy (`_kept_certifi`). For a long-lived
+    process that builds contexts for callers that come later (the Probe service's relay): call it at its start. A
+    certifi upgrade is seen at the next start, as an edited bundle is. Never raises: no certifi keeps nothing."""
+    try:
+        import certifi
+
+        with open(certifi.where(), encoding="utf-8", errors="replace") as bundle:
+            text = bundle.read()
+    except Exception:  # noqa: BLE001 -- certifi absent or its bundle unreadable: contexts read it as before
+        return
+    # Its certificates only: `cadata` takes ASCII, and older bundles name some authorities in UTF-8 comments.
+    certificates = "".join(_PEM_CERTIFICATE.findall(text))
+    if certificates:
+        _kept_certifi[:] = [certificates]

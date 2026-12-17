@@ -101,7 +101,7 @@ class Element(BaseModel):
     min_query_length: int | None = None
     image_url: str | None = None
     alt_text: str | None = None
-    fallback: str | None = None
+    fallback: str | Dict[str, Any] | None = None
     image_width: int | None = None
     image_height: int | None = None
     image_bytes: int | None = None
@@ -120,7 +120,7 @@ class Accessory(BaseModel):
     type: str | None = None
     image_url: str | None = None
     alt_text: str | None = None
-    fallback: str | None = None
+    fallback: str | Dict[str, Any] | None = None
     image_width: int | None = None
     image_height: int | None = None
     image_bytes: int | None = None
@@ -131,7 +131,7 @@ class Block(BaseModel):
     type: str | None = None
     elements: List[Element] | None = None
     block_id: str | None = None
-    fallback: str | None = None
+    fallback: str | Dict[str, Any] | None = None
     image_url: str | None = None
     image_width: int | None = None
     image_height: int | None = None

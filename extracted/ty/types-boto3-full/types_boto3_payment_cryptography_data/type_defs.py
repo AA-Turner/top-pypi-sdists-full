@@ -129,6 +129,7 @@ __all__ = (
     "SessionKeyMastercardTypeDef",
     "SessionKeyUnionPayTypeDef",
     "SessionKeyVisaTypeDef",
+    "StoredPinBlockVerificationTypeDef",
     "SymmetricEncryptionAttributesTypeDef",
     "TranslateKeyMaterialInputTypeDef",
     "TranslateKeyMaterialOutputTypeDef",
@@ -412,6 +413,11 @@ class VisaPinVerificationValueTypeDef(TypedDict):
     PinVerificationKeyIndex: int
 
 
+class StoredPinBlockVerificationTypeDef(TypedDict):
+    EncryptedPinBlock: str
+    PinBlockFormat: PinBlockFormatForPinDataType
+
+
 class VisaPinVerificationTypeDef(TypedDict):
     PinVerificationKeyIndex: int
     VerificationValue: str
@@ -680,6 +686,7 @@ class PinGenerationAttributesTypeDef(TypedDict):
 class PinVerificationAttributesTypeDef(TypedDict):
     VisaPin: NotRequired[VisaPinVerificationTypeDef]
     Ibm3624Pin: NotRequired[Ibm3624PinVerificationTypeDef]
+    StoredPinBlock: NotRequired[StoredPinBlockVerificationTypeDef]
 
 
 class SessionKeyDerivationTypeDef(TypedDict):

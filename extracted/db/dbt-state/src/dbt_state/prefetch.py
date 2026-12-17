@@ -56,10 +56,12 @@ class MetadataPrefetcher:
         """
         tables: t.Dict[str, ManifestNode | SourceDefinition] = {}
         unselected_model_dep_ids, source_ids = self._node_resolution.collect_unselected_node_deps(
-            selected_ids
+            selected_ids, exclude_state_disabled=True
         )
 
-        for node in self._node_resolution.iter_selected_nodes(selected_ids):
+        for node in self._node_resolution.iter_selected_nodes(
+            selected_ids, exclude_state_disabled=True
+        ):
             tables[
                 self._node_resolution.node_to_table(node).sql(dialect=self._node_resolution.dialect)
             ] = node
@@ -112,7 +114,9 @@ class MetadataPrefetcher:
             )
             fqns.add(table.sql(dialect=self._node_resolution.dialect))
 
-        for node in self._node_resolution.iter_selected_nodes(selected_ids):
+        for node in self._node_resolution.iter_selected_nodes(
+            selected_ids, exclude_state_disabled=True
+        ):
             dep_ids, source_ids = self._node_resolution.resolve_deps(node)
 
             # sources are always edge nodes
@@ -160,16 +164,10 @@ class MetadataPrefetcher:
                 "Prefetching last modified timestamps for {} tables",
                 len(tables),
             )
-            freshness_overrides = {
-                fqn: override
-                for fqn, node in tables.items()
-                if isinstance(node, SourceDefinition)
-                for _, override in self._freshness.resolve_dbt_source_freshness_overrides(
-                    node
-                ).items()
-            }
+            # every override in the run is passed, not just those of the prefetched tables, so the
+            # adapter can keep default timestamps of overridden sources out of the cache
             self._prefetch_future = self._adapter_ext.prefetch_last_modified_epochs(
-                tables.keys(), table_overrides=freshness_overrides
+                tables.keys(), table_overrides=self._freshness.source_freshness_overrides
             )
 
     def await_prefetch_last_modified(self) -> None:

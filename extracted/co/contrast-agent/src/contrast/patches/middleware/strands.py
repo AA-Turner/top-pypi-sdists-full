@@ -308,6 +308,7 @@ def build_invoke_async_patch(orig_func, patch_policy):
             assess_enabled=agent_state.module.assess_enabled,
             protect_enabled=agent_state.module.protect_enabled,
             observe_enabled=agent_state.module.observe_enabled,
+            profile_enabled=agent_state.module.profile_enabled,
             shield_enabled=agent_state.module.shield_enabled,
         )
 

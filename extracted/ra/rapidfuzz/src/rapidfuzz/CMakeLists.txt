@@ -1,4 +1,17 @@
+# create_cython_target(<name> [<source>])
+# generates <name>.cxx from <source>.pyx (default: <name>.pyx). When a different source is
+# given, it is compiled as the module <name>, e.g. to build it a second time with other compiler flags
 function(create_cython_target _name)
+  set(_source ${_name})
+  set(_dependency_options MAIN_DEPENDENCY)
+  set(_module_name_options "")
+  if(ARGC GREATER 1)
+    set(_source ${ARGV1})
+    # a file can only be the MAIN_DEPENDENCY of a single custom command
+    set(_dependency_options DEPENDS)
+    set(_module_name_options "--module-name" "rapidfuzz.${_name}")
+  endif()
+
   if(EXISTS ${CMAKE_CURRENT_LIST_DIR}/${_name}.cxx)
     set(${_name}
         ${CMAKE_CURRENT_LIST_DIR}/${_name}.cxx
@@ -11,11 +24,11 @@ function(create_cython_target _name)
 
     add_custom_command(
       OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/${_name}.cxx"
-      MAIN_DEPENDENCY "${CMAKE_CURRENT_LIST_DIR}/${_name}.pyx"
+      ${_dependency_options} "${CMAKE_CURRENT_LIST_DIR}/${_source}.pyx"
       VERBATIM
       COMMAND
-        Python::Interpreter -m cython ${cython_linetrace_options}
-        "${CMAKE_CURRENT_LIST_DIR}/${_name}.pyx" --cplus -I
+        Python::Interpreter -m cython ${cython_linetrace_options} ${_module_name_options}
+        "${CMAKE_CURRENT_LIST_DIR}/${_source}.pyx" --cplus -I
         "${CMAKE_CURRENT_LIST_DIR}" --output-file
         "${CMAKE_CURRENT_BINARY_DIR}/${_name}.cxx")
 
@@ -26,26 +39,14 @@ function(create_cython_target _name)
 endfunction(create_cython_target)
 
 function(rf_add_library name)
-  if(CMAKE_VERSION VERSION_LESS 3.17)
-    python_add_library(${name} MODULE ${ARGV})
-    get_property(
-      suffix
-      TARGET ${name}
-      PROPERTY SUFFIX)
-    if(NOT suffix)
-      set(suffix "${CMAKE_SHARED_MODULE_SUFFIX}")
-    endif()
-    set_property(TARGET ${name} PROPERTY SUFFIX ".${Python_SOABI}${suffix}")
-  else()
-    python_add_library(${name} MODULE WITH_SOABI ${ARGV})
-  endif()
+  python_add_library(${name} MODULE WITH_SOABI ${ARGN})
 
   if(RAPIDFUZZ_ENABLE_COVERAGE)
     target_compile_definitions(${name} PRIVATE CYTHON_TRACE_NOGIL=1)
   endif()
 endfunction(rf_add_library)
 
-if(RAPIDFUZZ_ARCH_X64 OR RAPIDFUZZ_ARCH_X86)
+if(RAPIDFUZZ_ARCH_X64)
   create_cython_target(_feature_detector_cpp)
   rf_add_library(_feature_detector_cpp ${_feature_detector_cpp}
                  ${CMAKE_CURRENT_LIST_DIR}/FeatureDetector/CpuInfo.cpp)
@@ -70,51 +71,30 @@ target_include_directories(fuzz_cpp PRIVATE ${RF_BASE_DIR}/rapidfuzz)
 target_link_libraries(fuzz_cpp PRIVATE rapidfuzz::rapidfuzz)
 install(TARGETS fuzz_cpp DESTINATION rapidfuzz)
 
-if(RAPIDFUZZ_ARCH_X64 OR RAPIDFUZZ_ARCH_X86)
+if(RAPIDFUZZ_ARCH_X64)
   # on macOs this generates illegal instructions
   # https://github.com/rapidfuzz/RapidFuzz/issues/383
   if(NOT APPLE)
-    create_cython_target(fuzz_cpp_avx2)
-    rf_add_library(fuzz_cpp_avx2 ${fuzz_cpp_avx2})
-    target_compile_features(fuzz_cpp_avx2 PUBLIC cxx_std_17)
+    create_cython_target(fuzz_cpp_x86_64_v3 fuzz_cpp)
+    rf_add_library(fuzz_cpp_x86_64_v3 ${fuzz_cpp_x86_64_v3})
+    target_compile_features(fuzz_cpp_x86_64_v3 PUBLIC cxx_std_17)
 
-    if(MSVC)
-      set_target_properties(fuzz_cpp_avx2 PROPERTIES COMPILE_FLAGS "/arch:AVX2")
-    else()
-      set_target_properties(fuzz_cpp_avx2 PROPERTIES COMPILE_FLAGS "-mavx2")
-    endif()
+    rf_set_x86_64_v3_flags(fuzz_cpp_x86_64_v3)
 
-    target_include_directories(fuzz_cpp_avx2 PRIVATE ${RF_BASE_DIR}/rapidfuzz)
-    target_link_libraries(fuzz_cpp_avx2 PRIVATE rapidfuzz::rapidfuzz)
-    install(TARGETS fuzz_cpp_avx2 DESTINATION rapidfuzz)
+    target_include_directories(fuzz_cpp_x86_64_v3 PRIVATE ${RF_BASE_DIR}/rapidfuzz)
+    target_link_libraries(fuzz_cpp_x86_64_v3 PRIVATE rapidfuzz::rapidfuzz)
+    install(TARGETS fuzz_cpp_x86_64_v3 DESTINATION rapidfuzz)
   endif()
-endif()
-
-if(RAPIDFUZZ_ARCH_X86)
-  create_cython_target(fuzz_cpp_sse2)
-  rf_add_library(fuzz_cpp_sse2 ${fuzz_cpp_sse2})
-  target_compile_features(fuzz_cpp_sse2 PUBLIC cxx_std_17)
-
-  if(MSVC)
-    set_target_properties(fuzz_cpp_sse2 PROPERTIES COMPILE_FLAGS "/arch:SSE2")
-  else()
-    set_target_properties(fuzz_cpp_sse2 PROPERTIES COMPILE_FLAGS "-msse2")
-  endif()
-
-  target_include_directories(fuzz_cpp_sse2 PRIVATE ${RF_BASE_DIR}/rapidfuzz)
-  target_link_libraries(fuzz_cpp_sse2 PRIVATE rapidfuzz::rapidfuzz)
-  install(TARGETS fuzz_cpp_sse2 DESTINATION rapidfuzz)
 endif()
 
 create_cython_target(process_cpp_impl)
 rf_add_library(process_cpp_impl ${process_cpp_impl})
 target_compile_features(process_cpp_impl PUBLIC cxx_std_17)
 target_include_directories(process_cpp_impl PRIVATE ${RF_BASE_DIR}/rapidfuzz)
-target_link_libraries(process_cpp_impl PRIVATE Taskflow::Taskflow
-                                               rapidfuzz::rapidfuzz)
+target_link_libraries(process_cpp_impl PRIVATE rapidfuzz::rapidfuzz)
 
 # check if we need to link with libatomic (not needed on Windows)
-if(NOT Windows)
+if(NOT WIN32)
   # TODO: migrate to CheckSourceCompiles in CMake >= 3.19
   include(CheckCXXSourceCompiles)
 

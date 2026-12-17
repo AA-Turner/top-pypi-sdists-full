@@ -33,6 +33,22 @@ def get_instruction_id():
 _step_autoheal = contextvars.ContextVar("testmu_step_autoheal", default=False)
 
 
+# Failures a step swallowed (on_failure fail-continue / warn-continue), counted for the whole
+# process. The Test Inbox block compares it before and after its body: a read whose step
+# swallowed the error must not claim the email.
+_swallowed_failures = 0
+
+
+def swallowed_failures() -> int:
+    """How many step failures on_failure routing has swallowed so far."""
+    return _swallowed_failures
+
+
+def _note_swallowed() -> None:
+    global _swallowed_failures
+    _swallowed_failures += 1
+
+
 def mark_autoheal():
     """Flag the current step as having auto-healed (called from the heal cascade)."""
     _step_autoheal.set(True)
@@ -174,6 +190,7 @@ class _Step:
             _current_step.reset(self._token)
             self._token = None
         if exc_type is not None and self.on_failure == "fail-continue":
+            _note_swallowed()
             return True
         return False
 
@@ -210,8 +227,10 @@ class _Step:
             return False
         if self.on_failure == "fail-continue":
             _test_state.mark_step_failed(self.description, exc_val)
+            _note_swallowed()
             return True
         if self.on_failure == "warn-continue":
+            _note_swallowed()
             _log.warning("[STEP WARN] %s — %s", self.description, exc_val)
             if hasattr(rep, "warn_step"):
                 await rep.warn_step(self.description, exc_val)

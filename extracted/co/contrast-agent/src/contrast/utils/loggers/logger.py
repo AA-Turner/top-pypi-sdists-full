@@ -395,25 +395,6 @@ class SecureSysLogHandler(stdlib_logging_handlers.SysLogHandler):
         # bypass the priorityMap conversion.
         return levelName
 
-    def close(self) -> None:
-        """
-        Closes the socket.
-
-        Adds safety checks for before Python 3.11 to account for unset
-        socket crash: https://github.com/python/cpython/issues/82961
-        """
-        if sys.version_info >= (3, 11):
-            return super().close()
-
-        self.acquire()
-        try:
-            if sock := getattr(self, "socket", None):
-                self.socket = None
-                sock.close()
-            stdlib_logging.Handler.close(self)
-        finally:
-            self.release()
-
 
 DEFAULT_SYSLOG_PORTS = {
     "UDP": 514,

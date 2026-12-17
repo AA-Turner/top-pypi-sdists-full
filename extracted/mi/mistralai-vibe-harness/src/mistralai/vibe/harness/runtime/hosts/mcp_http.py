@@ -10,14 +10,12 @@ import random
 import re
 import time
 from asyncio import sleep as _sleep
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager, nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from http import HTTPStatus
-from typing import Annotated, Any, Literal, Protocol, cast
+from typing import TYPE_CHECKING, Annotated, Any, Literal, Protocol, cast
 
-from mcp.client.streamable_http import streamable_http_client
-from mcp.types import CallToolResult, InitializeResult
 from pydantic import AnyHttpUrl, Field, JsonValue, TypeAdapter, field_validator
 
 from .._mcp_before_call import BeforeCallStep, before_call_note
@@ -45,18 +43,30 @@ from ..http_pool import HttpTransportPool
 from ..logging import bound_log_ids, get_logger
 from ..model import RuntimeModel
 from .mcp import (
+    _DEFAULT_CAP,
     MCP_ERROR_NAMES,
     MCP_HTTP,
-    McpClientSession,
+    McpClientInfo,
+    _resolve_max_answer_bytes,
     answer_refusal,
     build_mcp_remote_tool_definition,
     build_mcp_tool_call_result,
     capped_mcp_stream_options,
     mcp_timeout,
+    mcp_types,
     record_answer_refused,
     refusal_reason,
     refused_call_message,
 )
+from .mcp_http_credentials import (
+    DEFAULT_MCP_HTTP_CREDENTIAL_POLICY,
+    McpHttpCredentialPolicy,
+    McpHttpCredentialProvider,
+    run_with_credentials,
+)
+
+if TYPE_CHECKING:
+    from .mcp_client import McpClientSession
 
 logger = get_logger(__name__)
 
@@ -99,6 +109,28 @@ class McpHttpRetryPolicy:
 DEFAULT_MCP_HTTP_RETRY_POLICY = McpHttpRetryPolicy()
 
 
+@dataclass(frozen=True, slots=True)
+class McpHttpTransportPolicy:
+    """Operator-owned HTTP transport settings for MCP listing and responses."""
+
+    max_list_pages: int = 1_000
+    user_agent: str | None = None
+    client_info: McpClientInfo | None = None
+    max_answer_bytes: int | None = field(
+        default_factory=lambda: _resolve_max_answer_bytes(_DEFAULT_CAP)
+    )
+
+    def __post_init__(self) -> None:
+        if isinstance(self.max_list_pages, bool) or self.max_list_pages < 1:
+            raise ValueError("max_list_pages must be an int >= 1")
+        if self.user_agent == "":
+            raise ValueError("user_agent must be a non-empty string or None")
+        _resolve_max_answer_bytes(self.max_answer_bytes)
+
+
+DEFAULT_MCP_HTTP_TRANSPORT_POLICY = McpHttpTransportPolicy()
+
+
 class McpHttpEndpoint(RuntimeModel):
     """Transient MCP endpoint access resolved by a complete host."""
 
@@ -122,6 +154,7 @@ class McpHttpToolCallRequest(RuntimeModel):
     arguments: dict[str, JsonValue]
     startup_timeout_seconds: Annotated[float, Field(gt=0)]
     tool_timeout_seconds: Annotated[float, Field(gt=0)]
+    meta: dict[str, JsonValue] | None = None
 
 
 class McpHttpClient(Protocol):
@@ -146,14 +179,17 @@ class StreamableHttpMcpClient(McpHttpClient):
         *,
         http_transport_pool: HttpTransportPool | None = None,
         retry_policy: McpHttpRetryPolicy = DEFAULT_MCP_HTTP_RETRY_POLICY,
+        transport_policy: McpHttpTransportPolicy | None = None,
     ) -> None:
         self._http_transport_pool = http_transport_pool
         self._retry_policy = retry_policy
+        self._transport_policy = transport_policy
 
     async def list_tools(
         self,
         request: McpHttpListToolsRequest,
     ) -> McpToolCatalog:
+        policy = self._transport_policy or McpHttpTransportPolicy()
         try:
             async with _open_mcp_session(
                 request.endpoint,
@@ -162,12 +198,16 @@ class StreamableHttpMcpClient(McpHttpClient):
                 http_transport_pool=self._http_transport_pool,
                 allow_retry=lambda: True,
                 retry_policy=self._retry_policy,
+                transport_policy=policy,
             ) as (session, initialized):
-                result = await session.list_tools()
-                return McpToolCatalog(
-                    tools=[build_mcp_remote_tool_definition(tool) for tool in result.tools],
-                    instructions=initialized.instructions,
-                )
+                tools = [
+                    build_mcp_remote_tool_definition(tool)
+                    async for page in _iter_tools_pages(
+                        session, max_pages=policy.max_list_pages, strict=True
+                    )
+                    for tool in page.tools
+                ]
+                return McpToolCatalog(tools=tools, instructions=initialized.instructions)
         except McpAnswerRefusedError as error:
             # No tool ran: the catalog listing comes before any call. Its caller does not retry
             # it, since the same answer comes again.
@@ -179,6 +219,7 @@ class StreamableHttpMcpClient(McpHttpClient):
         request: McpHttpToolCallRequest,
     ) -> McpToolCallResult:
         step: _McpCallStep = "initialize"
+        policy = self._transport_policy or McpHttpTransportPolicy()
         try:
             async with _open_mcp_session(
                 request.endpoint,
@@ -187,6 +228,7 @@ class StreamableHttpMcpClient(McpHttpClient):
                 http_transport_pool=self._http_transport_pool,
                 allow_retry=lambda: step != "tools/call",
                 retry_policy=self._retry_policy,
+                transport_policy=policy,
             ) as (session, _initialized):
                 # The MCP SDK checks a result against its tool's output schema, and lists the
                 # tools to learn the schema when this session has not. Listing first keeps that
@@ -195,29 +237,69 @@ class StreamableHttpMcpClient(McpHttpClient):
                 # side effects, as failed. Outside the `try`: a listing error is named by its
                 # code only.
                 step = "tools/list"
-                await session.list_tools()
+                async for page in _iter_tools_pages(
+                    session, max_pages=policy.max_list_pages, strict=False
+                ):
+                    if any(tool.name == request.tool_name for tool in getattr(page, "tools", ())):
+                        break
                 step = "tools/call"
                 try:
+                    call_kwargs: dict[str, Any] = {
+                        "read_timeout_seconds": mcp_timeout(request.tool_timeout_seconds)
+                    }
+                    if request.meta:
+                        call_kwargs["meta"] = dict(request.meta)
                     result = await session.call_tool(
                         request.tool_name,
                         cast(dict[str, object], request.arguments),
-                        read_timeout_seconds=mcp_timeout(request.tool_timeout_seconds),
+                        **call_kwargs,
                     )
                 except Exception as error:
-                    rejected = _tool_call_rejection(error)
+                    rejected = _tool_call_rejection(error, max_answer_bytes=policy.max_answer_bytes)
                     if rejected is None:
                         raise
                     raise rejected from error
-                return build_mcp_tool_call_result(CallToolResult.model_validate(result))
+                return build_mcp_tool_call_result(mcp_types.CallToolResult.model_validate(result))
         except McpAnswerRefusedError as error:
-            return _refused_answer_failure(error, request, step)
+            return _refused_answer_failure(
+                error, request, step, max_answer_bytes=policy.max_answer_bytes
+            )
         except McpSourceUnavailableError as error:
             # `_open_mcp_session` raises every error of this client as `McpSourceUnavailableError`.
             raise _at_step(error, step) from error.__cause__
 
 
+async def _iter_tools_pages(
+    session: "McpClientSession", *, max_pages: int, strict: bool
+) -> AsyncIterator[mcp_types.ListToolsResult]:
+    cursor: str | None = None
+    seen_cursors: set[str] = set()
+    for _ in range(max_pages):
+        page = (
+            await session.list_tools()
+            if cursor is None
+            else await session.list_tools(params=mcp_types.PaginatedRequestParams(cursor=cursor))
+        )
+        yield page
+        next_cursor = getattr(page, "next_cursor", None) or getattr(page, "nextCursor", None)
+        if not isinstance(next_cursor, str) or not next_cursor:
+            return
+        if next_cursor in seen_cursors:
+            if strict:
+                raise McpSourceUnavailableError("MCP tools/list repeated a pagination cursor")
+            return
+        seen_cursors.add(next_cursor)
+        cursor = next_cursor
+    if strict:
+        raise McpSourceUnavailableError(f"MCP tools/list exceeded the {max_pages} page limit")
+
+
 def _refused_answer_failure(
-    error: McpAnswerRefusedError, request: McpHttpToolCallRequest, step: "_McpCallStep"
+    error: McpAnswerRefusedError,
+    request: McpHttpToolCallRequest,
+    step: "_McpCallStep",
+    *,
+    max_answer_bytes: int | None,
 ) -> McpToolCallFailed:
     """The tool result of a call whose answer, or an answer before it, the cap refused.
 
@@ -237,7 +319,9 @@ def _refused_answer_failure(
         error=str(error),
     )
     if calling:
-        return McpToolCallFailed(message=refused_call_message(error.refusal))
+        return McpToolCallFailed(
+            message=refused_call_message(error.refusal, max_answer_bytes=max_answer_bytes)
+        )
     return McpToolCallFailed(message=f"{error}. {before_call_note(step, retry_cannot_help=True)}")
 
 
@@ -250,18 +334,34 @@ async def _open_mcp_session(
     http_transport_pool: HttpTransportPool | None = None,
     allow_retry: Callable[[], bool] = lambda: False,
     retry_policy: McpHttpRetryPolicy = DEFAULT_MCP_HTTP_RETRY_POLICY,
-) -> AsyncIterator[tuple[McpClientSession, InitializeResult]]:
+    transport_policy: McpHttpTransportPolicy | None = None,
+) -> AsyncIterator[tuple["McpClientSession", mcp_types.InitializeResult]]:
+    # The MCP client loads here, when a source is first reached, not with this module.
+    from . import mcp_client  # noqa: PLC0415
+
+    policy = transport_policy or McpHttpTransportPolicy()
+    request_headers = dict(endpoint.headers)
+    if policy.user_agent is not None and not any(
+        name.lower() == "user-agent" for name in request_headers
+    ):
+        request_headers["User-Agent"] = policy.user_agent
     client_kwargs: dict[str, Any] = {
-        # HTTPX strips Authorization across origins but forwards every other header, so a
-        # redirect would hand a header credential to whatever host the server names.
-        "follow_redirects": not endpoint.headers,
-        "headers": endpoint.headers,
+        # MCP SDK follows same-origin redirects (stream_within_origin) and refuses cross-origin.
+        "follow_redirects": False,
+        "headers": request_headers,
         "event_hooks": {"response": [_raise_for_refusal]},
         "timeout": MCP_HTTP.Timeout(
             startup_timeout_seconds,
             read=read_timeout_seconds,
         ),
     }
+    session_kwargs: dict[str, object] = {
+        "read_timeout_seconds": mcp_timeout(startup_timeout_seconds)
+    }
+    if (info := policy.client_info) is not None:
+        session_kwargs["client_info"] = mcp_types.Implementation(
+            name=info.name, version=info.version
+        )
     try:
         base_cm = (
             http_transport_pool.borrow_transport(pool_class="mcp", http_module=MCP_HTTP)
@@ -281,21 +381,24 @@ async def _open_mcp_session(
                     trust_env=False,
                 ) as http_client,
                 # MCP 1 also yields a session-id getter; MCP 2 yields the two streams only.
-                streamable_http_client(
-                    endpoint.url, **capped_mcp_stream_options(http_client)
+                mcp_client.streamable_http_client(
+                    endpoint.url,
+                    **capped_mcp_stream_options(
+                        http_client, max_answer_bytes=policy.max_answer_bytes
+                    ),
                 ) as streams,
-                McpClientSession(
-                    streams[0],
-                    streams[1],
-                    read_timeout_seconds=mcp_timeout(startup_timeout_seconds),
-                ) as session,
+                mcp_client.McpClientSession(streams[0], streams[1], **session_kwargs) as session,
             ):
                 initialized = await session.initialize()
                 yield session, initialized
     except ExceptionGroup as group:
         # The MCP SDK runs its transport in task groups, whose message names none of the
         # errors inside, so a caller reporting it would hide the failure from the model.
-        raise _request_error(group, sent_credentials=bool(endpoint.headers)) from group
+        raise _request_error(
+            group,
+            sent_credentials=bool(endpoint.headers),
+            max_answer_bytes=policy.max_answer_bytes,
+        ) from group
 
 
 class _PreCallRetryTransport(MCP_HTTP.AsyncBaseTransport):
@@ -468,7 +571,9 @@ class _ToolCallRejectedError(Exception):
 _INVALID_PARAMS = -32602
 
 
-def _tool_call_rejection(error: Exception) -> _ToolCallRejectedError | None:
+def _tool_call_rejection(
+    error: Exception, *, max_answer_bytes: int | None
+) -> _ToolCallRejectedError | None:
     if type(error).__name__ not in MCP_ERROR_NAMES or isinstance(error.__context__, TimeoutError):
         return None
     data = getattr(error, "error", None)
@@ -476,7 +581,7 @@ def _tool_call_rejection(error: Exception) -> _ToolCallRejectedError | None:
     message = getattr(data, "message", None)
     if not isinstance(code, int) or not isinstance(message, str) or not message:
         return None
-    if answer_refusal(error) is not None:
+    if answer_refusal(error, max_answer_bytes=max_answer_bytes) is not None:
         # Not the server's rejection: `_request_error` reads MCP's error for an SSE answer the
         # cap refused as it is.
         return None
@@ -496,18 +601,21 @@ class McpHttpCapabilityHost(McpCapabilityHost):
         *,
         http_transport_pool: HttpTransportPool | None = None,
         retry_policy: McpHttpRetryPolicy = DEFAULT_MCP_HTTP_RETRY_POLICY,
+        transport_policy: McpHttpTransportPolicy | None = None,
+        credentials: McpHttpCredentialProvider | None = None,
+        credential_policy: McpHttpCredentialPolicy = DEFAULT_MCP_HTTP_CREDENTIAL_POLICY,
     ) -> None:
-        self._client = (
-            client
-            if client is not None
-            else (
-                StreamableHttpMcpClient(
-                    http_transport_pool=http_transport_pool, retry_policy=retry_policy
-                )
-                if http_transport_pool is not None or retry_policy != DEFAULT_MCP_HTTP_RETRY_POLICY
-                else StreamableHttpMcpClient()
-            )
-        )
+        if client is None:
+            client_kwargs: dict[str, Any] = {}
+            if http_transport_pool is not None:
+                client_kwargs["http_transport_pool"] = http_transport_pool
+            if retry_policy != DEFAULT_MCP_HTTP_RETRY_POLICY:
+                client_kwargs["retry_policy"] = retry_policy
+            if transport_policy is not None:
+                client_kwargs["transport_policy"] = transport_policy
+            client = StreamableHttpMcpClient(**client_kwargs)
+        self._client = client
+        self._credentials, self._credential_policy = credentials, credential_policy
 
     async def list_tools(
         self,
@@ -515,11 +623,13 @@ class McpHttpCapabilityHost(McpCapabilityHost):
     ) -> McpToolCatalog:
         http_source = _require_http_source(source)
         try:
-            return await self._client.list_tools(
-                McpHttpListToolsRequest(
-                    endpoint=_endpoint(http_source),
-                    startup_timeout_seconds=http_source.startup_timeout_seconds,
-                )
+            return await self._run(
+                http_source,
+                lambda ep: self._client.list_tools(
+                    McpHttpListToolsRequest(
+                        endpoint=ep, startup_timeout_seconds=http_source.startup_timeout_seconds
+                    )
+                ),
             )
         except McpSourceUnavailableError as error:
             # One warning per failed attempt, so a retried listing can log again before it works.
@@ -546,14 +656,17 @@ class McpHttpCapabilityHost(McpCapabilityHost):
             # The client logs a call whose answer the cap refused, and returns it as a result:
             # these ids tell apart two sources on one server there too.
             with bound_log_ids(source_id=source.id, source_name=source.name):
-                return await self._client.call_tool(
-                    McpHttpToolCallRequest(
-                        endpoint=_endpoint(source),
-                        tool_name=request.remote_tool_name,
-                        arguments=dict(request.arguments),
-                        startup_timeout_seconds=source.startup_timeout_seconds,
-                        tool_timeout_seconds=source.tool_timeout_seconds,
-                    )
+                return await self._run(
+                    source,
+                    lambda ep: self._client.call_tool(
+                        McpHttpToolCallRequest(
+                            endpoint=ep,
+                            tool_name=request.remote_tool_name,
+                            arguments=dict(request.arguments),
+                            startup_timeout_seconds=source.startup_timeout_seconds,
+                            tool_timeout_seconds=source.tool_timeout_seconds,
+                        )
+                    ),
                 )
         except McpSourceUnavailableError as error:
             # The model reads the failure in its tool result; operators see it only here, such
@@ -573,6 +686,21 @@ class McpHttpCapabilityHost(McpCapabilityHost):
             )
             raise
 
+    async def _run[ResultT](
+        self,
+        source: McpHttpSourceConfiguration,
+        op: Callable[[McpHttpEndpoint], Awaitable[ResultT]],
+    ) -> ResultT:
+        if self._credentials is None:
+            return await op(_endpoint(source))
+        return await run_with_credentials(
+            source,
+            self._credentials,
+            self._credential_policy,
+            lambda h: op(_endpoint(source, h)),
+            _refusal_status,
+        )
+
 
 def _require_http_source(
     source: McpSourceConfiguration,
@@ -582,15 +710,33 @@ def _require_http_source(
     return source
 
 
-def _endpoint(source: McpHttpSourceConfiguration) -> McpHttpEndpoint:
-    return McpHttpEndpoint(url=source.url, headers=_resolved_headers(source))
+def _endpoint(
+    source: McpHttpSourceConfiguration, overrides: dict[str, str] | None = None
+) -> McpHttpEndpoint:
+    skip = frozenset(name.lower() for name in overrides or ())
+    return McpHttpEndpoint(
+        url=source.url, headers=_resolved_headers(source, skip) | (overrides or {})
+    )
 
 
-def _resolved_headers(source: McpHttpSourceConfiguration) -> dict[str, str]:
+def _refusal_status(error: McpCredentialRejectedError) -> Literal[401, 403] | None:
+    if isinstance(error, McpOAuthRequiredError):
+        return 401
+    statuses = {_status_code(e) for e in _leaf_errors(error.__cause__)} if error.__cause__ else ()
+    if HTTPStatus.UNAUTHORIZED in statuses:
+        return 401
+    return 403 if HTTPStatus.FORBIDDEN in statuses else None
+
+
+def _resolved_headers(
+    source: McpHttpSourceConfiguration, skip: frozenset[str] = frozenset()
+) -> dict[str, str]:
     resolved: dict[str, str] = {}
     missing: list[str] = []
     illegal: list[str] = []
     for header, variable in source.auth_header_env_vars.items():
+        if header.lower() in skip:
+            continue
         match read_header_credential(variable):
             case HeaderCredentialProblem.UNSET:
                 missing.append(variable)
@@ -622,16 +768,21 @@ def _plural(variables: list[str], one: str, several: str) -> str:
 
 
 def _request_error(
-    group: ExceptionGroup[Exception], *, sent_credentials: bool
+    group: ExceptionGroup[Exception],
+    *,
+    sent_credentials: bool,
+    max_answer_bytes: int | None,
 ) -> McpSourceUnavailableError:
     leaves = _leaf_errors(group)
     for leaf in leaves:
-        refusal = answer_refusal(leaf)
+        refusal = answer_refusal(leaf, max_answer_bytes=max_answer_bytes)
         if refusal is not None:
             # The rest, such as the closed stream, follows from the answer the cap refused.
-            return McpAnswerRefusedError(
-                f"MCP request failed: {refusal_reason(refusal)}", refusal=refusal
-            )
+            reason = refusal_reason(refusal, max_answer_bytes=max_answer_bytes)
+            return McpAnswerRefusedError(f"MCP request failed: {reason}", refusal=refusal)
+    for leaf in leaves:
+        if isinstance(leaf, McpSourceUnavailableError):
+            return leaf
     message = "MCP request failed: " + "; ".join(_describe_error(error) for error in leaves)
     if not any(_requires_oauth(error) for error in leaves):
         return _request_error_type(leaves)(message)
@@ -744,6 +895,8 @@ def _describe_error(error: BaseException) -> str:
 
 __all__ = [
     "DEFAULT_MCP_HTTP_RETRY_POLICY",
+    "DEFAULT_MCP_HTTP_TRANSPORT_POLICY",
+    "McpClientInfo",
     "McpCredentialRejectedError",
     "McpCredentialUnavailableError",
     "McpHttpCapabilityHost",
@@ -752,6 +905,7 @@ __all__ = [
     "McpHttpListToolsRequest",
     "McpHttpRetryPolicy",
     "McpHttpToolCallRequest",
+    "McpHttpTransportPolicy",
     "McpOAuthRequiredError",
     "McpRequestError",
     "McpRequestTimeoutError",

@@ -29,6 +29,7 @@ from ..models import (
     CompletionSamplingParams,
     CompletionStreamItem,
     CompletionToolMessage,
+    CompletionUsage,
 )
 from ..profile import (
     TEXT_AND_IMAGE,
@@ -260,6 +261,7 @@ class OpenAICompletionProvider(DescribedCompletionProvider):
                 reasoning_level=effort if isinstance(effort, str) else None,
             ),
             output_type=utils.output_type(request.response_format),
+            request_stream=True,
         )
 
     @property
@@ -507,6 +509,9 @@ class OpenAICompletionProvider(DescribedCompletionProvider):
                 _ACTIVE_POOLED_CLIENT.reset(token)
         chunk_count = 0
         saw_finish_reason = False
+        # An aborted reply is failed once the stream ends: its usage comes in a later chunk.
+        aborted = False
+        last_usage: CompletionUsage | None = None
         active_error: BaseException | None = None
         close_record = utils.record_response_close_error(response)
 
@@ -544,12 +549,16 @@ class OpenAICompletionProvider(DescribedCompletionProvider):
                     if raw_usage is None
                     else utils.reply_usage(WireFormat.OPENAI_CHAT, raw_usage)
                 )
+                last_usage = usage or last_usage
 
                 chunks: list[ProviderCompletionChunk] = []
                 choices = chunk_data.get("choices")
                 if isinstance(choices, list) and choices:
                     choice = choices[0]
                     if isinstance(choice, dict):
+                        if choice.get("finish_reason") == utils.ABORTED_FINISH_REASON:
+                            aborted = True
+                            choice = {**choice, "finish_reason": None}
                         chunks = self._chunks_from_choice(choice)
 
                 if chunks:
@@ -561,6 +570,8 @@ class OpenAICompletionProvider(DescribedCompletionProvider):
                     yield ProviderEvent(*chunks)
                 elif usage is not None:
                     yield ProviderEvent(ProviderCompletionChunk(usage=usage))
+            if aborted:
+                raise utils.aborted_reply_error("OpenAI Chat", last_usage)
         except BaseException as error:
             active_error = error
             raise

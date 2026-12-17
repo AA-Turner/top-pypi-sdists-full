@@ -15,14 +15,23 @@
 // specific language governing permissions and limitations
 // under the License.
 
+#include <algorithm>
 #include <cstring>
+#include <memory>
 #include <thread>
 
 #if defined(NANOARROW_BUILD_TESTS_WITH_ARROW)
 #include <arrow/array.h>
+#include <arrow/array/builder_binary.h>
+#include <arrow/array/builder_decimal.h>
+#include <arrow/array/builder_nested.h>
+#include <arrow/array/builder_primitive.h>
 #include <arrow/c/bridge.h>
 #include <arrow/extension/uuid.h>
+#include <arrow/io/memory.h>
 #include <arrow/ipc/api.h>
+#include <arrow/util/compression.h>
+#include <arrow/util/decimal.h>
 #include <arrow/util/key_value_metadata.h>
 #endif
 #include <gmock/gmock-matchers.h>
@@ -32,8 +41,12 @@
 // For bswap32()
 #include "flatcc/portable/pendian.h"
 
+#include "flatcc/flatcc_builder.h"
+#include "flatcc_generated.h"
 #include "nanoarrow/nanoarrow_gtest_util.hpp"
 #include "nanoarrow/nanoarrow_ipc.hpp"
+
+#define ns(x) FLATBUFFERS_WRAP_NAMESPACE(org_apache_arrow_flatbuf, x)
 
 #if defined(NANOARROW_BUILD_TESTS_WITH_ARROW)
 using namespace arrow;
@@ -45,6 +58,7 @@ struct ArrowIpcField {
   struct ArrowArrayView* array_view;
   struct ArrowArray* array;
   int64_t buffer_offset;
+  int64_t variadic_buffer_count_offset;
   int64_t dictionary_id;
 };
 
@@ -111,6 +125,31 @@ alignas(8) static uint8_t kSimpleRecordBatch[] = {
     0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
     0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x03, 0x00,
     0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+
+// One row of struct<l: list<string>, i: int32> (l = [[]], i = 0x55555555) as written by
+// nanoarrow's encoder. The empty string array's offsets buffer has zero bytes and the
+// same body offset as i's data buffer.
+alignas(8) static uint8_t kEmptyChildRecordBatch[] = {
+    0xff, 0xff, 0xff, 0xff, 0x00, 0x01, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x1a, 0xff,
+    0xff, 0xff, 0x04, 0x00, 0x03, 0x00, 0x10, 0x00, 0x00, 0x00, 0x10, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x3c, 0xff, 0xff, 0xff, 0x01, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x84, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x08, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x03, 0x00,
+    0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0a, 0x00, 0x14, 0x00, 0x04, 0x00,
+    0x0c, 0x00, 0x10, 0x00, 0x0c, 0x00, 0x14, 0x00, 0x04, 0x00, 0x06, 0x00, 0x08, 0x00,
+    0x0c, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x55, 0x55, 0x55, 0x55, 0x00, 0x00, 0x00, 0x00};
 
 alignas(8) static uint8_t kSimpleRecordBatchCompressedZstd[] = {
     0xff, 0xff, 0xff, 0xff, 0xa0, 0x00, 0x00, 0x00, 0x14, 0x00, 0x00, 0x00, 0x00, 0x00,
@@ -189,6 +228,23 @@ alignas(8) static uint8_t kDictionarySchema[] = {
     0x0c, 0x00, 0x00, 0x00, 0x08, 0x00, 0x0c, 0x00, 0x08, 0x00, 0x07, 0x00, 0x08, 0x00,
     0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x08, 0x00, 0x00, 0x00, 0x04, 0x00, 0x04, 0x00,
     0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+
+// Schema message with one field, some_col: dictionary<values=string, indices=int32>,
+// written by pyarrow 25.0.1 with DictionaryEncoding.indexType removed (null means
+// signed int32 per Schema.fbs)
+alignas(8) static uint8_t kDictionarySchemaNoIndexType[] = {
+    0xff, 0xff, 0xff, 0xff, 0xa0, 0x00, 0x00, 0x00, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x0a, 0x00, 0x0c, 0x00, 0x06, 0x00, 0x05, 0x00, 0x08, 0x00, 0x0a, 0x00, 0x00, 0x00,
+    0x00, 0x01, 0x04, 0x00, 0x04, 0x00, 0x00, 0x00, 0xb4, 0xff, 0xff, 0xff, 0x04, 0x00,
+    0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x14, 0x00, 0x00, 0x00, 0x10, 0x00, 0x18, 0x00,
+    0x08, 0x00, 0x06, 0x00, 0x07, 0x00, 0x0c, 0x00, 0x10, 0x00, 0x14, 0x00, 0x10, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x01, 0x05, 0x14, 0x00, 0x00, 0x00, 0x48, 0x00, 0x00, 0x00,
+    0x24, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x08, 0x00,
+    0x00, 0x00, 0x73, 0x6f, 0x6d, 0x65, 0x5f, 0x63, 0x6f, 0x6c, 0x00, 0x00, 0x00, 0x00,
+    0x08, 0x00, 0x08, 0x00, 0x00, 0x00, 0x04, 0x00, 0xd8, 0xff, 0xff, 0xff, 0x0c, 0x00,
+    0x00, 0x00, 0x08, 0x00, 0x0c, 0x00, 0x08, 0x00, 0x07, 0x00, 0x08, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x01, 0x20, 0x00, 0x00, 0x00, 0x04, 0x00, 0x04, 0x00, 0x04, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x08, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00};
 
 alignas(8) static uint8_t kDictionaryBatch[] = {
     0xff, 0xff, 0xff, 0xff, 0xa8, 0x00, 0x00, 0x00, 0x14, 0x00, 0x00, 0x00, 0x00, 0x00,
@@ -311,10 +367,57 @@ TEST(NanoarrowIpcTest, NanoarrowIpcCheckHeader) {
   EXPECT_EQ(ArrowIpcDecoderVerifyHeader(&decoder, data, &error), ENODATA);
   EXPECT_STREQ(error.message, "End of Arrow stream");
 
+  int32_t prefix_size_bytes;
+  for (uint32_t length = 1; length < 4; length++) {
+    pre_continuation[0] = one_le * length;
+    EXPECT_EQ(ArrowIpcDecoderPeekHeader(&decoder, data, &prefix_size_bytes, &error),
+              EINVAL);
+    EXPECT_STREQ(error.message, "Expected at least 4 bytes of legacy message metadata");
+  }
+
+  pre_continuation[0] = one_le * 4;
+  EXPECT_EQ(ArrowIpcDecoderPeekHeader(&decoder, data, &prefix_size_bytes, &error),
+            NANOARROW_OK);
+  EXPECT_EQ(prefix_size_bytes, 4);
+
   pre_continuation[0] = one_le << 3;
   EXPECT_EQ(ArrowIpcDecoderVerifyHeader(&decoder, data, &error), ESPIPE);
   EXPECT_STREQ(error.message,
                "Expected >= 12 bytes of remaining data but found 8 bytes in buffer");
+
+  ArrowIpcDecoderReset(&decoder);
+}
+
+TEST(NanoarrowIpcTest, NanoarrowIpcCheckHeaderSizeOverflow) {
+  struct ArrowIpcDecoder decoder;
+  struct ArrowError error;
+
+  uint32_t int32_max_le = INT32_MAX;
+  uint32_t pre_015_max_le = INT32_MAX - 3;
+  if (ArrowIpcSystemEndianness() == NANOARROW_IPC_ENDIANNESS_BIG) {
+    int32_max_le = bswap32(int32_max_le);
+    pre_015_max_le = bswap32(pre_015_max_le);
+  }
+
+  int32_t prefix_size_bytes;
+  ArrowIpcDecoderInit(&decoder);
+
+  // A message size whose sum with the 8-byte prefix overflows int32_t
+  uint32_t continued[] = {0xFFFFFFFF, int32_max_le};
+  struct ArrowBufferView data;
+  data.data.as_uint32 = continued;
+  data.size_bytes = sizeof(continued);
+  EXPECT_EQ(ArrowIpcDecoderPeekHeader(&decoder, data, &prefix_size_bytes, &error),
+            EINVAL);
+  EXPECT_STREQ(error.message, "Expected message size <= 2147483639 but found 2147483647");
+
+  // A pre-0.15 message with only the 4-byte length prefix
+  uint32_t legacy[] = {pre_015_max_le, 0};
+  data.data.as_uint32 = legacy;
+  data.size_bytes = sizeof(legacy);
+  EXPECT_EQ(ArrowIpcDecoderPeekHeader(&decoder, data, &prefix_size_bytes, &error),
+            EINVAL);
+  EXPECT_STREQ(error.message, "Expected message size <= 2147483643 but found 2147483644");
 
   ArrowIpcDecoderReset(&decoder);
 }
@@ -584,7 +687,8 @@ TEST(NanoarrowIpcTest, NanoarrowIpcDecodeSimpleRecordBatchErrors) {
   EXPECT_EQ(ArrowIpcDecoderDecodeArray(&decoder, body, 0, &array,
                                        NANOARROW_VALIDATION_LEVEL_FULL, &error),
             EINVAL);
-  EXPECT_STREQ(error.message, "Buffer requires body offsets [0..12) but body has size 0");
+  EXPECT_STREQ(error.message,
+               "Buffer offset 0 and length 12 exceed body bounds (size 0)");
 
   // Should error if the number of buffers or field nodes doesn't match
   // (different numbers because we count the root struct and the message does not)
@@ -653,6 +757,38 @@ TEST(NanoarrowIpcTest, NanoarrowIpcDecodeDictionarySchema) {
   auto decoder_private =
       reinterpret_cast<struct ArrowIpcDecoderPrivate*>(decoder.private_data);
   ASSERT_EQ(decoder_private->fields[1].dictionary_id, 0);
+
+  ArrowSchemaRelease(&schema);
+  ArrowIpcDictionaryEncodingsReset(&dictionary_encodings);
+  ArrowIpcDecoderReset(&decoder);
+}
+
+TEST(NanoarrowIpcTest, NanoarrowIpcDecodeDictionarySchemaWithoutIndexType) {
+  struct ArrowIpcDecoder decoder;
+  struct ArrowError error;
+  struct ArrowSchema schema;
+  struct ArrowIpcDictionaryEncodings dictionary_encodings;
+
+  struct ArrowBufferView data;
+  data.data.as_uint8 = kDictionarySchemaNoIndexType;
+  data.size_bytes = sizeof(kDictionarySchemaNoIndexType);
+
+  ASSERT_EQ(ArrowIpcDecoderInit(&decoder), NANOARROW_OK);
+
+  ASSERT_EQ(ArrowIpcDecoderDecodeHeader(&decoder, data, &error), NANOARROW_OK)
+      << error.message;
+  ASSERT_EQ(decoder.message_type, NANOARROW_IPC_MESSAGE_TYPE_SCHEMA);
+
+  ASSERT_EQ(ArrowIpcDecoderDecodeSchemaWithDictionaries(&decoder, &schema,
+                                                        &dictionary_encodings, &error),
+            NANOARROW_OK)
+      << error.message;
+  ASSERT_EQ(schema.n_children, 1);
+  EXPECT_STREQ(schema.children[0]->name, "some_col");
+  EXPECT_STREQ(schema.children[0]->format, "i");
+  ASSERT_NE(schema.children[0]->dictionary, nullptr);
+  EXPECT_STREQ(schema.children[0]->dictionary->format, "u");
+  ASSERT_NE(ArrowIpcDictionaryEncodingsFindById(&dictionary_encodings, 0), nullptr);
 
   ArrowSchemaRelease(&schema);
   ArrowIpcDictionaryEncodingsReset(&dictionary_encodings);
@@ -797,12 +933,42 @@ TEST(NanoarrowIpcTest, NanoarrowIpcDecodeDictionaryBatch) {
   ASSERT_EQ(ArrowArrayViewGetStringUnsafe(&array_view, 1), "one"_asv);
   ASSERT_EQ(ArrowArrayViewGetStringUnsafe(&array_view, 2), "two"_asv);
 
-  // If we try to decode a delta dictionary, we should fail with a reasonable message
+  // A delta dictionary appends its values to the current dictionary
   const_cast<struct ArrowIpcDictionaryBatch*>(decoder.dictionary)->is_delta = 1;
   ASSERT_EQ(ArrowIpcDecoderDecodeDictionary(
                 &decoder, body, NANOARROW_VALIDATION_LEVEL_FULL, &dictionaries, &error),
-            ENOTSUP);
-  ASSERT_STREQ(error.message, "Dictionary concatenation is not yet supported");
+            NANOARROW_OK)
+      << error.message;
+  ASSERT_EQ(
+      ArrowIpcDictionariesFindCurrentValue(&dictionaries, 0, &dictionary_value, &error),
+      NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayViewSetArray(&array_view, dictionary_value, &error), NANOARROW_OK);
+  ASSERT_EQ(array_view.length, 6);
+  EXPECT_EQ(ArrowArrayViewGetStringUnsafe(&array_view, 0), "zero"_asv);
+  EXPECT_EQ(ArrowArrayViewGetStringUnsafe(&array_view, 3), "zero"_asv);
+  EXPECT_EQ(ArrowArrayViewGetStringUnsafe(&array_view, 5), "two"_asv);
+
+  // A clone of the dictionary held across another delta keeps its previous value
+  struct ArrowArray snapshot;
+  ASSERT_EQ(
+      ArrowArrayCloneShared(const_cast<struct ArrowArray*>(dictionary_value), &snapshot),
+      NANOARROW_OK);
+  ASSERT_EQ(ArrowIpcDecoderDecodeDictionary(
+                &decoder, body, NANOARROW_VALIDATION_LEVEL_FULL, &dictionaries, &error),
+            NANOARROW_OK)
+      << error.message;
+  ASSERT_EQ(
+      ArrowIpcDictionariesFindCurrentValue(&dictionaries, 0, &dictionary_value, &error),
+      NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayViewSetArray(&array_view, dictionary_value, &error), NANOARROW_OK);
+  ASSERT_EQ(array_view.length, 9);
+  EXPECT_EQ(ArrowArrayViewGetStringUnsafe(&array_view, 6), "zero"_asv);
+  EXPECT_EQ(ArrowArrayViewGetStringUnsafe(&array_view, 8), "two"_asv);
+
+  ASSERT_EQ(ArrowArrayViewSetArray(&array_view, &snapshot, &error), NANOARROW_OK);
+  ASSERT_EQ(array_view.length, 6);
+  EXPECT_EQ(ArrowArrayViewGetStringUnsafe(&array_view, 5), "two"_asv);
+  ArrowArrayRelease(&snapshot);
 
   // After all of this, we should be able to actually decode a RecordBatch
   ASSERT_EQ(ArrowIpcDecoderSetSchemaWithDictionaries(&decoder, &schema,
@@ -814,6 +980,14 @@ TEST(NanoarrowIpcTest, NanoarrowIpcDecodeDictionaryBatch) {
   data.data.as_uint8 += decoder.header_size_bytes;
   data.size_bytes -= decoder.header_size_bytes;
 
+  // The convenience APIs without a dictionary memo must reject dictionary-encoded
+  // fields instead of returning an array with an unresolved dictionary.
+  struct ArrowArrayView* unresolved_view;
+  ASSERT_EQ(ArrowIpcDecoderDecodeArrayView(&decoder, data, 0, &unresolved_view, &error),
+            ENOTSUP);
+  EXPECT_STREQ(error.message,
+               "Can't decode a dictionary-encoded field without ArrowIpcDictionaries");
+
   // Decode the entire batch and check the dictionary
   struct ArrowArrayView* batch_view;
   ASSERT_EQ(ArrowIpcDecoderDecodeArrayViewWithDictionaries(
@@ -822,7 +996,7 @@ TEST(NanoarrowIpcTest, NanoarrowIpcDecodeDictionaryBatch) {
       << error.message;
 
   ASSERT_NE(batch_view->children[0]->dictionary, nullptr);
-  ASSERT_EQ(batch_view->children[0]->dictionary->length, 3);
+  ASSERT_EQ(batch_view->children[0]->dictionary->length, 9);
   ASSERT_EQ(ArrowArrayViewGetStringUnsafe(batch_view->children[0]->dictionary, 0),
             "zero"_asv);
 
@@ -834,7 +1008,7 @@ TEST(NanoarrowIpcTest, NanoarrowIpcDecodeDictionaryBatch) {
       << error.message;
 
   ASSERT_NE(column_view->dictionary, nullptr);
-  ASSERT_EQ(column_view->dictionary->length, 3);
+  ASSERT_EQ(column_view->dictionary->length, 9);
   ASSERT_EQ(ArrowArrayViewGetStringUnsafe(column_view->dictionary, 0), "zero"_asv);
 
   // Decode the array from the ArrowBufferView
@@ -845,7 +1019,7 @@ TEST(NanoarrowIpcTest, NanoarrowIpcDecodeDictionaryBatch) {
             NANOARROW_OK)
       << error.message;
   ASSERT_NE(batch.children[0]->dictionary, nullptr);
-  ASSERT_EQ(batch.children[0]->dictionary->length, 3);
+  ASSERT_EQ(batch.children[0]->dictionary->length, 9);
   ArrowArrayRelease(&batch);
 
   // Decode the array from a shared buffer
@@ -863,7 +1037,7 @@ TEST(NanoarrowIpcTest, NanoarrowIpcDecodeDictionaryBatch) {
             NANOARROW_OK)
       << error.message;
   ASSERT_NE(batch.children[0]->dictionary, nullptr);
-  ASSERT_EQ(batch.children[0]->dictionary->length, 3);
+  ASSERT_EQ(batch.children[0]->dictionary->length, 9);
   ArrowArrayRelease(&batch);
   ArrowBufferReset(&record_batch_shared);
 
@@ -872,6 +1046,107 @@ TEST(NanoarrowIpcTest, NanoarrowIpcDecodeDictionaryBatch) {
   ArrowIpcDictionaryEncodingsReset(&dictionary_encodings);
   ArrowSchemaRelease(&schema);
   ArrowIpcDecoderReset(&decoder);
+}
+
+TEST(NanoarrowIpcTest, NanoarrowIpcDecodeDictionaryDeltaOverflow) {
+  struct ArrowError error;
+  nanoarrow::UniqueSchema schema;
+  ASSERT_EQ(ArrowSchemaInitFromType(schema.get(), NANOARROW_TYPE_INT8), NANOARROW_OK);
+  ASSERT_EQ(ArrowSchemaAllocateDictionary(schema.get()), NANOARROW_OK);
+  ASSERT_EQ(ArrowSchemaInitFromType(schema->dictionary, NANOARROW_TYPE_NA), NANOARROW_OK);
+
+  nanoarrow::ipc::UniqueDictionaryEncodings encodings;
+  struct ArrowIpcDictionaryEncoding encoding;
+  encoding.id = 0;
+  encoding.kind = NANOARROW_IPC_DICTIONARY_KIND_DENSE_ARRAY;
+  encoding.schema = schema.get();
+  ASSERT_EQ(ArrowIpcDictionaryEncodingsAppend(encodings.get(), encoding), NANOARROW_OK);
+
+  nanoarrow::ipc::UniqueEncoder encoder;
+  ASSERT_EQ(ArrowIpcEncoderInit(encoder.get()), NANOARROW_OK);
+  nanoarrow::ipc::UniqueDecoder decoder;
+  ASSERT_EQ(ArrowIpcDecoderInit(decoder.get()), NANOARROW_OK);
+
+  // Null dictionaries can have enormous lengths without allocating data buffers.
+  const int64_t lengths[][2] = {{INT64_MAX, 1}, {1, INT64_MAX}};
+  for (bool use_shared : {false, true}) {
+    for (const auto& length : lengths) {
+      SCOPED_TRACE(::testing::Message() << "shared=" << use_shared << ", current="
+                                        << length[0] << ", delta=" << length[1]);
+      nanoarrow::ipc::UniqueDictionaries dictionaries;
+      ASSERT_EQ(ArrowIpcDictionariesInit(dictionaries.get(), encodings.get(), &error),
+                NANOARROW_OK);
+
+      auto decode_nulls = [&](int64_t size, bool is_delta, ArrowErrorCode expected) {
+        nanoarrow::UniqueArray array;
+        ASSERT_EQ(ArrowArrayInitFromType(array.get(), NANOARROW_TYPE_NA), NANOARROW_OK);
+        ASSERT_EQ(ArrowArrayStartAppending(array.get()), NANOARROW_OK);
+        ASSERT_EQ(ArrowArrayAppendNull(array.get(), size), NANOARROW_OK);
+        ASSERT_EQ(ArrowArrayFinishBuildingDefault(array.get(), &error), NANOARROW_OK);
+        nanoarrow::UniqueArrayView values;
+        ArrowArrayViewInitFromType(values.get(), NANOARROW_TYPE_NA);
+        ASSERT_EQ(ArrowArrayViewSetArray(values.get(), array.get(), &error),
+                  NANOARROW_OK);
+        nanoarrow::UniqueBuffer body;
+        ASSERT_EQ(ArrowIpcEncoderEncodeSimpleDictionaryBatch(
+                      encoder.get(), 0, is_delta, values.get(), body.get(), &error),
+                  NANOARROW_OK)
+            << error.message;
+        nanoarrow::UniqueBuffer message;
+        ASSERT_EQ(ArrowIpcEncoderFinalizeBuffer(encoder.get(), true, message.get()),
+                  NANOARROW_OK);
+        struct ArrowBufferView data;
+        data.data.as_uint8 = message->data;
+        data.size_bytes = message->size_bytes;
+        ASSERT_EQ(ArrowIpcDecoderVerifyHeader(decoder.get(), data, &error), NANOARROW_OK)
+            << error.message;
+        ASSERT_EQ(ArrowIpcDecoderDecodeHeader(decoder.get(), data, &error), NANOARROW_OK)
+            << error.message;
+
+        if (use_shared) {
+          nanoarrow::UniqueBuffer shared_body;
+          ASSERT_EQ(ArrowSharedBufferInit(shared_body.get(), body.get()), NANOARROW_OK);
+          ASSERT_EQ(ArrowIpcDecoderDecodeDictionaryFromShared(
+                        decoder.get(), shared_body.get(), NANOARROW_VALIDATION_LEVEL_FULL,
+                        dictionaries.get(), &error),
+                    expected)
+              << error.message;
+        } else {
+          data.data.as_uint8 = body->data;
+          data.size_bytes = body->size_bytes;
+          ASSERT_EQ(ArrowIpcDecoderDecodeDictionary(decoder.get(), data,
+                                                    NANOARROW_VALIDATION_LEVEL_FULL,
+                                                    dictionaries.get(), &error),
+                    expected)
+              << error.message;
+        }
+      };
+
+      ASSERT_NO_FATAL_FAILURE(decode_nulls(length[0], false, NANOARROW_OK));
+      ASSERT_NO_FATAL_FAILURE(decode_nulls(length[1], true, EOVERFLOW));
+      std::string expected =
+          "Expected dictionary length plus delta length to fit in int64 but found " +
+          std::to_string(length[0]) + " and " + std::to_string(length[1]);
+      EXPECT_STREQ(error.message, expected.c_str());
+
+      // Rejecting the delta must leave the current dictionary intact.
+      const struct ArrowArray* current;
+      ASSERT_EQ(
+          ArrowIpcDictionariesFindCurrentValue(dictionaries.get(), 0, &current, &error),
+          NANOARROW_OK);
+      EXPECT_EQ(current->length, length[0]);
+      EXPECT_EQ(current->null_count, length[0]);
+
+      // The same decoder and dictionary memo can still replace and append values.
+      ASSERT_NO_FATAL_FAILURE(decode_nulls(1, false, NANOARROW_OK));
+      ASSERT_NO_FATAL_FAILURE(decode_nulls(1, true, NANOARROW_OK));
+      ASSERT_EQ(
+          ArrowIpcDictionariesFindCurrentValue(dictionaries.get(), 0, &current, &error),
+          NANOARROW_OK);
+      EXPECT_EQ(current->length, 2);
+      EXPECT_EQ(current->null_count, 2);
+    }
+  }
 }
 
 TEST(NanoarrowIpcTest, NanoarrowIpcSetSchema) {
@@ -1089,6 +1364,21 @@ TEST(NanoarrowIpcTest, NanoarrowIpcFooterDecodingErrors) {
             EINVAL)
       << error.message;
 
+  // the message must not read past the end of data, which isn't NUL-terminated
+  std::unique_ptr<char[]> unterminated(new char[10]);
+  memcpy(unterminated.get(), "\0\0\0\0blargh", 10);
+  EXPECT_EQ(ArrowIpcDecoderPeekFooter(decoder.get(), {{unterminated.get()}, 10}, &error),
+            EINVAL);
+  EXPECT_STREQ(error.message,
+               "Expected file to end with ARROW1 but got 62 6c 61 72 67 68");
+
+  // Non-printable bytes, including NUL and bytes above 0x7f, must remain readable.
+  memcpy(unterminated.get(), "\0\0\0\0\x00\x01\x7f\x80\xfe\xff", 10);
+  EXPECT_EQ(ArrowIpcDecoderPeekFooter(decoder.get(), {{unterminated.get()}, 10}, &error),
+            EINVAL);
+  EXPECT_STREQ(error.message,
+               "Expected file to end with ARROW1 but got 00 01 7f 80 fe ff");
+
   // negative size
   EXPECT_EQ(ArrowIpcDecoderPeekFooter(decoder.get(),
                                       {{"\xFF\xFF\xFF\xFF"
@@ -1113,6 +1403,71 @@ TEST(NanoarrowIpcTest, NanoarrowIpcFooterDecodingErrors) {
       ESPIPE)
       << error.message;
   EXPECT_EQ(decoder->header_size_bytes, 0xFFFF);
+}
+
+TEST(NanoarrowIpcTest, NanoarrowIpcFooterSizeOverflow) {
+  struct ArrowError error;
+
+  nanoarrow::ipc::UniqueDecoder decoder;
+  ArrowIpcDecoderInit(decoder.get());
+
+  // A footer size close to INT32_MAX must not overflow the size computation
+  struct ArrowBufferView data = {{"\0\0\0\0\0\0"
+                                  "\xFE\xFF\xFF\x7F"
+                                  "ARROW1"},
+                                 16};
+  EXPECT_EQ(ArrowIpcDecoderVerifyFooter(decoder.get(), data, &error), ESPIPE);
+  EXPECT_STREQ(error.message,
+               "Expected >= 2147483656 bytes of data but only 16 bytes are in the "
+               "buffer");
+  EXPECT_EQ(decoder->header_size_bytes, 0x7FFFFFFE);
+
+  // DecodeFooter must not read out of bounds either
+  EXPECT_EQ(ArrowIpcDecoderPeekFooter(decoder.get(), data, &error), NANOARROW_OK)
+      << error.message;
+  EXPECT_EQ(ArrowIpcDecoderDecodeFooter(decoder.get(), data, &error), ESPIPE);
+}
+
+TEST(NanoarrowIpcTest, NanoarrowIpcVerifyRootOffsetOverflow) {
+  struct ArrowError error;
+
+  nanoarrow::ipc::UniqueDecoder decoder;
+  ArrowIpcDecoderInit(decoder.get());
+
+  // A message whose flatbuffer root offset is 0xFFFFFFFC: where size_t is 32 bits,
+  // adding the size of the offset wraps to zero, which must not pass the bounds check
+  alignas(8) const uint8_t message[] = {0xFF, 0xFF, 0xFF, 0xFF, 8, 0, 0, 0,
+                                        0xFC, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0};
+  struct ArrowBufferView data;
+  data.data.as_uint8 = message;
+  data.size_bytes = sizeof(message);
+
+  EXPECT_EQ(ArrowIpcDecoderVerifyHeader(decoder.get(), data, &error), EINVAL);
+  EXPECT_STREQ(error.message,
+               "Message flatbuffer verification failed (15) table header out of range "
+               "or unaligned");
+}
+
+TEST(NanoarrowIpcTest, NanoarrowIpcFooterMissingSchema) {
+  struct ArrowError error;
+
+  nanoarrow::ipc::UniqueDecoder decoder;
+  ArrowIpcDecoderInit(decoder.get());
+
+  // A Footer flatbuffer with an empty table (no schema, no blocks), followed by
+  // the footer size (12) and the magic bytes
+  alignas(8) const uint8_t footer_bytes[] = {
+      8, 0, 0, 0, 4, 0, 4, 0, 4, 0, 0, 0, 12, 0, 0, 0, 'A', 'R', 'R', 'O', 'W', '1'};
+  struct ArrowBufferView data = {{footer_bytes}, sizeof(footer_bytes)};
+
+  EXPECT_EQ(ArrowIpcDecoderVerifyFooter(decoder.get(), data, &error), EINVAL);
+  EXPECT_STREQ(error.message, "Footer has no schema");
+
+  EXPECT_EQ(ArrowIpcDecoderPeekFooter(decoder.get(), data, &error), NANOARROW_OK)
+      << error.message;
+  error.message[0] = '\0';
+  EXPECT_EQ(ArrowIpcDecoderDecodeFooter(decoder.get(), data, &error), EINVAL);
+  EXPECT_STREQ(error.message, "Footer has no schema");
 }
 
 #if defined(NANOARROW_BUILD_TESTS_WITH_ARROW)
@@ -1369,9 +1724,28 @@ void AssertArrayViewIdentical(const struct ArrowArrayView* actual,
   for (int i = 0; i < 3; i++) {
     auto a_buf = actual->buffer_views[i];
     auto e_buf = expected->buffer_views[i];
+    // The encoder writes one zero offset for an empty array, whose view has a
+    // zero-length offsets buffer
+    if (expected->layout.buffer_type[i] == NANOARROW_BUFFER_TYPE_DATA_OFFSET &&
+        expected->length == 0 && e_buf.size_bytes == 0) {
+      ASSERT_EQ(a_buf.size_bytes, expected->layout.element_size_bits[i] / 8);
+      const uint8_t zeros[8] = {0};
+      ASSERT_EQ(memcmp(a_buf.data.data, zeros, a_buf.size_bytes), 0);
+      continue;
+    }
     ASSERT_EQ(a_buf.size_bytes, e_buf.size_bytes);
     if (a_buf.size_bytes != 0) {
       ASSERT_EQ(memcmp(a_buf.data.data, e_buf.data.data, a_buf.size_bytes), 0);
+    }
+  }
+
+  ASSERT_EQ(actual->n_variadic_buffers, expected->n_variadic_buffers);
+  for (int32_t i = 0; i < expected->n_variadic_buffers; i++) {
+    ASSERT_EQ(actual->variadic_buffer_sizes[i], expected->variadic_buffer_sizes[i]);
+    if (expected->variadic_buffer_sizes[i] != 0) {
+      ASSERT_EQ(memcmp(actual->variadic_buffers[i], expected->variadic_buffers[i],
+                       expected->variadic_buffer_sizes[i]),
+                0);
     }
   }
 
@@ -1379,6 +1753,307 @@ void AssertArrayViewIdentical(const struct ArrowArrayView* actual,
   for (int i = 0; i < actual->n_children; i++) {
     AssertArrayViewIdentical(actual->children[i], expected->children[i]);
   }
+}
+
+static void FinishEncapsulatedMessage(flatcc_builder_t* builder,
+                                      struct ArrowBuffer* out) {
+  // Encapsulate: continuation, little endian header size, header, padding to 8 bytes
+  size_t size = flatcc_builder_get_buffer_size(builder);
+  int64_t padded_size = _ArrowRoundUpToMultipleOf8(static_cast<int64_t>(size));
+  ASSERT_EQ(
+      ArrowBufferReserve(out, 2 * static_cast<int64_t>(sizeof(int32_t)) + padded_size),
+      NANOARROW_OK);
+  ASSERT_EQ(ArrowBufferAppendInt32(out, -1), NANOARROW_OK);
+#if defined(__BIG_ENDIAN__)
+  ASSERT_EQ(ArrowBufferAppendInt32(
+                out, static_cast<int32_t>(bswap32(static_cast<uint32_t>(padded_size)))),
+            NANOARROW_OK);
+#else
+  ASSERT_EQ(ArrowBufferAppendInt32(out, static_cast<int32_t>(padded_size)), NANOARROW_OK);
+#endif
+  ASSERT_NE(flatcc_builder_copy_buffer(builder, out->data + out->size_bytes, size),
+            nullptr);
+  out->size_bytes += size;
+  while (out->size_bytes % 8 != 0) {
+    out->data[out->size_bytes++] = 0;
+  }
+}
+
+// Builds an encapsulated Schema message whose Message.custom_metadata and
+// Schema.custom_metadata each contain a KeyValue with no key. Both `key` and `value`
+// are optional fields of KeyValue in the IPC format, so this passes flatbuffer
+// verification and must not crash the decoder. The nanoarrow encoder always writes
+// both, so this message has to be built with flatcc directly.
+static void MakeKeylessMetadataSchemaMessage(struct ArrowBuffer* out,
+                                             int64_t body_length = 0) {
+  flatcc_builder_t builder;
+  flatcc_builder_init(&builder);
+
+  ASSERT_EQ(ns(Message_start_as_root(&builder)), 0);
+  ASSERT_EQ(ns(Message_version_add(&builder, ns(MetadataVersion_V5))), 0);
+
+  ASSERT_EQ(ns(Message_header_Schema_start(&builder)), 0);
+  ASSERT_EQ(ns(Schema_endianness_add(&builder, ns(Endianness_Little))), 0);
+  ASSERT_EQ(ns(Schema_fields_start(&builder)), 0);
+  ASSERT_EQ(ns(Schema_fields_end(&builder)), 0);
+  ASSERT_EQ(ns(Schema_custom_metadata_start(&builder)), 0);
+  ASSERT_EQ(ns(Schema_custom_metadata_push_start(&builder)), 0);
+  ASSERT_EQ(ns(KeyValue_value_create_str(&builder, "schema_value")), 0);
+  ASSERT_NE(ns(Schema_custom_metadata_push_end(&builder)), nullptr);
+  ASSERT_EQ(ns(Schema_custom_metadata_end(&builder)), 0);
+  ASSERT_EQ(ns(Message_header_Schema_end(&builder)), 0);
+
+  ASSERT_EQ(ns(Message_custom_metadata_start(&builder)), 0);
+  ASSERT_EQ(ns(Message_custom_metadata_push_start(&builder)), 0);
+  ASSERT_EQ(ns(KeyValue_value_create_str(&builder, "message_value")), 0);
+  ASSERT_NE(ns(Message_custom_metadata_push_end(&builder)), nullptr);
+  ASSERT_EQ(ns(Message_custom_metadata_end(&builder)), 0);
+
+  ASSERT_EQ(ns(Message_bodyLength_add(&builder, body_length)), 0);
+  ASSERT_NE(ns(Message_end_as_root(&builder)), 0);
+
+  ASSERT_NO_FATAL_FAILURE(FinishEncapsulatedMessage(&builder, out));
+  flatcc_builder_clear(&builder);
+}
+
+static void MakeSchemaWithMissingFieldType(struct ArrowBuffer* out) {
+  flatcc_builder_t builder;
+  flatcc_builder_init(&builder);
+
+  ASSERT_EQ(ns(Message_start_as_root(&builder)), 0);
+  ASSERT_EQ(ns(Message_version_add(&builder, ns(MetadataVersion_V5))), 0);
+  ASSERT_EQ(ns(Message_header_Schema_start(&builder)), 0);
+  ASSERT_EQ(ns(Schema_endianness_add(&builder, ns(Endianness_Little))), 0);
+  ASSERT_EQ(ns(Schema_fields_start(&builder)), 0);
+  ASSERT_EQ(ns(Schema_fields_push_start(&builder)), 0);
+  ASSERT_EQ(ns(Field_type_add_type(&builder, ns(Type_Int))), 0);
+  ASSERT_NE(ns(Schema_fields_push_end(&builder)), nullptr);
+  ASSERT_EQ(ns(Schema_fields_end(&builder)), 0);
+  ASSERT_EQ(ns(Message_header_Schema_end(&builder)), 0);
+  ASSERT_NE(ns(Message_end_as_root(&builder)), 0);
+
+  ASSERT_NO_FATAL_FAILURE(FinishEncapsulatedMessage(&builder, out));
+  flatcc_builder_clear(&builder);
+}
+
+static void MakeMessageWithMissingHeader(struct ArrowBuffer* out) {
+  flatcc_builder_t builder;
+  flatcc_builder_init(&builder);
+
+  ASSERT_EQ(ns(Message_start_as_root(&builder)), 0);
+  ASSERT_EQ(ns(Message_version_add(&builder, ns(MetadataVersion_V5))), 0);
+  ASSERT_EQ(ns(Message_header_add_type(&builder, ns(MessageHeader_Schema))), 0);
+  ASSERT_NE(ns(Message_end_as_root(&builder)), 0);
+
+  ASSERT_NO_FATAL_FAILURE(FinishEncapsulatedMessage(&builder, out));
+  flatcc_builder_clear(&builder);
+}
+
+static void MakeDictionaryBatchWithoutData(struct ArrowBuffer* out) {
+  flatcc_builder_t builder;
+  flatcc_builder_init(&builder);
+
+  ASSERT_EQ(ns(Message_start_as_root(&builder)), 0);
+  ASSERT_EQ(ns(Message_version_add(&builder, ns(MetadataVersion_V5))), 0);
+  ASSERT_EQ(ns(Message_header_DictionaryBatch_start(&builder)), 0);
+  ASSERT_EQ(ns(DictionaryBatch_id_add(&builder, 0)), 0);
+  ASSERT_EQ(ns(Message_header_DictionaryBatch_end(&builder)), 0);
+  ASSERT_NE(ns(Message_end_as_root(&builder)), 0);
+
+  ASSERT_NO_FATAL_FAILURE(FinishEncapsulatedMessage(&builder, out));
+  flatcc_builder_clear(&builder);
+}
+
+TEST(NanoarrowIpcTest, NanoarrowIpcDecodeMissingOptionalTables) {
+  struct ArrowError error;
+  nanoarrow::ipc::UniqueDecoder decoder;
+  ASSERT_EQ(ArrowIpcDecoderInit(decoder.get()), NANOARROW_OK);
+
+  nanoarrow::UniqueBuffer missing_field_type;
+  ASSERT_NO_FATAL_FAILURE(MakeSchemaWithMissingFieldType(missing_field_type.get()));
+  struct ArrowBufferView data;
+  data.data.as_uint8 = missing_field_type->data;
+  data.size_bytes = missing_field_type->size_bytes;
+  ASSERT_EQ(ArrowIpcDecoderVerifyHeader(decoder.get(), data, &error), NANOARROW_OK)
+      << error.message;
+  ASSERT_EQ(ArrowIpcDecoderDecodeHeader(decoder.get(), data, &error), NANOARROW_OK)
+      << error.message;
+  nanoarrow::UniqueSchema schema;
+  EXPECT_EQ(ArrowIpcDecoderDecodeSchema(decoder.get(), schema.get(), &error), EINVAL);
+  EXPECT_STREQ(error.message, "Field type 'Int' has no value");
+
+  nanoarrow::UniqueBuffer missing_header;
+  ASSERT_NO_FATAL_FAILURE(MakeMessageWithMissingHeader(missing_header.get()));
+  data.data.as_uint8 = missing_header->data;
+  data.size_bytes = missing_header->size_bytes;
+  ASSERT_EQ(ArrowIpcDecoderVerifyHeader(decoder.get(), data, &error), NANOARROW_OK)
+      << error.message;
+  EXPECT_EQ(ArrowIpcDecoderDecodeHeader(decoder.get(), data, &error), EINVAL);
+  EXPECT_STREQ(error.message, "Message header 'Schema' has no value");
+
+  nanoarrow::UniqueBuffer missing_dictionary_data;
+  ASSERT_NO_FATAL_FAILURE(MakeDictionaryBatchWithoutData(missing_dictionary_data.get()));
+  data.data.as_uint8 = missing_dictionary_data->data;
+  data.size_bytes = missing_dictionary_data->size_bytes;
+  ASSERT_EQ(ArrowIpcDecoderVerifyHeader(decoder.get(), data, &error), NANOARROW_OK)
+      << error.message;
+  EXPECT_EQ(ArrowIpcDecoderDecodeHeader(decoder.get(), data, &error), EINVAL);
+  EXPECT_STREQ(error.message, "DictionaryBatch has no data");
+}
+
+static void MakeDictionaryBatchWithVectorCounts(int64_t n_nodes, int64_t n_buffers,
+                                                struct ArrowBuffer* out) {
+  flatcc_builder_t builder;
+  flatcc_builder_init(&builder);
+
+  ASSERT_EQ(ns(Message_start_as_root(&builder)), 0);
+  ASSERT_EQ(ns(Message_version_add(&builder, ns(MetadataVersion_V5))), 0);
+  ASSERT_EQ(ns(Message_header_DictionaryBatch_start(&builder)), 0);
+  ASSERT_EQ(ns(DictionaryBatch_data_start(&builder)), 0);
+  // Negative counts omit the optional vectors entirely.
+  if (n_nodes >= 0) {
+    std::vector<struct ns(FieldNode)> nodes(n_nodes);
+    ASSERT_EQ(ns(RecordBatch_nodes_create(&builder, nodes.data(), nodes.size())), 0);
+  }
+  if (n_buffers >= 0) {
+    std::vector<struct ns(Buffer)> buffers(n_buffers);
+    ASSERT_EQ(ns(RecordBatch_buffers_create(&builder, buffers.data(), buffers.size())),
+              0);
+  }
+  ASSERT_EQ(ns(DictionaryBatch_data_end(&builder)), 0);
+  ASSERT_EQ(ns(Message_header_DictionaryBatch_end(&builder)), 0);
+  ASSERT_NE(ns(Message_end_as_root(&builder)), 0);
+
+  ASSERT_NO_FATAL_FAILURE(FinishEncapsulatedMessage(&builder, out));
+  flatcc_builder_clear(&builder);
+}
+
+TEST(NanoarrowIpcTest, NanoarrowIpcDecodeDictionaryBatchInvalidVectorCounts) {
+  struct ArrowError error;
+  nanoarrow::ipc::UniqueDecoder decoder;
+  ASSERT_EQ(ArrowIpcDecoderInit(decoder.get()), NANOARROW_OK);
+  struct ArrowBufferView data;
+  data.data.as_uint8 = kDictionarySchema;
+  data.size_bytes = sizeof(kDictionarySchema);
+  ASSERT_EQ(ArrowIpcDecoderVerifyHeader(decoder.get(), data, &error), NANOARROW_OK);
+  ASSERT_EQ(ArrowIpcDecoderDecodeHeader(decoder.get(), data, &error), NANOARROW_OK);
+
+  nanoarrow::UniqueSchema schema;
+  nanoarrow::ipc::UniqueDictionaryEncodings encodings;
+  ASSERT_EQ(ArrowIpcDecoderDecodeSchemaWithDictionaries(decoder.get(), schema.get(),
+                                                        encodings.get(), &error),
+            NANOARROW_OK);
+  nanoarrow::ipc::UniqueDictionaries dictionaries;
+  ASSERT_EQ(ArrowIpcDictionariesInit(dictionaries.get(), encodings.get(), &error),
+            NANOARROW_OK);
+  ASSERT_EQ(ArrowIpcDecoderSetEndianness(decoder.get(), NANOARROW_IPC_ENDIANNESS_LITTLE),
+            NANOARROW_OK);
+
+  const int64_t counts[][2] = {{-1, 3}, {0, 3}, {2, 3}, {1, -1},
+                               {1, 0},  {1, 1}, {1, 2}, {1, 4}};
+  for (const auto& count : counts) {
+    SCOPED_TRACE(::testing::Message()
+                 << "nodes=" << count[0] << ", buffers=" << count[1]);
+    nanoarrow::UniqueBuffer message;
+    ASSERT_NO_FATAL_FAILURE(
+        MakeDictionaryBatchWithVectorCounts(count[0], count[1], message.get()));
+    data.data.as_uint8 = message->data;
+    data.size_bytes = message->size_bytes;
+    ASSERT_EQ(ArrowIpcDecoderVerifyHeader(decoder.get(), data, &error), NANOARROW_OK)
+        << error.message;
+    ASSERT_EQ(ArrowIpcDecoderDecodeHeader(decoder.get(), data, &error), NANOARROW_OK)
+        << error.message;
+
+    struct ArrowBufferView body = {};
+    std::string expected;
+    if (count[0] != 1) {
+      expected = "Expected 1 field nodes in message but found " +
+                 std::to_string(count[0] < 0 ? 0 : count[0]);
+    } else {
+      expected = "Expected 3 buffers in message but found " +
+                 std::to_string(count[1] < 0 ? 0 : count[1]);
+    }
+    EXPECT_EQ(ArrowIpcDecoderDecodeDictionary(decoder.get(), body,
+                                              NANOARROW_VALIDATION_LEVEL_FULL,
+                                              dictionaries.get(), &error),
+              EINVAL);
+    EXPECT_STREQ(error.message, expected.c_str());
+
+    nanoarrow::UniqueBuffer shared_body;
+    EXPECT_EQ(ArrowIpcDecoderDecodeDictionaryFromShared(decoder.get(), shared_body.get(),
+                                                        NANOARROW_VALIDATION_LEVEL_FULL,
+                                                        dictionaries.get(), &error),
+              EINVAL);
+    EXPECT_STREQ(error.message, expected.c_str());
+  }
+
+  // A rejected dictionary batch must not prevent decoding the next valid batch.
+  data.data.as_uint8 = kDictionaryBatch;
+  data.size_bytes = sizeof(kDictionaryBatch);
+  ASSERT_EQ(ArrowIpcDecoderVerifyHeader(decoder.get(), data, &error), NANOARROW_OK);
+  ASSERT_EQ(ArrowIpcDecoderDecodeHeader(decoder.get(), data, &error), NANOARROW_OK);
+  struct ArrowBufferView body;
+  body.data.as_uint8 = data.data.as_uint8 + decoder->header_size_bytes;
+  body.size_bytes = decoder->body_size_bytes;
+  ASSERT_EQ(ArrowIpcDecoderDecodeDictionary(decoder.get(), body,
+                                            NANOARROW_VALIDATION_LEVEL_FULL,
+                                            dictionaries.get(), &error),
+            NANOARROW_OK)
+      << error.message;
+}
+
+TEST(NanoarrowIpcTest, RejectNegativeMessageBodyLength) {
+  nanoarrow::UniqueBuffer message;
+  ASSERT_NO_FATAL_FAILURE(MakeKeylessMetadataSchemaMessage(message.get(), -1));
+  struct ArrowBufferView data;
+  data.data.as_uint8 = message->data;
+  data.size_bytes = message->size_bytes;
+
+  struct ArrowError error;
+  nanoarrow::ipc::UniqueDecoder decoder;
+  ASSERT_EQ(ArrowIpcDecoderInit(decoder.get()), NANOARROW_OK);
+  EXPECT_EQ(ArrowIpcDecoderVerifyHeader(decoder.get(), data, &error), EINVAL);
+  EXPECT_STREQ(error.message, "Expected nonnegative message body length but found -1");
+  ArrowErrorInit(&error);
+  EXPECT_EQ(ArrowIpcDecoderDecodeHeader(decoder.get(), data, &error), EINVAL);
+  EXPECT_STREQ(error.message, "Expected nonnegative message body length but found -1");
+}
+
+TEST(NanoarrowIpcTest, NanoarrowIpcDecodeMetadataWithoutKey) {
+  nanoarrow::UniqueBuffer message;
+  ASSERT_NO_FATAL_FAILURE(MakeKeylessMetadataSchemaMessage(message.get()));
+
+  struct ArrowBufferView data;
+  data.data.as_uint8 = message->data;
+  data.size_bytes = message->size_bytes;
+
+  struct ArrowError error;
+  nanoarrow::ipc::UniqueDecoder decoder;
+  ASSERT_EQ(ArrowIpcDecoderInit(decoder.get()), NANOARROW_OK);
+  ASSERT_EQ(ArrowIpcDecoderVerifyHeader(decoder.get(), data, &error), NANOARROW_OK)
+      << error.message;
+  ASSERT_EQ(ArrowIpcDecoderDecodeHeader(decoder.get(), data, &error), NANOARROW_OK)
+      << error.message;
+
+  // A missing key is decoded as an empty key
+  nanoarrow::UniqueBuffer message_metadata;
+  ASSERT_EQ(
+      ArrowIpcDecoderGetMessageMetadata(decoder.get(), message_metadata.get(), &error),
+      NANOARROW_OK)
+      << error.message;
+  const char* packed = reinterpret_cast<const char*>(message_metadata->data);
+  EXPECT_EQ(ArrowSchemaMetadataToString(packed), "=message_value");
+
+  struct ArrowStringView value = ArrowCharView(nullptr);
+  ASSERT_EQ(ArrowMetadataGetValue(packed, ArrowCharView(""), &value), NANOARROW_OK);
+  EXPECT_EQ(std::string(value.data, value.size_bytes), "message_value");
+
+  // ...including the metadata of the schema the message contains
+  nanoarrow::UniqueSchema schema;
+  ASSERT_EQ(ArrowIpcDecoderDecodeSchema(decoder.get(), schema.get(), &error),
+            NANOARROW_OK)
+      << error.message;
+  EXPECT_EQ(ArrowSchemaMetadataToString(schema->metadata), "=schema_value");
 }
 
 #if defined(NANOARROW_BUILD_TESTS_WITH_ARROW)
@@ -1524,6 +2199,15 @@ INSTANTIATE_TEST_SUITE_P(
         arrow::dense_union({arrow::field("col1", arrow::int32()),
                             arrow::field("col2", arrow::utf8())},
                            {126, 127}),
+        // Run-end encoded
+        arrow::run_end_encoded(arrow::int16(), arrow::utf8()),
+        arrow::run_end_encoded(arrow::int32(), arrow::int64()),
+        arrow::run_end_encoded(arrow::int64(), arrow::float64()),
+        // Binary view and string view
+        arrow::binary_view(), arrow::utf8_view(),
+        arrow::struct_({arrow::field("col1", arrow::utf8_view()),
+                        arrow::field("col2", arrow::int32()),
+                        arrow::field("col3", arrow::binary_view())}),
 
         // Type with nested metadata
         arrow::list(arrow::field("some_custom_name", arrow::int32(),
@@ -1539,6 +2223,8 @@ INSTANTIATE_TEST_SUITE_P(
         arrow::dictionary(arrow::uint64(), arrow::utf8()),
         // Ordered dictionary encoding
         arrow::dictionary(arrow::int32(), arrow::utf8(), true),
+        // Dictionary-encoded string view
+        arrow::dictionary(arrow::int32(), arrow::utf8_view()),
         // Extension type
         arrow::extension::uuid(),
         // Extension type with dictionary as the storage type
@@ -1706,6 +2392,140 @@ INSTANTIATE_TEST_SUITE_P(
         //     arrow::KeyValueMetadata::Make({"key1", "key2"}, {"value1", "value2"}))})
         ));
 
+// Advance data past the message whose header was just decoded
+static void AdvancePastMessage(struct ArrowIpcDecoder* decoder,
+                               struct ArrowBufferView* data) {
+  int64_t message_size_bytes = _ArrowRoundUpToMultipleOf8(decoder->header_size_bytes) +
+                               _ArrowRoundUpToMultipleOf8(decoder->body_size_bytes);
+  ASSERT_LE(message_size_bytes, data->size_bytes);
+  data->data.as_uint8 += message_size_bytes;
+  data->size_bytes -= message_size_bytes;
+}
+
+TEST(NanoarrowIpcTest, NanoarrowIpcMessageMetadataArrowInterop) {
+  auto arrow_schema = arrow::schema({arrow::field("some_name", arrow::int32())});
+  auto custom_metadata =
+      arrow::KeyValueMetadata::Make({"key1", "key2"}, {"value1", "value2"});
+
+  auto maybe_batch = arrow::RecordBatch::MakeEmpty(arrow_schema);
+  ASSERT_TRUE(maybe_batch.ok()) << maybe_batch.status();
+  auto batch = maybe_batch.ValueUnsafe();
+
+  struct ArrowError error;
+  nanoarrow::UniqueSchema schema;
+  nanoarrow::UniqueArray array;
+  nanoarrow::UniqueArrayView array_view;
+  ASSERT_TRUE(arrow::ExportSchema(*arrow_schema, schema.get()).ok());
+  ASSERT_TRUE(arrow::ExportRecordBatch(*batch, array.get()).ok());
+  ASSERT_EQ(ArrowArrayViewInitFromSchema(array_view.get(), schema.get(), &error),
+            NANOARROW_OK)
+      << error.message;
+  ASSERT_EQ(ArrowArrayViewSetArray(array_view.get(), array.get(), &error), NANOARROW_OK)
+      << error.message;
+
+  // What nanoarrow writes, Arrow C++ can read
+  nanoarrow::UniqueBuffer metadata;
+  ASSERT_EQ(ArrowMetadataBuilderInit(metadata.get(), nullptr), NANOARROW_OK);
+  for (int64_t i = 0; i < custom_metadata->size(); i++) {
+    ASSERT_EQ(ArrowMetadataBuilderAppend(
+                  metadata.get(), ArrowCharView(custom_metadata->key(i).c_str()),
+                  ArrowCharView(custom_metadata->value(i).c_str())),
+              NANOARROW_OK);
+  }
+
+  nanoarrow::ipc::UniqueEncoder encoder;
+  ASSERT_EQ(ArrowIpcEncoderInit(encoder.get()), NANOARROW_OK);
+  ASSERT_EQ(ArrowIpcEncoderSetMessageMetadata(encoder.get(), metadata.get(), &error),
+            NANOARROW_OK)
+      << error.message;
+
+  nanoarrow::UniqueBuffer nanoarrow_message;
+  ASSERT_EQ(ArrowIpcEncoderEncodeSimpleRecordBatch(encoder.get(), array_view.get(),
+                                                   nanoarrow_message.get(), &error),
+            NANOARROW_OK)
+      << error.message;
+  {
+    // Prepend the encapsulated header to the body written above
+    nanoarrow::UniqueBuffer body;
+    ArrowBufferMove(nanoarrow_message.get(), body.get());
+    ASSERT_EQ(ArrowIpcEncoderFinalizeBuffer(encoder.get(), /*encapsulate=*/true,
+                                            nanoarrow_message.get()),
+              NANOARROW_OK);
+    ASSERT_EQ(
+        ArrowBufferAppendBufferView(nanoarrow_message.get(),
+                                    ArrowBufferView{{body->data}, body->size_bytes}),
+        NANOARROW_OK);
+  }
+
+  arrow::io::BufferReader message_reader(
+      arrow::Buffer::Wrap(nanoarrow_message->data, nanoarrow_message->size_bytes));
+  auto maybe_message = arrow::ipc::ReadMessage(&message_reader);
+  ASSERT_TRUE(maybe_message.ok()) << maybe_message.status();
+  ASSERT_NE(maybe_message.ValueUnsafe()->custom_metadata(), nullptr);
+  EXPECT_TRUE(maybe_message.ValueUnsafe()->custom_metadata()->Equals(*custom_metadata));
+
+  // What Arrow C++ writes, nanoarrow can read
+  auto maybe_out = arrow::io::BufferOutputStream::Create();
+  ASSERT_TRUE(maybe_out.ok()) << maybe_out.status();
+  auto out = maybe_out.ValueUnsafe();
+
+  auto maybe_writer = arrow::ipc::MakeStreamWriter(out, arrow_schema);
+  ASSERT_TRUE(maybe_writer.ok()) << maybe_writer.status();
+  auto writer = maybe_writer.ValueUnsafe();
+  ASSERT_TRUE(writer->WriteRecordBatch(*batch, custom_metadata).ok());
+  ASSERT_TRUE(writer->Close().ok());
+
+  auto maybe_stream = out->Finish();
+  ASSERT_TRUE(maybe_stream.ok()) << maybe_stream.status();
+  auto stream = maybe_stream.ValueUnsafe();
+
+  struct ArrowBufferView data;
+  data.data.data = stream->data();
+  data.size_bytes = stream->size();
+
+  nanoarrow::ipc::UniqueDecoder decoder;
+  ASSERT_EQ(ArrowIpcDecoderInit(decoder.get()), NANOARROW_OK);
+
+  // The Schema message has no metadata of its own
+  ASSERT_EQ(ArrowIpcDecoderVerifyHeader(decoder.get(), data, &error), NANOARROW_OK)
+      << error.message;
+  ASSERT_EQ(ArrowIpcDecoderDecodeHeader(decoder.get(), data, &error), NANOARROW_OK)
+      << error.message;
+  ASSERT_EQ(decoder->message_type, NANOARROW_IPC_MESSAGE_TYPE_SCHEMA);
+  nanoarrow::UniqueBuffer schema_message_metadata;
+  ASSERT_EQ(ArrowIpcDecoderGetMessageMetadata(decoder.get(),
+                                              schema_message_metadata.get(), &error),
+            NANOARROW_OK)
+      << error.message;
+  EXPECT_EQ(schema_message_metadata->size_bytes, 0);
+  ASSERT_EQ(ArrowIpcDecoderSetSchema(decoder.get(), schema.get(), &error), NANOARROW_OK)
+      << error.message;
+
+  // ...but the RecordBatch message does
+  ASSERT_NO_FATAL_FAILURE(AdvancePastMessage(decoder.get(), &data));
+  ASSERT_EQ(ArrowIpcDecoderVerifyHeader(decoder.get(), data, &error), NANOARROW_OK)
+      << error.message;
+  ASSERT_EQ(ArrowIpcDecoderDecodeHeader(decoder.get(), data, &error), NANOARROW_OK)
+      << error.message;
+  ASSERT_EQ(decoder->message_type, NANOARROW_IPC_MESSAGE_TYPE_RECORD_BATCH);
+
+  nanoarrow::UniqueBuffer batch_message_metadata;
+  ASSERT_EQ(ArrowIpcDecoderGetMessageMetadata(decoder.get(), batch_message_metadata.get(),
+                                              &error),
+            NANOARROW_OK)
+      << error.message;
+  const char* packed = reinterpret_cast<const char*>(batch_message_metadata->data);
+  EXPECT_EQ(ArrowSchemaMetadataToString(packed), "key1=value1, key2=value2");
+
+  for (int64_t i = 0; i < custom_metadata->size(); i++) {
+    struct ArrowStringView value = ArrowCharView(nullptr);
+    ASSERT_EQ(ArrowMetadataGetValue(
+                  packed, ArrowCharView(custom_metadata->key(i).c_str()), &value),
+              NANOARROW_OK);
+    EXPECT_EQ(std::string(value.data, value.size_bytes), custom_metadata->value(i));
+  }
+}
+
 class ArrowTypeIdParameterizedTestFixture
     : public ::testing::TestWithParam<enum ArrowType> {
  protected:
@@ -1867,4 +2687,737 @@ INSTANTIATE_TEST_SUITE_P(NanoarrowIpcTest, ArrowTypeIdParameterizedTestFixture,
                                            NANOARROW_TYPE_DECIMAL128,
                                            NANOARROW_TYPE_DECIMAL256,
                                            NANOARROW_TYPE_INTERVAL_MONTH_DAY_NANO));
+
+class DeltaDictionaryTypeTest : public ::testing::TestWithParam<enum ArrowType> {};
+
+static std::shared_ptr<arrow::Array> FinishDeltaBuilder(arrow::ArrayBuilder* builder) {
+  std::shared_ptr<arrow::Array> out;
+  EXPECT_TRUE(builder->Finish(&out).ok());
+  return out;
+}
+
+static std::shared_ptr<arrow::Array> MakeDeltaDictionaryValues(enum ArrowType type) {
+  switch (type) {
+    case NANOARROW_TYPE_BOOL: {
+      arrow::BooleanBuilder builder;
+      EXPECT_TRUE(builder.Append(true).ok());
+      EXPECT_TRUE(builder.Append(false).ok());
+      EXPECT_TRUE(builder.Append(true).ok());
+      EXPECT_TRUE(builder.Append(false).ok());
+      return FinishDeltaBuilder(&builder);
+    }
+    case NANOARROW_TYPE_INT64: {
+      arrow::Int64Builder builder;
+      EXPECT_TRUE(builder.Append(1).ok());
+      EXPECT_TRUE(builder.AppendNull().ok());
+      EXPECT_TRUE(builder.Append(3).ok());
+      EXPECT_TRUE(builder.Append(4).ok());
+      return FinishDeltaBuilder(&builder);
+    }
+    case NANOARROW_TYPE_UINT64: {
+      arrow::UInt64Builder builder;
+      EXPECT_TRUE(builder.Append(1).ok());
+      EXPECT_TRUE(builder.Append(2).ok());
+      EXPECT_TRUE(builder.Append(3).ok());
+      EXPECT_TRUE(builder.Append(4).ok());
+      return FinishDeltaBuilder(&builder);
+    }
+    case NANOARROW_TYPE_DOUBLE: {
+      arrow::DoubleBuilder builder;
+      EXPECT_TRUE(builder.Append(1.5).ok());
+      EXPECT_TRUE(builder.Append(-2.25).ok());
+      EXPECT_TRUE(builder.Append(3.5).ok());
+      EXPECT_TRUE(builder.Append(4.75).ok());
+      return FinishDeltaBuilder(&builder);
+    }
+    case NANOARROW_TYPE_STRING: {
+      arrow::StringBuilder builder;
+      EXPECT_TRUE(builder.Append("one", 3).ok());
+      EXPECT_TRUE(builder.Append("two", 3).ok());
+      EXPECT_TRUE(builder.Append("three", 5).ok());
+      EXPECT_TRUE(builder.Append("four", 4).ok());
+      return FinishDeltaBuilder(&builder);
+    }
+    case NANOARROW_TYPE_BINARY: {
+      arrow::BinaryBuilder builder;
+      EXPECT_TRUE(builder.Append("one", 3).ok());
+      EXPECT_TRUE(builder.Append("two", 3).ok());
+      EXPECT_TRUE(builder.Append("three", 5).ok());
+      EXPECT_TRUE(builder.Append("four", 4).ok());
+      return FinishDeltaBuilder(&builder);
+    }
+    case NANOARROW_TYPE_DECIMAL128: {
+      arrow::Decimal128Builder builder(arrow::decimal128(10, 2));
+      EXPECT_TRUE(builder.Append(arrow::Decimal128(125)).ok());
+      EXPECT_TRUE(builder.Append(arrow::Decimal128(-250)).ok());
+      EXPECT_TRUE(builder.Append(arrow::Decimal128(375)).ok());
+      EXPECT_TRUE(builder.Append(arrow::Decimal128(400)).ok());
+      return FinishDeltaBuilder(&builder);
+    }
+    case NANOARROW_TYPE_LIST: {
+      auto value_builder = std::make_shared<arrow::Int32Builder>();
+      arrow::ListBuilder builder(arrow::default_memory_pool(), value_builder);
+      EXPECT_TRUE(builder.Append().ok());
+      EXPECT_TRUE(value_builder->Append(1).ok());
+      EXPECT_TRUE(value_builder->Append(2).ok());
+      EXPECT_TRUE(builder.Append().ok());
+      EXPECT_TRUE(builder.Append().ok());
+      EXPECT_TRUE(value_builder->Append(3).ok());
+      EXPECT_TRUE(value_builder->AppendNull().ok());
+      EXPECT_TRUE(builder.Append().ok());
+      EXPECT_TRUE(value_builder->Append(4).ok());
+      EXPECT_TRUE(value_builder->Append(5).ok());
+      return FinishDeltaBuilder(&builder);
+    }
+    case NANOARROW_TYPE_STRUCT: {
+      auto int_builder = std::make_shared<arrow::Int32Builder>();
+      auto string_builder = std::make_shared<arrow::StringBuilder>();
+      auto type = arrow::struct_(
+          {arrow::field("i", arrow::int32()), arrow::field("s", arrow::utf8())});
+      arrow::StructBuilder builder(type, arrow::default_memory_pool(),
+                                   {int_builder, string_builder});
+      for (int32_t i = 1; i <= 4; i++) {
+        EXPECT_TRUE(builder.Append().ok());
+        EXPECT_TRUE(int_builder->Append(i).ok());
+        if (i == 3) {
+          EXPECT_TRUE(string_builder->AppendNull().ok());
+        } else {
+          EXPECT_TRUE(string_builder->Append(std::to_string(i)).ok());
+        }
+      }
+      return FinishDeltaBuilder(&builder);
+    }
+    case NANOARROW_TYPE_FIXED_SIZE_LIST: {
+      auto value_builder = std::make_shared<arrow::Int16Builder>();
+      arrow::FixedSizeListBuilder builder(arrow::default_memory_pool(), value_builder, 2);
+      for (int16_t value = 1; value <= 7; value += 2) {
+        EXPECT_TRUE(builder.Append().ok());
+        EXPECT_TRUE(value_builder->Append(value).ok());
+        EXPECT_TRUE(value_builder->Append(value + 1).ok());
+      }
+      return FinishDeltaBuilder(&builder);
+    }
+    default:
+      break;
+  }
+
+  ADD_FAILURE() << "Unexpected type " << ArrowTypeString(type);
+  return nullptr;
+}
+
+static std::shared_ptr<arrow::Array> MakeDeltaDictionaryIndices(bool extended) {
+  arrow::Int32Builder builder;
+  if (extended) {
+    EXPECT_TRUE(builder.Append(2).ok());
+    EXPECT_TRUE(builder.Append(3).ok());
+    EXPECT_TRUE(builder.Append(1).ok());
+    EXPECT_TRUE(builder.AppendNull().ok());
+  } else {
+    EXPECT_TRUE(builder.Append(0).ok());
+    EXPECT_TRUE(builder.Append(1).ok());
+    EXPECT_TRUE(builder.AppendNull().ok());
+    EXPECT_TRUE(builder.Append(0).ok());
+  }
+  return FinishDeltaBuilder(&builder);
+}
+
+static void AssertReadsArrowCppDeltaStream(
+    const std::shared_ptr<arrow::Array>& dictionary_array1,
+    const std::shared_ptr<arrow::Array>& dictionary_array2) {
+  auto schema = arrow::schema({arrow::field("dictionary", dictionary_array1->type())});
+  auto expected1 = arrow::RecordBatch::Make(schema, 4, {dictionary_array1});
+  auto expected2 = arrow::RecordBatch::Make(schema, 4, {dictionary_array2});
+
+  auto maybe_sink = arrow::io::BufferOutputStream::Create();
+  ASSERT_TRUE(maybe_sink.ok()) << maybe_sink.status();
+  auto sink = maybe_sink.ValueUnsafe();
+  auto options = arrow::ipc::IpcWriteOptions::Defaults();
+  options.emit_dictionary_deltas = true;
+  auto maybe_writer = arrow::ipc::MakeStreamWriter(sink, schema, options);
+  ASSERT_TRUE(maybe_writer.ok()) << maybe_writer.status();
+  auto writer = maybe_writer.ValueUnsafe();
+  ASSERT_TRUE(writer->WriteRecordBatch(*expected1).ok());
+  ASSERT_TRUE(writer->WriteRecordBatch(*expected2).ok());
+  ASSERT_TRUE(writer->Close().ok());
+  auto maybe_buffer = sink->Finish();
+  ASSERT_TRUE(maybe_buffer.ok()) << maybe_buffer.status();
+  auto buffer = maybe_buffer.ValueUnsafe();
+
+  nanoarrow::UniqueBuffer ipc_buffer;
+  ASSERT_EQ(ArrowBufferAppend(ipc_buffer.get(), buffer->data(), buffer->size()),
+            NANOARROW_OK);
+  struct ArrowIpcInputStream input;
+  ASSERT_EQ(ArrowIpcInputStreamInitBuffer(&input, ipc_buffer.get()), NANOARROW_OK);
+  nanoarrow::UniqueArrayStream reader;
+  ASSERT_EQ(ArrowIpcArrayStreamReaderInit(reader.get(), &input, nullptr), NANOARROW_OK);
+
+  struct ArrowError error;
+  nanoarrow::UniqueSchema roundtrip_schema;
+  ASSERT_EQ(ArrowArrayStreamGetSchema(reader.get(), roundtrip_schema.get(), &error),
+            NANOARROW_OK)
+      << error.message;
+  auto maybe_arrow_schema = arrow::ImportSchema(roundtrip_schema.get());
+  ASSERT_TRUE(maybe_arrow_schema.ok()) << maybe_arrow_schema.status();
+  auto arrow_schema = maybe_arrow_schema.ValueUnsafe();
+
+  nanoarrow::UniqueArray roundtrip1;
+  nanoarrow::UniqueArray roundtrip2;
+  ASSERT_EQ(ArrowArrayStreamGetNext(reader.get(), roundtrip1.get(), &error), NANOARROW_OK)
+      << error.message;
+  ASSERT_EQ(ArrowArrayStreamGetNext(reader.get(), roundtrip2.get(), &error), NANOARROW_OK)
+      << error.message;
+  auto maybe_roundtrip1 = arrow::ImportRecordBatch(roundtrip1.get(), arrow_schema);
+  auto maybe_roundtrip2 = arrow::ImportRecordBatch(roundtrip2.get(), arrow_schema);
+  ASSERT_TRUE(maybe_roundtrip1.ok()) << maybe_roundtrip1.status();
+  ASSERT_TRUE(maybe_roundtrip2.ok()) << maybe_roundtrip2.status();
+  EXPECT_TRUE(maybe_roundtrip1.ValueUnsafe()->Equals(*expected1));
+  EXPECT_TRUE(maybe_roundtrip2.ValueUnsafe()->Equals(*expected2));
+}
+
+TEST_P(DeltaDictionaryTypeTest, ReadsArrowCppDeltaStream) {
+  auto values2 = MakeDeltaDictionaryValues(GetParam());
+  ASSERT_NE(values2, nullptr);
+  auto values1 = values2->Slice(0, 2);
+  auto dictionary_type = arrow::dictionary(arrow::int32(), values2->type());
+  auto maybe_array1 = arrow::DictionaryArray::FromArrays(
+      dictionary_type, MakeDeltaDictionaryIndices(false), values1);
+  auto maybe_array2 = arrow::DictionaryArray::FromArrays(
+      dictionary_type, MakeDeltaDictionaryIndices(true), values2);
+  ASSERT_TRUE(maybe_array1.ok()) << maybe_array1.status();
+  ASSERT_TRUE(maybe_array2.ok()) << maybe_array2.status();
+  AssertReadsArrowCppDeltaStream(maybe_array1.ValueUnsafe(), maybe_array2.ValueUnsafe());
+}
+
+INSTANTIATE_TEST_SUITE_P(NanoarrowIpcDecoder, DeltaDictionaryTypeTest,
+                         ::testing::Values(NANOARROW_TYPE_BOOL, NANOARROW_TYPE_INT64,
+                                           NANOARROW_TYPE_UINT64, NANOARROW_TYPE_DOUBLE,
+                                           NANOARROW_TYPE_STRING, NANOARROW_TYPE_BINARY,
+                                           NANOARROW_TYPE_DECIMAL128, NANOARROW_TYPE_LIST,
+                                           NANOARROW_TYPE_STRUCT,
+                                           NANOARROW_TYPE_FIXED_SIZE_LIST));
+#endif
+
+TEST(NanoarrowIpcTest, NanoarrowIpcDecodeEmptyArrayOffsets) {
+  // An empty array whose offsets buffer holds no bytes must still be decoded with a
+  // readable zero offset, whether or not the decoded array shares the message body
+  struct ArrowError error;
+
+  nanoarrow::UniqueSchema schema;
+  ArrowSchemaInit(schema.get());
+  ASSERT_EQ(ArrowSchemaSetTypeStruct(schema.get(), 2), NANOARROW_OK);
+  ASSERT_EQ(ArrowSchemaSetType(schema->children[0], NANOARROW_TYPE_LIST), NANOARROW_OK);
+  ASSERT_EQ(ArrowSchemaSetType(schema->children[0]->children[0], NANOARROW_TYPE_STRING),
+            NANOARROW_OK);
+  ASSERT_EQ(ArrowSchemaSetType(schema->children[1], NANOARROW_TYPE_INT32), NANOARROW_OK);
+
+  nanoarrow::ipc::UniqueDecoder decoder;
+  ASSERT_EQ(ArrowIpcDecoderInit(decoder.get()), NANOARROW_OK);
+  ASSERT_EQ(ArrowIpcDecoderSetSchema(decoder.get(), schema.get(), &error), NANOARROW_OK)
+      << error.message;
+
+  struct ArrowBufferView data;
+  data.data.as_uint8 = kEmptyChildRecordBatch;
+  data.size_bytes = sizeof(kEmptyChildRecordBatch);
+  ASSERT_EQ(ArrowIpcDecoderDecodeHeader(decoder.get(), data, &error), NANOARROW_OK)
+      << error.message;
+  struct ArrowBufferView body;
+  body.data.as_uint8 = kEmptyChildRecordBatch + decoder->header_size_bytes;
+  body.size_bytes = decoder->body_size_bytes;
+
+  for (bool shared : {false, true}) {
+    SCOPED_TRACE(shared ? "shared body" : "borrowed body");
+    nanoarrow::UniqueArray array;
+    if (shared) {
+      nanoarrow::UniqueBuffer body_copy;
+      ASSERT_EQ(ArrowBufferAppend(body_copy.get(), body.data.data, body.size_bytes),
+                NANOARROW_OK);
+      nanoarrow::UniqueBuffer shared_body;
+      ASSERT_EQ(ArrowSharedBufferInit(shared_body.get(), body_copy.get()), NANOARROW_OK);
+      ASSERT_EQ(ArrowIpcDecoderDecodeArrayFromShared(
+                    decoder.get(), shared_body.get(), -1, array.get(),
+                    NANOARROW_VALIDATION_LEVEL_FULL, &error),
+                NANOARROW_OK)
+          << error.message;
+    } else {
+      ASSERT_EQ(ArrowIpcDecoderDecodeArray(decoder.get(), body, -1, array.get(),
+                                           NANOARROW_VALIDATION_LEVEL_FULL, &error),
+                NANOARROW_OK)
+          << error.message;
+    }
+
+    ASSERT_EQ(array->length, 1);
+    struct ArrowArray* strings = array->children[0]->children[0];
+    ASSERT_EQ(strings->length, 0);
+    EXPECT_EQ(ArrowArrayBuffer(strings, 1)->size_bytes, 4);
+    int32_t first_offset = -1;
+    memcpy(&first_offset, strings->buffers[1], sizeof(first_offset));
+    EXPECT_EQ(first_offset, 0);
+  }
+}
+
+// A value for the binary view and string view arrays in the tests below. Most are
+// longer than the 12 bytes that a view holds inline, so they are stored in variadic
+// buffers, and some are empty or inlined.
+static std::string ViewTestValue(int64_t i, int64_t max_size) {
+  std::string value(static_cast<size_t>((i * 37) % max_size), ' ');
+  for (size_t j = 0; j < value.size(); j++) {
+    value[j] = static_cast<char>('a' + (i + static_cast<int64_t>(j)) % 26);
+  }
+  return value;
+}
+
+// A struct<bv: binary_view, l: list<string_view>, i: int32, sv: string_view> array with
+// nulls in the binary view and string view columns. Values of up to 400 bytes give
+// those arrays several variadic buffers (nanoarrow starts a new one every 32 KB).
+static void MakeViewStructArray(struct ArrowSchema* schema, struct ArrowArray* array,
+                                int64_t length) {
+  ArrowSchemaInit(schema);
+  ASSERT_EQ(ArrowSchemaSetTypeStruct(schema, 4), NANOARROW_OK);
+  ASSERT_EQ(ArrowSchemaSetType(schema->children[0], NANOARROW_TYPE_BINARY_VIEW),
+            NANOARROW_OK);
+  ASSERT_EQ(ArrowSchemaSetName(schema->children[0], "bv"), NANOARROW_OK);
+  ASSERT_EQ(ArrowSchemaSetType(schema->children[1], NANOARROW_TYPE_LIST), NANOARROW_OK);
+  ASSERT_EQ(ArrowSchemaSetName(schema->children[1], "l"), NANOARROW_OK);
+  ASSERT_EQ(
+      ArrowSchemaSetType(schema->children[1]->children[0], NANOARROW_TYPE_STRING_VIEW),
+      NANOARROW_OK);
+  ASSERT_EQ(ArrowSchemaSetType(schema->children[2], NANOARROW_TYPE_INT32), NANOARROW_OK);
+  ASSERT_EQ(ArrowSchemaSetName(schema->children[2], "i"), NANOARROW_OK);
+  ASSERT_EQ(ArrowSchemaSetType(schema->children[3], NANOARROW_TYPE_STRING_VIEW),
+            NANOARROW_OK);
+  ASSERT_EQ(ArrowSchemaSetName(schema->children[3], "sv"), NANOARROW_OK);
+
+  ASSERT_EQ(ArrowArrayInitFromSchema(array, schema, nullptr), NANOARROW_OK);
+  ASSERT_EQ(ArrowArrayStartAppending(array), NANOARROW_OK);
+  for (int64_t i = 0; i < length; i++) {
+    if (i % 7 == 3) {
+      ASSERT_EQ(ArrowArrayAppendNull(array->children[0], 1), NANOARROW_OK);
+      ASSERT_EQ(ArrowArrayAppendNull(array->children[3], 1), NANOARROW_OK);
+    } else {
+      std::string bv = ViewTestValue(i, 400);
+      std::string sv = ViewTestValue(i + 1, 400);
+      ASSERT_EQ(ArrowArrayAppendString(array->children[0], ArrowCharView(bv.c_str())),
+                NANOARROW_OK);
+      ASSERT_EQ(ArrowArrayAppendString(array->children[3], ArrowCharView(sv.c_str())),
+                NANOARROW_OK);
+    }
+
+    for (int64_t j = 0; j < i % 4; j++) {
+      std::string item = ViewTestValue(i * 3 + j, 400);
+      ASSERT_EQ(ArrowArrayAppendString(array->children[1]->children[0],
+                                       ArrowCharView(item.c_str())),
+                NANOARROW_OK);
+    }
+    ASSERT_EQ(ArrowArrayFinishElement(array->children[1]), NANOARROW_OK);
+
+    ASSERT_EQ(ArrowArrayAppendInt(array->children[2], i), NANOARROW_OK);
+    ASSERT_EQ(ArrowArrayFinishElement(array), NANOARROW_OK);
+  }
+
+  ASSERT_EQ(ArrowArrayFinishBuildingDefault(array, nullptr), NANOARROW_OK);
+}
+
+// Convert the buffers made by MakeViewStructArray() to the other byte order before
+// encoding them. Reverse individual integer fields, leaving all string bytes intact.
+static void SwapViewTestArrayEndian(struct ArrowArray* array,
+                                    const struct ArrowArrayView* view) {
+  for (int64_t i = 0; i < array->n_children; i++) {
+    SwapViewTestArrayEndian(array->children[i], view->children[i]);
+  }
+
+  uint8_t* data = ArrowArrayBuffer(array, 1)->data;
+  if (view->storage_type == NANOARROW_TYPE_BINARY_VIEW ||
+      view->storage_type == NANOARROW_TYPE_STRING_VIEW) {
+    for (int64_t i = 0; i < view->length; i++) {
+      const int32_t size = view->buffer_views[1].data.as_binary_view[i].inlined.size;
+      uint8_t* item = data + i * 16;
+      std::reverse(item, item + 4);
+      if (size > NANOARROW_BINARY_VIEW_INLINE_SIZE) {
+        std::reverse(item + 8, item + 12);
+        std::reverse(item + 12, item + 16);
+      }
+    }
+  } else if (view->storage_type == NANOARROW_TYPE_LIST ||
+             view->storage_type == NANOARROW_TYPE_INT32) {
+    for (int64_t i = 0; i < view->buffer_views[1].size_bytes; i += 4) {
+      std::reverse(data + i, data + i + 4);
+    }
+  }
+}
+
+static void TestViewArrayRoundtrip(bool swap_endian) {
+  struct ArrowError error;
+  std::vector<enum ArrowIpcCompressionType> codecs = {
+      NANOARROW_IPC_COMPRESSION_TYPE_NONE};
+  if (ArrowIpcGetLZ4CompressionFunction() != nullptr) {
+    codecs.push_back(NANOARROW_IPC_COMPRESSION_TYPE_LZ4_FRAME);
+  }
+  if (ArrowIpcGetZstdCompressionFunction() != nullptr) {
+    codecs.push_back(NANOARROW_IPC_COMPRESSION_TYPE_ZSTD);
+  }
+
+  for (auto codec : codecs) {
+    // One decoder reads batches whose arrays have more, then fewer variadic buffers than
+    // the batch before. (Lengths are multiples of 8 so that AssertArrayViewIdentical()
+    // doesn't compare the unset bits at the end of a validity bitmap.)
+    nanoarrow::ipc::UniqueDecoder decoder;
+    ASSERT_EQ(ArrowIpcDecoderInit(decoder.get()), NANOARROW_OK);
+    if (swap_endian) {
+      const auto foreign_endianness =
+          ArrowIpcSystemEndianness() == NANOARROW_IPC_ENDIANNESS_LITTLE
+              ? NANOARROW_IPC_ENDIANNESS_BIG
+              : NANOARROW_IPC_ENDIANNESS_LITTLE;
+      ASSERT_EQ(ArrowIpcDecoderSetEndianness(decoder.get(), foreign_endianness),
+                NANOARROW_OK);
+    }
+    bool decoder_has_schema = false;
+
+    for (int64_t length : {400, 1000, 0, 400}) {
+      SCOPED_TRACE(::testing::Message() << "codec " << codec << ", length " << length);
+      nanoarrow::UniqueSchema schema;
+      nanoarrow::UniqueArray array;
+      ASSERT_NO_FATAL_FAILURE(MakeViewStructArray(schema.get(), array.get(), length));
+      nanoarrow::UniqueArrayView array_view;
+      ASSERT_EQ(ArrowArrayViewInitFromSchema(array_view.get(), schema.get(), &error),
+                NANOARROW_OK);
+      ASSERT_EQ(ArrowArrayViewSetArray(array_view.get(), array.get(), &error),
+                NANOARROW_OK)
+          << error.message;
+
+      struct ArrowArrayView* bv = array_view->children[0];
+      struct ArrowArrayView* l_sv = array_view->children[1]->children[0];
+      struct ArrowArrayView* sv = array_view->children[3];
+      if (length > 0) {
+        ASSERT_GT(bv->n_variadic_buffers, 1);
+        ASSERT_GT(l_sv->n_variadic_buffers, 1);
+        ASSERT_GT(sv->n_variadic_buffers, 1);
+      }
+
+      nanoarrow::ipc::UniqueEncoder encoder;
+      ASSERT_EQ(ArrowIpcEncoderInit(encoder.get()), NANOARROW_OK);
+      ASSERT_EQ(
+          ArrowIpcEncoderSetCompression(encoder.get(), codec,
+                                        NANOARROW_IPC_COMPRESSION_LEVEL_DEFAULT, &error),
+          NANOARROW_OK)
+          << error.message;
+      nanoarrow::UniqueBuffer message, body;
+      // Keep the expected native array intact and encode a foreign-endian copy.
+      nanoarrow::UniqueSchema encoded_schema;
+      nanoarrow::UniqueArray encoded_array;
+      nanoarrow::UniqueArrayView encoded_view;
+      if (swap_endian) {
+        ASSERT_NO_FATAL_FAILURE(
+            MakeViewStructArray(encoded_schema.get(), encoded_array.get(), length));
+        ASSERT_EQ(ArrowArrayViewInitFromSchema(encoded_view.get(), encoded_schema.get(),
+                                               &error),
+                  NANOARROW_OK);
+        ASSERT_EQ(ArrowArrayViewSetArray(encoded_view.get(), encoded_array.get(), &error),
+                  NANOARROW_OK);
+        SwapViewTestArrayEndian(encoded_array.get(), encoded_view.get());
+      }
+      ASSERT_EQ(ArrowIpcEncoderEncodeSimpleRecordBatch(
+                    encoder.get(), swap_endian ? encoded_view.get() : array_view.get(),
+                    body.get(), &error),
+                NANOARROW_OK)
+          << error.message;
+      ASSERT_EQ(ArrowIpcEncoderFinalizeBuffer(encoder.get(), /*encapsulate=*/true,
+                                              message.get()),
+                NANOARROW_OK);
+
+      // The message has a variadicBufferCounts entry for each view array in field order
+      ns(Message_table_t) fb_message = ns(Message_as_root(message->data + 8));
+      ns(RecordBatch_table_t) fb_batch =
+          (ns(RecordBatch_table_t))ns(Message_header(fb_message));
+      flatbuffers_int64_vec_t counts = ns(RecordBatch_variadicBufferCounts(fb_batch));
+      ASSERT_EQ(flatbuffers_int64_vec_len(counts), 3);
+      EXPECT_EQ(flatbuffers_int64_vec_at(counts, 0), bv->n_variadic_buffers);
+      EXPECT_EQ(flatbuffers_int64_vec_at(counts, 1), l_sv->n_variadic_buffers);
+      EXPECT_EQ(flatbuffers_int64_vec_at(counts, 2), sv->n_variadic_buffers);
+
+      if (!decoder_has_schema) {
+        ASSERT_EQ(ArrowIpcDecoderSetSchema(decoder.get(), schema.get(), &error),
+                  NANOARROW_OK)
+            << error.message;
+        decoder_has_schema = true;
+      }
+      ASSERT_EQ(ArrowIpcDecoderDecodeHeader(
+                    decoder.get(), {{message->data}, message->size_bytes}, &error),
+                NANOARROW_OK)
+          << error.message;
+      struct ArrowBufferView body_view = {{body->data}, body->size_bytes};
+
+      // Decode the whole batch and each field on its own (in the depth-first order of
+      // field indices), whose buffers follow the variadic buffers of any view arrays
+      // before it
+      struct ArrowArrayView* decoded;
+      ASSERT_EQ(
+          ArrowIpcDecoderDecodeArrayView(decoder.get(), body_view, -1, &decoded, &error),
+          NANOARROW_OK)
+          << error.message;
+      ASSERT_NO_FATAL_FAILURE(AssertArrayViewIdentical(decoded, array_view.get()));
+      const struct ArrowArrayView* fields[] = {bv, array_view->children[1], l_sv,
+                                               array_view->children[2], sv};
+      for (int64_t i = 0; i < 5; i++) {
+        SCOPED_TRACE(::testing::Message() << "field " << i);
+        ASSERT_EQ(
+            ArrowIpcDecoderDecodeArrayView(decoder.get(), body_view, i, &decoded, &error),
+            NANOARROW_OK)
+            << error.message;
+        ASSERT_NO_FATAL_FAILURE(AssertArrayViewIdentical(decoded, fields[i]));
+      }
+
+      // Decode arrays that own a copy of the body or share it. (The view of an empty
+      // array has no offsets for the list column, so only compare a non-empty one.)
+      if (length == 0) {
+        continue;
+      }
+
+      nanoarrow::UniqueBuffer body_copy;
+      ASSERT_EQ(ArrowBufferAppend(body_copy.get(), body->data, body->size_bytes),
+                NANOARROW_OK);
+      nanoarrow::UniqueBuffer shared_body;
+      ASSERT_EQ(ArrowIpcSharedBufferInit(shared_body.get(), body_copy.get()),
+                NANOARROW_OK);
+      for (bool shared : {false, true}) {
+        SCOPED_TRACE(shared ? "shared body" : "copied body");
+        nanoarrow::UniqueArray decoded_array;
+        if (shared) {
+          ASSERT_EQ(ArrowIpcDecoderDecodeArrayFromShared(
+                        decoder.get(), shared_body.get(), -1, decoded_array.get(),
+                        NANOARROW_VALIDATION_LEVEL_FULL, &error),
+                    NANOARROW_OK)
+              << error.message;
+        } else {
+          ASSERT_EQ(ArrowIpcDecoderDecodeArray(decoder.get(), body_view, -1,
+                                               decoded_array.get(),
+                                               NANOARROW_VALIDATION_LEVEL_FULL, &error),
+                    NANOARROW_OK)
+              << error.message;
+        }
+
+        nanoarrow::UniqueArrayView decoded_view;
+        ASSERT_EQ(ArrowArrayViewInitFromSchema(decoded_view.get(), schema.get(), &error),
+                  NANOARROW_OK);
+        ASSERT_EQ(ArrowArrayViewSetArray(decoded_view.get(), decoded_array.get(), &error),
+                  NANOARROW_OK)
+            << error.message;
+        ASSERT_NO_FATAL_FAILURE(
+            AssertArrayViewIdentical(decoded_view.get(), array_view.get()));
+      }
+      // Swapping must not modify the body shared by callers and decoded arrays.
+      EXPECT_EQ(memcmp(shared_body->data, body->data, body->size_bytes), 0);
+    }
+  }
+}
+
+TEST(NanoarrowIpcTest, NanoarrowIpcViewArrayRoundtrip) { TestViewArrayRoundtrip(false); }
+
+TEST(NanoarrowIpcTest, NanoarrowIpcViewArraySwapEndian) { TestViewArrayRoundtrip(true); }
+
+// Builds an encapsulated RecordBatch message with one field node, n_buffers empty
+// buffers, and the given variadicBufferCounts (omitted if counts is nullptr)
+static void MakeRecordBatchWithVariadicBufferCounts(int64_t n_buffers,
+                                                    const std::vector<int64_t>* counts,
+                                                    struct ArrowBuffer* out) {
+  flatcc_builder_t builder;
+  flatcc_builder_init(&builder);
+
+  ASSERT_EQ(ns(Message_start_as_root(&builder)), 0);
+  ASSERT_EQ(ns(Message_version_add(&builder, ns(MetadataVersion_V5))), 0);
+  ASSERT_EQ(ns(Message_header_RecordBatch_start(&builder)), 0);
+  struct ns(FieldNode) node = {0, 0};
+  ASSERT_EQ(ns(RecordBatch_nodes_create(&builder, &node, 1)), 0);
+  std::vector<struct ns(Buffer)> buffers(n_buffers);
+  ASSERT_EQ(ns(RecordBatch_buffers_create(&builder, buffers.data(), buffers.size())), 0);
+  if (counts != nullptr) {
+    ASSERT_EQ(ns(RecordBatch_variadicBufferCounts_create(&builder, counts->data(),
+                                                         counts->size())),
+              0);
+  }
+  ASSERT_EQ(ns(Message_header_RecordBatch_end(&builder)), 0);
+  ASSERT_NE(ns(Message_end_as_root(&builder)), 0);
+
+  ASSERT_NO_FATAL_FAILURE(FinishEncapsulatedMessage(&builder, out));
+  flatcc_builder_clear(&builder);
+}
+
+TEST(NanoarrowIpcTest, NanoarrowIpcDecodeVariadicBufferCounts) {
+  struct ArrowError error;
+
+  // A string view column has a validity buffer, a views buffer, and one buffer for
+  // each variadic buffer
+  nanoarrow::UniqueSchema schema;
+  ArrowSchemaInit(schema.get());
+  ASSERT_EQ(ArrowSchemaSetTypeStruct(schema.get(), 1), NANOARROW_OK);
+  ASSERT_EQ(ArrowSchemaSetType(schema->children[0], NANOARROW_TYPE_STRING_VIEW),
+            NANOARROW_OK);
+
+  nanoarrow::ipc::UniqueDecoder decoder;
+  ASSERT_EQ(ArrowIpcDecoderInit(decoder.get()), NANOARROW_OK);
+  ASSERT_EQ(ArrowIpcDecoderSetSchema(decoder.get(), schema.get(), &error), NANOARROW_OK)
+      << error.message;
+
+  struct Case {
+    int64_t n_buffers;
+    bool has_counts;
+    std::vector<int64_t> counts;
+    std::string expected_error;
+  };
+  const std::vector<Case> cases = {
+      {2, false, {}, "Expected 1 variadic buffer counts in message but found 0"},
+      {2, true, {}, "Expected 1 variadic buffer counts in message but found 0"},
+      {2, true, {0, 0}, "Expected 1 variadic buffer counts in message but found 2"},
+      {2, true, {-1}, "Expected variadic buffer count between 0 and 2 but found -1"},
+      {2,
+       true,
+       {INT64_MAX},
+       "Expected variadic buffer count between 0 and 2 but found 9223372036854775807"},
+      {2, true, {1}, "Expected 3 buffers in message but found 2"},
+      {3, true, {0}, "Expected 2 buffers in message but found 3"},
+      {2, true, {0}, ""},
+      {4, true, {2}, ""}};
+
+  for (const auto& c : cases) {
+    SCOPED_TRACE(::testing::Message() << "buffers=" << c.n_buffers << ", counts="
+                                      << ::testing::PrintToString(c.counts));
+    nanoarrow::UniqueBuffer message;
+    ASSERT_NO_FATAL_FAILURE(MakeRecordBatchWithVariadicBufferCounts(
+        c.n_buffers, c.has_counts ? &c.counts : nullptr, message.get()));
+    struct ArrowBufferView data = {{message->data}, message->size_bytes};
+    ASSERT_EQ(ArrowIpcDecoderVerifyHeader(decoder.get(), data, &error), NANOARROW_OK)
+        << error.message;
+
+    if (!c.expected_error.empty()) {
+      EXPECT_EQ(ArrowIpcDecoderDecodeHeader(decoder.get(), data, &error), EINVAL);
+      EXPECT_EQ(std::string(error.message), c.expected_error);
+      continue;
+    }
+
+    ASSERT_EQ(ArrowIpcDecoderDecodeHeader(decoder.get(), data, &error), NANOARROW_OK)
+        << error.message;
+    struct ArrowArrayView* decoded;
+    ASSERT_EQ(ArrowIpcDecoderDecodeArrayView(decoder.get(), {{nullptr}, 0}, -1, &decoded,
+                                             &error),
+              NANOARROW_OK)
+        << error.message;
+    EXPECT_EQ(decoded->children[0]->n_variadic_buffers, c.counts[0]);
+  }
+
+  // A schema without view fields does not expect any variadic buffer counts
+  ASSERT_EQ(ArrowSchemaSetType(schema->children[0], NANOARROW_TYPE_STRING), NANOARROW_OK);
+  ASSERT_EQ(ArrowIpcDecoderSetSchema(decoder.get(), schema.get(), &error), NANOARROW_OK)
+      << error.message;
+  std::vector<int64_t> counts = {0};
+  nanoarrow::UniqueBuffer message;
+  ASSERT_NO_FATAL_FAILURE(
+      MakeRecordBatchWithVariadicBufferCounts(3, &counts, message.get()));
+  EXPECT_EQ(ArrowIpcDecoderDecodeHeader(decoder.get(),
+                                        {{message->data}, message->size_bytes}, &error),
+            EINVAL);
+  EXPECT_STREQ(error.message, "Expected 0 variadic buffer counts in message but found 1");
+}
+
+#if defined(NANOARROW_BUILD_TESTS_WITH_ARROW)
+TEST(NanoarrowIpcTest, NanoarrowIpcViewArrayArrowInterop) {
+  struct ArrowError error;
+  constexpr int64_t kLength = 200;
+
+  // Values of up to 40 bytes in blocks of 64 bytes give the binary view array a
+  // variadic buffer for every one or two values that are not inlined. The string view
+  // array is a slice.
+  arrow::BinaryViewBuilder bv_builder;
+  bv_builder.SetBlockSize(64);
+  arrow::StringViewBuilder sv_builder;
+  for (int64_t i = 0; i < kLength + 10; i++) {
+    if (i % 5 == 1) {
+      ASSERT_TRUE(bv_builder.AppendNull().ok());
+      ASSERT_TRUE(sv_builder.AppendNull().ok());
+    } else {
+      ASSERT_TRUE(bv_builder.Append(ViewTestValue(i, 41)).ok());
+      ASSERT_TRUE(sv_builder.Append(ViewTestValue(i + 1, 41)).ok());
+    }
+  }
+  auto bv = bv_builder.Finish().ValueOrDie()->Slice(0, kLength);
+  auto sv = sv_builder.Finish().ValueOrDie()->Slice(10, kLength);
+  ASSERT_GT(bv->data()->buffers.size(), static_cast<size_t>(20));
+
+  auto arrow_schema = arrow::schema(
+      {arrow::field("bv", arrow::binary_view()), arrow::field("sv", arrow::utf8_view())});
+  auto batch = arrow::RecordBatch::Make(arrow_schema, kLength, {bv, sv});
+  nanoarrow::UniqueSchema schema;
+  ASSERT_TRUE(arrow::ExportSchema(*arrow_schema, schema.get()).ok());
+
+  std::vector<arrow::Compression::type> codecs = {arrow::Compression::UNCOMPRESSED};
+  if (ArrowIpcGetLZ4DecompressionFunction() != nullptr &&
+      arrow::util::Codec::IsAvailable(arrow::Compression::LZ4_FRAME)) {
+    codecs.push_back(arrow::Compression::LZ4_FRAME);
+  }
+  if (ArrowIpcGetZstdDecompressionFunction() != nullptr &&
+      arrow::util::Codec::IsAvailable(arrow::Compression::ZSTD)) {
+    codecs.push_back(arrow::Compression::ZSTD);
+  }
+
+  for (auto codec : codecs) {
+    SCOPED_TRACE(arrow::util::Codec::GetCodecAsString(codec));
+    auto options = arrow::ipc::IpcWriteOptions::Defaults();
+    if (codec != arrow::Compression::UNCOMPRESSED) {
+      options.codec = arrow::util::Codec::Create(codec).ValueOrDie();
+    }
+    auto maybe_serialized = arrow::ipc::SerializeRecordBatch(*batch, options);
+    ASSERT_TRUE(maybe_serialized.ok()) << maybe_serialized.status();
+    auto serialized = maybe_serialized.ValueUnsafe();
+
+    // nanoarrow reads the message that Arrow C++ wrote
+    nanoarrow::ipc::UniqueDecoder decoder;
+    ASSERT_EQ(ArrowIpcDecoderInit(decoder.get()), NANOARROW_OK);
+    ASSERT_EQ(ArrowIpcDecoderSetSchema(decoder.get(), schema.get(), &error), NANOARROW_OK)
+        << error.message;
+    struct ArrowBufferView data = {{serialized->data()}, serialized->size()};
+    ASSERT_EQ(ArrowIpcDecoderDecodeHeader(decoder.get(), data, &error), NANOARROW_OK)
+        << error.message;
+    data.data.as_uint8 += decoder->header_size_bytes;
+    data.size_bytes -= decoder->header_size_bytes;
+    nanoarrow::UniqueArray array;
+    ASSERT_EQ(ArrowIpcDecoderDecodeArray(decoder.get(), data, -1, array.get(),
+                                         NANOARROW_VALIDATION_LEVEL_FULL, &error),
+              NANOARROW_OK)
+        << error.message;
+
+    // Arrow C++ reads the message that nanoarrow writes from what it read
+    nanoarrow::UniqueArrayView array_view;
+    ASSERT_EQ(ArrowArrayViewInitFromSchema(array_view.get(), schema.get(), &error),
+              NANOARROW_OK);
+    ASSERT_EQ(ArrowArrayViewSetArray(array_view.get(), array.get(), &error), NANOARROW_OK)
+        << error.message;
+    nanoarrow::ipc::UniqueEncoder encoder;
+    ASSERT_EQ(ArrowIpcEncoderInit(encoder.get()), NANOARROW_OK);
+    nanoarrow::UniqueBuffer message, body;
+    ASSERT_EQ(ArrowIpcEncoderEncodeSimpleRecordBatch(encoder.get(), array_view.get(),
+                                                     body.get(), &error),
+              NANOARROW_OK)
+        << error.message;
+    ASSERT_EQ(
+        ArrowIpcEncoderFinalizeBuffer(encoder.get(), /*encapsulate=*/true, message.get()),
+        NANOARROW_OK);
+    ASSERT_EQ(ArrowBufferAppend(message.get(), body->data, body->size_bytes),
+              NANOARROW_OK);
+
+    arrow::io::BufferReader message_reader(
+        arrow::Buffer::Wrap(message->data, message->size_bytes));
+    auto maybe_message = arrow::ipc::ReadMessage(&message_reader);
+    ASSERT_TRUE(maybe_message.ok()) << maybe_message.status();
+    arrow::ipc::DictionaryMemo memo;
+    auto maybe_roundtripped =
+        arrow::ipc::ReadRecordBatch(*maybe_message.ValueUnsafe(), arrow_schema, &memo,
+                                    arrow::ipc::IpcReadOptions::Defaults());
+    ASSERT_TRUE(maybe_roundtripped.ok()) << maybe_roundtripped.status();
+    ASSERT_TRUE(maybe_roundtripped.ValueUnsafe()->ValidateFull().ok());
+    EXPECT_TRUE(maybe_roundtripped.ValueUnsafe()->Equals(*batch));
+
+    auto maybe_batch = arrow::ImportRecordBatch(array.get(), arrow_schema);
+    ASSERT_TRUE(maybe_batch.ok()) << maybe_batch.status();
+    ASSERT_TRUE(maybe_batch.ValueUnsafe()->ValidateFull().ok());
+    EXPECT_TRUE(maybe_batch.ValueUnsafe()->Equals(*batch));
+  }
+}
 #endif

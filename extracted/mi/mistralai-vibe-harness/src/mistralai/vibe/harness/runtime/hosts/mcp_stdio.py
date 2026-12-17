@@ -12,14 +12,6 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Literal, Self
 
-from mcp.client.session import DEFAULT_CLIENT_INFO
-from mcp.types import (
-    CallToolResult,
-    ClientCapabilities,
-    InitializeRequestParams,
-    InitializeResult,
-    ListToolsResult,
-)
 from pydantic import BaseModel, JsonValue, ValidationError, model_validator
 
 from ...sandbox_helpers.processes.protocol import (
@@ -56,7 +48,12 @@ from ..processes import (
 )
 from ..sandbox.port import HELPER_COMMAND_PREFIX
 from . import streamable_http_bridge
-from .mcp import build_mcp_remote_tool_definition, build_mcp_tool_call_result
+from .mcp import (
+    MCP_CLIENT_INFO,
+    build_mcp_remote_tool_definition,
+    build_mcp_tool_call_result,
+    mcp_types,
+)
 
 logger = get_logger(__name__)
 # The longest wait for the process server to keep the stderr tail of a process whose group
@@ -67,7 +64,7 @@ _STDERR_TAIL_WAIT_MS = 1_000
 HANDSHAKE_PROTOCOL_VERSIONS = ("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25")
 LATEST_HANDSHAKE_PROTOCOL_VERSION = HANDSHAKE_PROTOCOL_VERSIONS[-1]
 
-PLUGIN_MCP_CLIENT_CAPABILITIES = ClientCapabilities.model_validate(
+PLUGIN_MCP_CLIENT_CAPABILITIES = mcp_types.ClientCapabilities.model_validate(
     {"extensions": {"io.modelcontextprotocol/ui": {"mimeTypes": ["text/html;profile=mcp-app"]}}}
 )
 """What a plugin's server is told this client supports: MCP Apps, as Work and the manifest build
@@ -176,7 +173,7 @@ class McpStdioCapabilityHost(McpCapabilityHost):
                 method="tools/list",
             )
             try:
-                result = ListToolsResult.model_validate(payload)
+                result = mcp_types.ListToolsResult.model_validate(payload)
             except ValidationError as error:
                 raise BackgroundProcessOperationError(
                     "invalid_process_server_response",
@@ -227,7 +224,7 @@ class McpStdioCapabilityHost(McpCapabilityHost):
             tool_name=request.remote_tool_name,
         )
         try:
-            result = CallToolResult.model_validate(payload)
+            result = mcp_types.CallToolResult.model_validate(payload)
         except ValidationError as error:
             raise BackgroundProcessOperationError(
                 "invalid_process_server_response",
@@ -645,14 +642,14 @@ class _McpStdioProcess:
                 payload = await self._send(
                     process_id,
                     "initialize",
-                    InitializeRequestParams(
+                    mcp_types.InitializeRequestParams(
                         protocolVersion=LATEST_HANDSHAKE_PROTOCOL_VERSION,
                         capabilities=(
                             PLUGIN_MCP_CLIENT_CAPABILITIES
                             if self._source.plugin is not None
-                            else ClientCapabilities()
+                            else mcp_types.ClientCapabilities()
                         ),
-                        clientInfo=DEFAULT_CLIENT_INFO,
+                        clientInfo=MCP_CLIENT_INFO,
                     ).model_dump(mode="json", by_alias=True, exclude_none=True),
                     write_identity=(self._action_id, "initialize"),
                     timeout_seconds=None,
@@ -1145,9 +1142,9 @@ _INITIALIZED_NOTIFICATION = json.dumps(
 _INITIALIZE_PAGE_BYTES = 16 * 1024
 
 
-def _accept_initialize_result(payload: dict[str, JsonValue]) -> InitializeResult:
+def _accept_initialize_result(payload: dict[str, JsonValue]) -> mcp_types.InitializeResult:
     try:
-        result = InitializeResult.model_validate(payload)
+        result = mcp_types.InitializeResult.model_validate(payload)
     except ValidationError as error:
         raise BackgroundProcessOperationError(
             "invalid_process_server_response",

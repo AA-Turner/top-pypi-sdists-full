@@ -140,24 +140,6 @@ GATESET_MAP = {
     "native": ionq_native_basis_gates,
 }
 
-# Native 2-qubit entangling gate by IonQ device family. Add a row when a
-# new family ships; consulted by IonQBackend._make_target().
-NATIVE_2Q_BY_FAMILY: dict[str, Literal["ms", "zz"]] = {
-    "aria": "ms",
-    "forte": "zz",
-}
-
-
-def native_2q_gate(value: str | None) -> Literal["ms", "zz"] | None:
-    """Pick "ms"/"zz" implied by a backend name or noise_model, else None."""
-    if not isinstance(value, str):
-        return None
-    value = value.lower()
-    for fam, gate in NATIVE_2Q_BY_FAMILY.items():
-        if value == fam or f"{fam}-" in value or value.endswith((f".{fam}", f"_{fam}")):
-            return gate
-    return None
-
 
 def circuit_requires_qasm3(input_circuit: QuantumCircuit) -> bool:
     """True for circuits the flat v1 gate list can't express -- mid-circuit
@@ -327,16 +309,15 @@ def qiskit_circ_to_ionq_circ(
             if not hasattr(operator, "to_list"):
                 operator = SparsePauliOp.from_sparse_observable(operator)
             imag_coeff = any(coeff.imag for coeff in operator.coeffs)
-            assert not imag_coeff, (
-                "PauliEvolution gate must have real coefficients, "
-                f"but got {imag_coeff}"
-            )
+            assert (
+                not imag_coeff
+            ), f"PauliEvolution gate must have real coefficients, but got {imag_coeff}"
             terms = [term[0] for term in operator.to_list()]
             if not ionq_compiler_synthesis and not paulis_commute(terms):
                 raise ionq_exceptions.IonQPauliExponentialError(
                     f"You have included a PauliEvolutionGate with non-commuting terms: {terms}."
                     "To decompose it with IonQ hardware-aware synthesis, resubmit with the "
-                    "IONQ_COMPILER_SYNTHESIS flag."
+                    "extra_metadata={'ionq_compiler_synthesis': True} option."
                 )
             targets = [
                 input_circuit.qubits.index(qargs[i])
@@ -475,6 +456,13 @@ def _qasm3_data(circuit: QuantumCircuit) -> str:
         dumps as _qasm3_dumps,
     )
 
+    # Drop the layout so dumps emits a virtual register (qubit[n] q;) instead
+    # of OpenQASM 3 physical-qubit references ($0, $1, ...), which the API
+    # rejects.
+    if getattr(circuit, "layout", None) is not None:
+        circuit = circuit.copy()
+        circuit._layout = None  # pylint: disable=protected-access
+
     data = _qasm3_dumps(circuit)
     emitted = set(re.findall(r"\bbit(?:\[\d+\])?\s+(\w+)\s*;", data))
     renamed = [creg.name for creg in circuit.cregs if creg.name not in emitted]
@@ -486,17 +474,44 @@ def _qasm3_data(circuit: QuantumCircuit) -> str:
     return data
 
 
-def _build_settings(passed_args: dict, backend) -> dict[str, Any]:
-    """Build ``settings`` from ``job_settings``, merging the ErrorMitigation
-    enum into ``error_mitigation``.
+def _resolve_em_config(passed_args: dict, backend) -> dict[str, Any]:
+    """Resolve error mitigation config from passed_args and backend defaults.
+
+    The flat ``debiasing`` kwarg is the primary way to configure error
+    mitigation. The legacy ``ErrorMitigation`` enum is still accepted via
+    ``error_mitigation=`` with a deprecation warning.
+
+    Returns a dict ready to merge into ``settings["error_mitigation"]``.
     """
-    settings: dict[str, Any] = dict(passed_args.get("job_settings") or {})
-    error_mitigation = passed_args.get("error_mitigation") or backend.options.get(
+    legacy_enum = passed_args.get("error_mitigation") or backend.options.get(
         "error_mitigation"
     )
-    if isinstance(error_mitigation, ErrorMitigation):
+
+    em_cfg: dict[str, Any] = {}
+    if isinstance(legacy_enum, ErrorMitigation):
+        warnings.warn(
+            f"Passing ErrorMitigation.{legacy_enum.name} is deprecated. "
+            "Use the debiasing= kwarg on backend.run() instead.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        em_cfg = dict(legacy_enum.value)
+
+    # The flat kwarg overrides the legacy enum (None means "not set", so skip)
+    debiasing = passed_args.get("debiasing")
+    if debiasing is not None:
+        em_cfg["debiasing"] = debiasing
+
+    return em_cfg
+
+
+def _build_settings(passed_args: dict, backend) -> dict[str, Any]:
+    """Build ``settings`` from ``job_settings`` and error mitigation config."""
+    settings: dict[str, Any] = dict(passed_args.get("job_settings") or {})
+    em_cfg = _resolve_em_config(passed_args, backend)
+    if em_cfg:
         em_block = dict(settings.get("error_mitigation") or {})
-        em_block.update(error_mitigation.value)
+        em_block.update(em_cfg)
         settings["error_mitigation"] = em_block
     return settings
 
@@ -565,7 +580,7 @@ def _qiskit_to_qasm3_json(  # pylint: disable=too-many-positional-arguments
         ionq_json["dry_run"] = True
 
     ionq_json.update(extra_query_params)
-    ionq_json["metadata"].update(extra_metadata)
+    ionq_json["metadata"].update({k: str(v) for k, v in extra_metadata.items()})
 
     return json.dumps(ionq_json, cls=SafeEncoder)
 
@@ -730,7 +745,7 @@ def qiskit_to_ionq(
 
     # user-supplied extras & final serialization
     ionq_json.update(extra_query_params)
-    ionq_json["metadata"].update(extra_metadata)
+    ionq_json["metadata"].update({k: str(v) for k, v in extra_metadata.items()})
 
     return json.dumps(ionq_json, cls=SafeEncoder)
 
@@ -811,31 +826,39 @@ def resolve_credentials(token: str | None = None, url: str | None = None) -> dic
     )
     return {
         "token": token or env_token,
-        "url": url or env_url or "https://api.ionq.co/v0.4",
+        # Paths are appended as "/<path>"; so strip a trailing slash here.
+        "url": (url or env_url or "https://api.ionq.co/v0.4").rstrip("/"),
     }
 
 
-def get_n_qubits(backend, fallback=4):
-    """Get the number of qubits for a given backend."""
-    backend = backend.removeprefix("ionq_")
-    backend = (
-        backend
-        if backend == "simulator" or backend.startswith("qpu.")
-        else f"qpu.{backend}"
-    )
-    try:
-        return (
-            requests.get(
-                f"{resolve_credentials()['url']}/backends/{backend}", timeout=5
-            )
-            .json()
-            .get("qubits", fallback)
-        )
-    except Exception as exception:  # pylint: disable=broad-except
-        warnings.warn(
-            f"Failed to get qubits for {backend}: {exception}. Using {fallback}"
-        )
-        return fallback
+def api_backend_id(name: str) -> str:
+    """Map a local backend name to its API id -- the identifier the IonQ REST
+    API uses for a backend (the ``backend`` field in ``GET /backends``).
+
+    ``ionq_qpu.forte-1``/``forte-1`` -> ``qpu.forte-1``,
+    ``ionq_simulator`` -> ``simulator``, ``ionq_qpu`` -> ``qpu``.
+    """
+    name = name.removeprefix("ionq_")
+    if name in ("simulator", "qpu") or name.startswith("qpu."):
+        return name
+    return f"qpu.{name}"
+
+
+def get_backends(token: str | None = None, url: str | None = None) -> dict[str, dict]:
+    """Fetch the ``GET /backends`` catalog, keyed by API id.
+
+    One request returns every backend's static config (qubit count,
+    supported/native gates, supported error-mitigation techniques), so the
+    provider can resolve them all locally instead of querying per device.
+    Failures raise; graceful fallbacks are the caller's responsibility.
+    """
+    creds = resolve_credentials(token, url)
+    headers = {"Authorization": f"apiKey {creds['token']}"} if creds["token"] else None
+    resp = requests.get(f"{creds['url']}/backends", headers=headers, timeout=5)
+    resp.raise_for_status()
+    payload = resp.json()
+    backends = payload if isinstance(payload, list) else (payload.get("backends") or [])
+    return {b["backend"]: b for b in backends if isinstance(b, dict) and "backend" in b}
 
 
 def retry(
@@ -920,6 +943,7 @@ __all__ = [
     "decompress_metadata_string",
     "get_user_agent",
     "resolve_credentials",
-    "get_n_qubits",
+    "api_backend_id",
+    "get_backends",
     "retry",
 ]

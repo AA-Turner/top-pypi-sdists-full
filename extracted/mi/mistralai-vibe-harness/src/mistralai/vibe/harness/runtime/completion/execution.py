@@ -169,9 +169,9 @@ async def execute_completion(
     The provider's response identity reaches only `on_response_identified`: the outcome
     is serialized for Workflow code that may predate it. A new model call clears it with None
     until that call names its own response. `on_finished` receives the usage that each
-    provider call reports when it finishes, an empty reply's included. It may be a plain
-    function or return an awaitable, which the call awaits before going on, so a retry's
-    backoff starts after it.
+    provider call reports when it finishes, an empty reply's and an aborted one's included.
+    It may be a plain function or return an awaitable, which the call awaits before going
+    on, so a retry's backoff starts after it.
 
     An in-context compaction request that reasons past `policy`'s limit stops there and
     succeeds as a reply cut off at its output limit, with the answer text it has (none) and
@@ -574,6 +574,11 @@ async def _execute_attempt(
             return CompletionExecutionFailed(failure=stream_timeout_failure(str(stalled)))
         raise
     except CompletionError as error:
+        if result is None and usage is None and error.usage is not None:
+            # A reply the provider aborted after reporting its usage consumed its tokens too.
+            usage = error.usage
+            if on_finished is not None:
+                await _call_finished_hook(on_finished, usage)
         # A stall or a host's own stream timeout is not a broken stream: the host decides.
         if (
             started
@@ -669,6 +674,7 @@ async def execute_observed_completion(
             parent=genai_parent,
             sampling=description.sampling,
             output_type=description.output_type,
+            request_stream=description.request_stream,
         )
 
     operations = _ModelOperations(sink, operation_started, next_attempt)

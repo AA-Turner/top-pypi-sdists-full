@@ -5,6 +5,8 @@ mod outcome;
 pub(crate) use lifecycle_hooks::PendingLifecycleHook;
 pub(crate) use outcome::TurnOutcome;
 
+use std::collections::BTreeSet;
+
 use crate::core::action_id;
 use crate::core::error::CoreError;
 
@@ -667,6 +669,7 @@ fn apply_completion_event(
             state.context.message_count() + 1,
             state.config().settings.tools.permissions.as_ref(),
             state.program_limit(active),
+            &active.connector_guidance_shown,
         );
         resolve_completion(
             CandidateContext::new(
@@ -886,11 +889,13 @@ fn apply_tool_batch_transition(
         resolution,
         observations,
         program_calls,
+        connector_guidance_printed,
     } = transition;
-    state
-        .require_active_mut()?
-        .program_calls
-        .extend(program_calls);
+    let active = state.require_active_mut()?;
+    active.program_calls.extend(program_calls);
+    active
+        .connector_guidance_shown
+        .extend(connector_guidance_printed);
     let mut outcome = Outcome::quiet();
     for observation in observations {
         outcome.observe(observation);
@@ -1285,6 +1290,7 @@ fn start_turn(
             delivered_steering: 0,
             input_reduced: false,
             program_calls: Vec::new(),
+            connector_guidance_shown: BTreeSet::new(),
         });
         return Ok(Outcome::action(pending_single_action(state)?));
     }
@@ -1398,6 +1404,7 @@ fn commit_turn(
         delivered_steering: 0,
         input_reduced: false,
         program_calls: Vec::new(),
+        connector_guidance_shown: BTreeSet::new(),
     });
     let action = pending_single_action(state)?;
     outcome.absorb(outcome_for_action(state, action)?);

@@ -3,7 +3,6 @@
 import base64
 import binascii
 import hashlib
-import re
 from collections.abc import Mapping, Sequence
 from urllib.parse import quote, unquote
 from uuid import UUID
@@ -38,6 +37,7 @@ from ...core.protocol import (
     UserMessage,
     tool_call_wire_arguments,
 )
+from ...session_values import CONTEXT_BLOCK_END, CONTEXT_BLOCK_START, escape_context_end_tag
 from ..content import embedded_file_label, says_nothing
 from ..image_sources import image_source_uri
 from ..logging import get_logger
@@ -322,9 +322,9 @@ def _show_context(messages: Sequence[Message]) -> list[Message]:
 def _wrap_context(contexts: Sequence[UserMessage]) -> list[ContentBlock]:
     content: list[ContentBlock] = []
     for context in contexts:
-        content.append(TextContentBlock(text="<Context>\n"))
+        content.append(TextContentBlock(text=CONTEXT_BLOCK_START))
         content.extend(_escape_block(block) for block in _join_adjacent_text(context.content))
-        content.append(TextContentBlock(text="\n</Context>"))
+        content.append(TextContentBlock(text=CONTEXT_BLOCK_END))
     return content
 
 
@@ -344,14 +344,6 @@ def _join_adjacent_text(content: Sequence[ContentBlock]) -> list[ContentBlock]:
     return joined
 
 
-# The start of the tag that closes a `<Context>` block, in any case.
-# TODO: remove the Agents SDK's Channels copies of this escape (`channels/handling.py`
-# and `channels/_prompts.py`). They are redundant, since the SDK pins this Harness, and they
-# store the escaped text in history; removing them changes that history, so it is a change of
-# its own.
-_CONTEXT_END_TAG = re.compile(r"</(?=context)", re.IGNORECASE)
-
-
 def _escape_block(block: ContentBlock) -> ContentBlock:
     r"""Write each `</Context` in a context's text, a file's text or URI, or what a link says about
     its resource, as `<\/Context`.
@@ -360,20 +352,20 @@ def _escape_block(block: ContentBlock) -> ContentBlock:
     read what follows as the user's words. Text escaped this way already stays as it is.
     """
     if isinstance(block, TextContentBlock):
-        return block.model_copy(update={"text": _escape_end_tag(block.text)})
+        return block.model_copy(update={"text": escape_context_end_tag(block.text)})
     if isinstance(block, ResourceLinkContentBlock):
         details = {
-            field: _escape_end_tag(value)
+            field: escape_context_end_tag(value)
             for field in ("name", "title", "description", "mime_type")
             if (value := getattr(block, field)) is not None
         }
-        return block.model_copy(update={"uri": _escape_end_tag(block.uri), **details})
+        return block.model_copy(update={"uri": escape_context_end_tag(block.uri), **details})
     if isinstance(block, EmbeddedResourceContentBlock):
         resource = block.resource
         update = (
-            {"uri": _escape_file_uri(resource.uri), "text": _escape_end_tag(resource.text)}
+            {"uri": _escape_file_uri(resource.uri), "text": escape_context_end_tag(resource.text)}
             if isinstance(resource, TextResourceContents)
-            else {"uri": _escape_end_tag(resource.uri)}
+            else {"uri": escape_context_end_tag(resource.uri)}
         )
         return block.model_copy(update={"resource": resource.model_copy(update=update)})
     return block
@@ -386,15 +378,12 @@ def _escape_file_uri(uri: str) -> str:
     `x%3C%2FContext%3E.txt` would show as `x</Context>.txt`. A link or a blob shows its URI
     as written.
     """
-    uri = _escape_end_tag(uri)
-    if not _CONTEXT_END_TAG.search(embedded_file_label(uri)):
+    uri = escape_context_end_tag(uri)
+    label = embedded_file_label(uri)
+    if escape_context_end_tag(label) == label:
         return uri
     head, separator, name = uri.rpartition("/")
-    return head + separator + quote(_escape_end_tag(unquote(name)), safe="")
-
-
-def _escape_end_tag(text: str) -> str:
-    return _CONTEXT_END_TAG.sub(r"<\/", text)
+    return head + separator + quote(escape_context_end_tag(unquote(name)), safe="")
 
 
 def _build_completion_message(message: Message) -> CompletionMessage:

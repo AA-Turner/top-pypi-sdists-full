@@ -3,7 +3,7 @@ PyVEX provides an interface that translates binary code into the VEX intermediat
 For an introduction to VEX, take a look here: https://docs.angr.io/advanced-topics/ir
 """
 
-__version__ = "10.0.8"
+__version__ = "10.0.9"
 
 from . import const, expr, stmt
 from .arches import (
@@ -41,7 +41,7 @@ from .enums import (
 from .errors import PyVEXError
 from .expr import get_op_retty
 from .lifting import lift, lifters
-from .native import ffi, pvc
+from .native import pvc
 
 # aliases....
 IRStmt = stmt
@@ -70,7 +70,6 @@ __all__ = [
     "get_op_retty",
     "lift",
     "lifters",
-    "ffi",
     "pvc",
     "IRStmt",
     "IRExpr",

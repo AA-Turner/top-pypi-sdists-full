@@ -1,0 +1,1 @@
+import"./rolldown-runtime-CWfV2p-C.js";var e=function(e){return e.Cloud=`cloud`,e.Local=`local`,e.Desktop=`desktop`,e.Mac=`mac`,e.Windows=`windows`,e}({});export{e as t};

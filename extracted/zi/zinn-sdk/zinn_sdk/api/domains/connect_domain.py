@@ -33,6 +33,11 @@ def _get_kwargs(
 def _parse_response(
     *, client: AuthenticatedClient | Client, response: httpx.Response
 ) -> ConnectedDomain | Error | None:
+    if response.status_code == 200:
+        response_200 = ConnectedDomain.from_dict(response.json())
+
+        return response_200
+
     if response.status_code == 201:
         response_201 = ConnectedDomain.from_dict(response.json())
 
@@ -97,9 +102,10 @@ def sync_detailed(
     path — we become the authoritative DNS, **not** the registrar — so it needs no registrar credential
     and is how "premium DNS included on every plan" is delivered.
 
-    The domain must be a zone apex (a subdomain is a `422`) and must not already exist on the platform
-    (a `409` — worded so it never confirms another tenant holds it). Requires `domains.dns.manage`, the
-    same authority that governs the records this makes editable.
+    The domain must be a zone apex (a subdomain is a `422`) and must not already exist on another
+    account (a `409` — worded so it never confirms another tenant holds it). A name already in the
+    caller's own account answers `200` with the same body (idempotent). Requires `domains.dns.manage`,
+    the same authority that governs the records this makes editable.
 
     ⛔ There is deliberately **no `product_line` field**: it is derived server-side from the org's
     subscriptions, because it decides whether shared fleet A/AAAA records are hidden from this customer.
@@ -140,9 +146,10 @@ def sync(
     path — we become the authoritative DNS, **not** the registrar — so it needs no registrar credential
     and is how "premium DNS included on every plan" is delivered.
 
-    The domain must be a zone apex (a subdomain is a `422`) and must not already exist on the platform
-    (a `409` — worded so it never confirms another tenant holds it). Requires `domains.dns.manage`, the
-    same authority that governs the records this makes editable.
+    The domain must be a zone apex (a subdomain is a `422`) and must not already exist on another
+    account (a `409` — worded so it never confirms another tenant holds it). A name already in the
+    caller's own account answers `200` with the same body (idempotent). Requires `domains.dns.manage`,
+    the same authority that governs the records this makes editable.
 
     ⛔ There is deliberately **no `product_line` field**: it is derived server-side from the org's
     subscriptions, because it decides whether shared fleet A/AAAA records are hidden from this customer.
@@ -178,9 +185,10 @@ async def asyncio_detailed(
     path — we become the authoritative DNS, **not** the registrar — so it needs no registrar credential
     and is how "premium DNS included on every plan" is delivered.
 
-    The domain must be a zone apex (a subdomain is a `422`) and must not already exist on the platform
-    (a `409` — worded so it never confirms another tenant holds it). Requires `domains.dns.manage`, the
-    same authority that governs the records this makes editable.
+    The domain must be a zone apex (a subdomain is a `422`) and must not already exist on another
+    account (a `409` — worded so it never confirms another tenant holds it). A name already in the
+    caller's own account answers `200` with the same body (idempotent). Requires `domains.dns.manage`,
+    the same authority that governs the records this makes editable.
 
     ⛔ There is deliberately **no `product_line` field**: it is derived server-side from the org's
     subscriptions, because it decides whether shared fleet A/AAAA records are hidden from this customer.
@@ -219,9 +227,10 @@ async def asyncio(
     path — we become the authoritative DNS, **not** the registrar — so it needs no registrar credential
     and is how "premium DNS included on every plan" is delivered.
 
-    The domain must be a zone apex (a subdomain is a `422`) and must not already exist on the platform
-    (a `409` — worded so it never confirms another tenant holds it). Requires `domains.dns.manage`, the
-    same authority that governs the records this makes editable.
+    The domain must be a zone apex (a subdomain is a `422`) and must not already exist on another
+    account (a `409` — worded so it never confirms another tenant holds it). A name already in the
+    caller's own account answers `200` with the same body (idempotent). Requires `domains.dns.manage`,
+    the same authority that governs the records this makes editable.
 
     ⛔ There is deliberately **no `product_line` field**: it is derived server-side from the org's
     subscriptions, because it decides whether shared fleet A/AAAA records are hidden from this customer.

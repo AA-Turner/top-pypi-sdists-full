@@ -1,4 +1,5 @@
-"""The fail-open client kind, version and device headers: telemetry, never authorization identity.
+"""The fail-open client kind, version and device headers: never grant anything; the device header may
+refuse on the doors listed in `app/capture/ingestion/DESIGN.md`.
 
 One bounded wire shape for the CLI sender and the hosted MCP receiver.
 """
@@ -12,8 +13,9 @@ from contextlib import contextmanager
 
 CLIENT_KIND_HEADER = "X-Probe-Client"
 CLIENT_VERSION_HEADER = "X-Probe-Client-Version"
-#: The MACHINE a request came from: attribution only, never authorization. Matched inside the
-#: authenticated user and team, so a forged value picks one of the caller's own devices or nothing.
+#: The MACHINE a request came from. Never grants; may refuse on the doors listed in
+#: `app/capture/ingestion/DESIGN.md`. Matched inside the authenticated user and team, so a forged
+#: value picks one of the caller's own devices or nothing.
 DEVICE_HEADER = "X-Probe-Device"
 
 #: Mirrors the server's `parse_device_instance_id` and the CHECKs in control/028 and

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# CI dependency: .github/workflows/release-staging.yml and release-prod.yml, in the
-# real-model jobs (release-*-real-models and release-*-real-models-agent).
+# CI dependency: .github/workflows/release-staging.yml and
+# release-prod-real-models.yml, in the real-model jobs (release-*-real-models and
+# release-*-real-models-agent).
 #
 # Mint a short-term Bedrock bearer token from the job's AWS credentials, mask it,
 # and export it as PLATFORM_BEDROCK_KEY through $GITHUB_ENV.

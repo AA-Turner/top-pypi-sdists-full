@@ -71,6 +71,8 @@ ignore = [
 "python/serpyco_rs/_json_schema/_entities.py" = [
     "N815", # mixed-case-variable-name
 ]
+"tools/check_sdist.py" = ["T201"]
+"tools/pgo_audit.py" = ["T201"]
 
 [lint.flake8-quotes]
 inline-quotes = "single"

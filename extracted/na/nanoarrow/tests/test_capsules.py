@@ -16,11 +16,11 @@
 # under the License.
 
 import pytest
+
+import nanoarrow as na
 from nanoarrow.c_array import allocate_c_array
 from nanoarrow.c_array_stream import allocate_c_array_stream
 from nanoarrow.c_schema import allocate_c_schema
-
-import nanoarrow as na
 
 pa = pytest.importorskip("pyarrow")
 
@@ -153,22 +153,40 @@ def test_import_from_c_errors():
     # ensure proper error is raised in case of wrong object or wrong capsule
     pa_arr = pa.array([1, 2, 3], pa.int32())
 
-    with pytest.raises(ValueError):
+    with pytest.raises(
+        ValueError,
+        match="PyCapsule_GetPointer called with invalid PyCapsule object",
+    ):
         CSchema._import_from_c_capsule("wrong")
 
-    with pytest.raises(ValueError):
+    with pytest.raises(
+        ValueError,
+        match="PyCapsule_GetPointer called with invalid PyCapsule object",
+    ):
         CSchema._import_from_c_capsule(pa_arr.__arrow_c_array__())
 
-    with pytest.raises(ValueError):
+    with pytest.raises(
+        ValueError,
+        match="PyCapsule_GetPointer called with invalid PyCapsule object",
+    ):
         CArray._import_from_c_capsule("wrong", "wrong")
 
-    with pytest.raises(ValueError):
+    with pytest.raises(
+        ValueError,
+        match="PyCapsule_GetPointer called with invalid PyCapsule object",
+    ):
         CArray._import_from_c_capsule(
             pa_arr.__arrow_c_array__(), pa_arr.type.__arrow_c_schema__()
         )
 
-    with pytest.raises(ValueError):
+    with pytest.raises(
+        ValueError,
+        match="PyCapsule_GetPointer called with invalid PyCapsule object",
+    ):
         CArrayStream._import_from_c_capsule("wrong")
 
-    with pytest.raises(ValueError):
+    with pytest.raises(
+        ValueError,
+        match="PyCapsule_GetPointer called with invalid PyCapsule object",
+    ):
         CArrayStream._import_from_c_capsule(pa_arr.__arrow_c_array__())

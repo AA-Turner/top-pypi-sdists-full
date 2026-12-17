@@ -1,22 +1,16 @@
 # -*- coding: utf-8 -*-
 """
-This module provides functionalities for handling custom fonts within PDF documents.
+Validate TrueType fonts and embed them in PDF AcroForm resources.
 
-It includes functions for registering fonts with ReportLab and within the PDF's AcroForm,
-allowing these fonts to be used when filling form fields. The module also provides utilities
-for extracting font information from TTF streams and managing font names within a PDF.
+This module reads font names and glyph widths, adds metrics for field
+appearances and delegates temporary ReportLab registration to reportlab_fonts.
 """
 
-from contextlib import contextmanager
-from functools import lru_cache
 from io import BytesIO
 from re import sub
-from typing import Generator
-from uuid import uuid4
 from zlib import compress
 
 from fontTools.ttLib import TTFont as FT_TTFont
-from pypdf import PdfReader, PdfWriter
 from pypdf.generic import (
     ArrayObject,
     DictionaryObject,
@@ -25,10 +19,9 @@ from pypdf.generic import (
     NumberObject,
     StreamObject,
 )
-from reportlab.pdfbase.pdfmetrics import _fonts
-from reportlab.pdfbase.ttfonts import TTFError, TTFont
 
 from .assets.blank import BlankPage
+from .cache import cached
 from .constants import (
     DEFAULT_ASSUMED_GLYPH_WIDTH,
     DR,
@@ -63,40 +56,10 @@ from .constants import (
     WinAnsiEncoding,
 )
 from .form_fonts import get_font_names_in_use, get_new_font_name
+from .pypdf_adapter import add_object, edit_pdf, read_pdf, reading_pdf, write_pdf
 from .raw.text import RawText
+from .reportlab_fonts import get_base_font_name, temporary_font_registration
 from .watermark import create_watermarks_and_draw
-
-
-@lru_cache(maxsize=8)
-def validate_font(font_name: str, ttf_stream: bytes) -> bool:
-    """
-    Validates a TrueType font stream.
-
-    This checks if the provided stream is a valid TrueType font by parsing it
-    with ReportLab's TTFont.
-
-    Args:
-        font_name (str): The name of the font.
-        ttf_stream (bytes): The font file data in TTF format. This should be the raw
-            bytes of the TTF file.
-
-    Returns:
-        bool: True if the font stream is valid, False otherwise.
-            Returns False if a TTFError occurs during parsing, which usually
-            indicates an invalid TTF stream.
-    """
-    buff = BytesIO()
-    buff.write(ttf_stream)
-    buff.seek(0)
-
-    try:
-        TTFont(name=font_name, filename=buff)
-        result = True
-    except TTFError:
-        result = False
-
-    buff.close()
-    return result
 
 
 def _get_additional_font_params(pdf: bytes, base_font_name: str) -> tuple:
@@ -122,7 +85,7 @@ def _get_additional_font_params(pdf: bytes, base_font_name: str) -> tuple:
     """
     font_descriptor_params = {}
     font_dict_params = {}
-    reader = PdfReader(BytesIO(pdf))
+    reader = read_pdf(pdf)
     first_page = reader.get_page(0)
 
     for font in first_page[Resources][Font].values():
@@ -189,50 +152,7 @@ def compute_font_glyph_widths(ttf_file: BytesIO, missing_width: float) -> list[f
     return widths
 
 
-@contextmanager
-def temporary_font_registration(
-    fonts: list[tuple[str, bytes]],
-) -> Generator[dict[str, str], None, None]:
-    """
-    Registers a list of fonts temporarily with unique names, yielding a mapping
-    from the original font names to the unique names.
-
-    The fonts are inserted into ReportLab's global font registry for the duration
-    of the context manager. Every inserted entry is tracked independently of the
-    alias mapping and removed on exit, including setup and drawing failures.
-    Repeated aliases resolve to the last registration. Cleanup only removes
-    entries still referencing the font objects inserted by this context.
-
-    Sequential and nested contexts are supported. Callers must serialize threaded
-    PyPDFForm and direct ReportLab operations in the same process for the entire
-    operation; this context manager does not synchronize the global registry.
-
-    Args:
-        fonts (list[tuple[str, bytes]]): A list of tuples, each containing a font name and its TTF stream.
-
-    Yields:
-        dict: A mapping of the original font names to the temporary unique names used by ReportLab.
-    """
-    font_mapping = {}
-    registered_fonts = {}
-    try:
-        for font_name, ttf_stream in fonts:
-            rl_name = uuid4().hex
-            while rl_name in _fonts:
-                rl_name = uuid4().hex
-            font = TTFont(rl_name, BytesIO(ttf_stream))
-            registered_fonts[rl_name] = font
-            _fonts[rl_name] = font
-            font_mapping[font_name] = rl_name
-
-        yield font_mapping
-    finally:
-        for rl_name, font in registered_fonts.items():
-            if _fonts.get(rl_name) is font:
-                del _fonts[rl_name]
-
-
-@lru_cache(maxsize=8)
+@cached
 def _get_watermark_with_font(ttf_stream: bytes) -> bytes:
     """
     Creates a watermark PDF with a single space character using the specified font.
@@ -240,7 +160,7 @@ def _get_watermark_with_font(ttf_stream: bytes) -> bytes:
     This function is primarily used to generate a dummy PDF page that includes
     a specific font. `register_font_acroform` can then inspect that page's font
     resources for descriptor values needed when `/NeedAppearances` support is
-    requested. The result is cached for performance.
+    requested. The result can be reused while caching is enabled.
 
     Args:
         ttf_stream (bytes): The TrueType font stream to use.
@@ -255,7 +175,7 @@ def _get_watermark_with_font(ttf_stream: bytes) -> bytes:
         )[0]
 
 
-@lru_cache(maxsize=8)
+@cached
 def _compress_ttf(ttf_stream: bytes) -> bytes:
     """
     Compresses a TrueType font stream for embedding in a PDF.
@@ -286,7 +206,7 @@ def _add_metrics(
         ttf_stream (bytes): The font file data in TTF format.
     """
     font_descriptor_params, font_dict_params = _get_additional_font_params(
-        _get_watermark_with_font(ttf_stream), _get_base_font_name(ttf_stream)
+        _get_watermark_with_font(ttf_stream), get_base_font_name(ttf_stream)
     )
 
     font_descriptor.update(
@@ -307,14 +227,15 @@ def _add_metrics(
         )
 
 
-@lru_cache(maxsize=8)
+@cached
 def add_font_metrics(pdf: bytes, fonts: tuple[tuple[str, bytes], ...]) -> bytes:
     """
     Adds the font metrics that appearance generation uses to registered fonts.
 
     `register_font_acroform` adds these metrics only when `need_appearances` is
     enabled. This adds the same entries to fonts registered without them, so each
-    font keeps its AcroForm resource name. The result is cached for performance.
+    font keeps its AcroForm resource name. The result can be reused while
+    caching is enabled.
 
     Args:
         pdf (bytes): The PDF file data.
@@ -324,16 +245,13 @@ def add_font_metrics(pdf: bytes, fonts: tuple[tuple[str, bytes], ...]) -> bytes:
     Returns:
         bytes: The PDF with the font metrics added.
     """
-    writer = PdfWriter(BytesIO(pdf))
-    resources = writer._root_object[AcroForm][DR][Font]  # type: ignore # noqa: SLF001 # pylint: disable=W0212
+    writer = edit_pdf(pdf)
+    resources = writer.root_object[AcroForm][DR][Font]
     for name, ttf_stream in fonts:
         font_dict = resources[name]
         _add_metrics(font_dict, font_dict[FontDescriptor], ttf_stream)
 
-    with BytesIO() as f:
-        writer.write(f)
-        f.seek(0)
-        return f.read()
+    return write_pdf(writer)
 
 
 def register_font_acroform(
@@ -365,8 +283,8 @@ def register_font_acroform(
         tuple: A tuple containing the modified PDF data as bytes and the new font name
             (str) that was assigned to the registered font within the PDF.
     """
-    base_font_name = _get_base_font_name(ttf_stream)
-    writer = PdfWriter(BytesIO(pdf))
+    base_font_name = get_base_font_name(ttf_stream)
+    writer = edit_pdf(pdf)
 
     font_file_stream = StreamObject()
     compressed_ttf = _compress_ttf(ttf_stream)
@@ -378,7 +296,7 @@ def register_font_acroform(
             NameObject(Filter): NameObject(FlateDecode),
         }
     )
-    font_file_ref = writer._add_object(font_file_stream)  # type: ignore # noqa: SLF001 # # pylint: disable=W0212
+    font_file_ref = add_object(writer, font_file_stream)
 
     font_descriptor = DictionaryObject()
     font_descriptor.update(
@@ -388,7 +306,7 @@ def register_font_acroform(
             NameObject(FontFile2): font_file_ref,
         }
     )
-    font_descriptor_ref = writer._add_object(font_descriptor)  # type: ignore # noqa: SLF001 # # pylint: disable=W0212
+    font_descriptor_ref = add_object(writer, font_descriptor)
 
     font_dict = DictionaryObject()
     font_dict.update(
@@ -404,13 +322,13 @@ def register_font_acroform(
     if need_appearances:
         _add_metrics(font_dict, font_descriptor, ttf_stream)
 
-    font_dict_ref = writer._add_object(font_dict)  # type: ignore # noqa: SLF001 # # pylint: disable=W0212
+    font_dict_ref = add_object(writer, font_dict)
 
-    if AcroForm not in writer._root_object:  # type: ignore # noqa: SLF001 # # pylint: disable=W0212
-        writer._root_object[NameObject(AcroForm)] = DictionaryObject(  # type: ignore # noqa: SLF001 # pylint: disable=W0212
+    if AcroForm not in writer.root_object:
+        writer.root_object[NameObject(AcroForm)] = DictionaryObject(
             {NameObject(Fields): ArrayObject([])}
         )
-    acroform = writer._root_object[AcroForm]  # type: ignore # noqa: SLF001 # # pylint: disable=W0212
+    acroform = writer.root_object[AcroForm]
 
     if DR not in acroform:
         acroform[NameObject(DR)] = DictionaryObject()
@@ -423,29 +341,10 @@ def register_font_acroform(
     new_font_name = get_new_font_name({*fonts, *get_font_names_in_use(writer)})
     fonts[NameObject(new_font_name)] = font_dict_ref
 
-    with BytesIO() as f:
-        writer.write(f)
-        f.seek(0)
-        return f.read(), new_font_name
+    return write_pdf(writer), new_font_name
 
 
-@lru_cache(maxsize=8)
-def _get_base_font_name(ttf_stream: bytes) -> str:
-    """
-    Extracts the base font name from a TrueType font stream.
-
-    This function parses the TTF stream with ReportLab to extract the font's face
-    name, prefixes it with ``/`` for use as a PDF name, and caches the result.
-
-    Args:
-        ttf_stream (bytes): The font file data in TTF format.
-
-    Returns:
-        str: The base font name, prefixed with a forward slash.
-    """
-    return f"/{TTFont(name='new_font', filename=BytesIO(ttf_stream)).face.name.ustr}"
-
-
+@reading_pdf()
 def get_font_resource_names(pdf: bytes) -> set:
     """
     Gets the names of the font resources in a PDF document's AcroForm.
@@ -459,7 +358,7 @@ def get_font_resource_names(pdf: bytes) -> set:
     Returns:
         set: The resource names, empty if the AcroForm has no font resources.
     """
-    reader = PdfReader(BytesIO(pdf))
+    reader = read_pdf(pdf)
     try:
         fonts = reader.root_object[AcroForm][DR][Font]
     except KeyError:
@@ -469,6 +368,7 @@ def get_font_resource_names(pdf: bytes) -> set:
     return {NameObject(key).renumber().decode() for key in fonts}
 
 
+@reading_pdf()
 def get_all_available_fonts(pdf: bytes) -> dict:
     """
     Retrieves all available fonts from a PDF document's AcroForm.
@@ -487,7 +387,7 @@ def get_all_available_fonts(pdf: bytes) -> dict:
             (without the leading slash) and the values are the corresponding font
             identifiers in the PDF. Returns an empty dictionary if no fonts are found.
     """
-    reader = PdfReader(BytesIO(pdf))
+    reader = read_pdf(pdf)
     try:
         fonts = reader.root_object[AcroForm][DR][Font]
     except KeyError:

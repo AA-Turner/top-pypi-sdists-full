@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: statsig
-Version: 0.72.1
+Version: 0.72.2
 Summary: Statsig Python Server SDK
 Home-page: https://github.com/statsig-io/python-sdk
 Author: Statsig
@@ -13,18 +13,19 @@ Classifier: Topic :: Software Development :: Libraries
 Requires-Python: >=3.7
 Description-Content-Type: text/markdown
 License-File: LICENSE
-Requires-Dist: requests
+Requires-Dist: requests>=2.33.0; python_version >= "3.10"
+Requires-Dist: requests>=2.32.4; python_version >= "3.8" and python_version < "3.10"
+Requires-Dist: requests>=2.31.0; python_version < "3.8"
 Requires-Dist: ua_parser
 Requires-Dist: ip3country
 Requires-Dist: grpcio
 Requires-Dist: protobuf
 Requires-Dist: ijson
 Requires-Dist: typing-extensions
-Requires-Dist: brotli
+Requires-Dist: brotli>=1.2.1
 Provides-Extra: test
 Requires-Dist: requests; extra == "test"
 Requires-Dist: user_agents; extra == "test"
-Requires-Dist: semver; extra == "test"
 Dynamic: author
 Dynamic: author-email
 Dynamic: classifier

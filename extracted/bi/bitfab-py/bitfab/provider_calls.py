@@ -1245,9 +1245,7 @@ def _recorded_call(
     ):
         return None
     if ownership != NODE_RECORDS_CALL and (
-        call.method in session.exclude
-        or span_name in session.exclude
-        or not subtree.admits_llm_call(session)
+        call.method in session.exclude or span_name in session.exclude
     ):
         return None
     if _streams(call, kwargs):

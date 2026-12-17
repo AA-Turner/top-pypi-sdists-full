@@ -64,7 +64,7 @@ class DiscoveryConnectionsV1Api:
     ) -> DiscoveryConnection:
         """Create Discovery Connection
 
-        Creates an organization-scoped discovery connection: one platform's credentials and scope, held once for every discovery source under it. A source and a scan config are created for each of the platform's vendors that no adopted source covers. Sensitive fields are stored outside Postgres and never returned. Requires organization_create_discovery_source permission.
+        Creates an organization-scoped discovery connection: one platform's credentials and scope, held once for every discovery source under it. A source and a scan config are created for each of the platform's vendors that no adopted source covers. Sensitive fields are stored outside Postgres and never returned. Requires organization_create_discovery_source permission, and discovery_source_delete on the organization as well when an adopted source is merged into another of its vendor, which deletes it.
 
         :param post_discovery_connection: (required)
         :type post_discovery_connection: PostDiscoveryConnection
@@ -134,7 +134,7 @@ class DiscoveryConnectionsV1Api:
     ) -> ApiResponse[DiscoveryConnection]:
         """Create Discovery Connection
 
-        Creates an organization-scoped discovery connection: one platform's credentials and scope, held once for every discovery source under it. A source and a scan config are created for each of the platform's vendors that no adopted source covers. Sensitive fields are stored outside Postgres and never returned. Requires organization_create_discovery_source permission.
+        Creates an organization-scoped discovery connection: one platform's credentials and scope, held once for every discovery source under it. A source and a scan config are created for each of the platform's vendors that no adopted source covers. Sensitive fields are stored outside Postgres and never returned. Requires organization_create_discovery_source permission, and discovery_source_delete on the organization as well when an adopted source is merged into another of its vendor, which deletes it.
 
         :param post_discovery_connection: (required)
         :type post_discovery_connection: PostDiscoveryConnection
@@ -204,7 +204,7 @@ class DiscoveryConnectionsV1Api:
     ) -> RESTResponseType:
         """Create Discovery Connection
 
-        Creates an organization-scoped discovery connection: one platform's credentials and scope, held once for every discovery source under it. A source and a scan config are created for each of the platform's vendors that no adopted source covers. Sensitive fields are stored outside Postgres and never returned. Requires organization_create_discovery_source permission.
+        Creates an organization-scoped discovery connection: one platform's credentials and scope, held once for every discovery source under it. A source and a scan config are created for each of the platform's vendors that no adopted source covers. Sensitive fields are stored outside Postgres and never returned. Requires organization_create_discovery_source permission, and discovery_source_delete on the organization as well when an adopted source is merged into another of its vendor, which deletes it.
 
         :param post_discovery_connection: (required)
         :type post_discovery_connection: PostDiscoveryConnection
@@ -1744,7 +1744,7 @@ class DiscoveryConnectionsV1Api:
     ) -> DiscoveryConnection:
         """Update Discovery Connection
 
-        Updates a discovery connection. Fields left out keep their current value. A change to the schedule, lookback window or engines is written through to the scan configs the connection created. Requires discovery_source_update permission on the organization.
+        Updates a discovery connection. Fields left out keep their current value. A change to the schedule, lookback window or engines is written through to the scan configs the connection created. Requires discovery_source_update permission on the organization, and discovery_source_delete as well when an adopted source is merged into the connection's source of its vendor, which deletes it.
 
         :param discovery_connection_id: ID of the discovery connection. (required)
         :type discovery_connection_id: str
@@ -1818,7 +1818,7 @@ class DiscoveryConnectionsV1Api:
     ) -> ApiResponse[DiscoveryConnection]:
         """Update Discovery Connection
 
-        Updates a discovery connection. Fields left out keep their current value. A change to the schedule, lookback window or engines is written through to the scan configs the connection created. Requires discovery_source_update permission on the organization.
+        Updates a discovery connection. Fields left out keep their current value. A change to the schedule, lookback window or engines is written through to the scan configs the connection created. Requires discovery_source_update permission on the organization, and discovery_source_delete as well when an adopted source is merged into the connection's source of its vendor, which deletes it.
 
         :param discovery_connection_id: ID of the discovery connection. (required)
         :type discovery_connection_id: str
@@ -1892,7 +1892,7 @@ class DiscoveryConnectionsV1Api:
     ) -> RESTResponseType:
         """Update Discovery Connection
 
-        Updates a discovery connection. Fields left out keep their current value. A change to the schedule, lookback window or engines is written through to the scan configs the connection created. Requires discovery_source_update permission on the organization.
+        Updates a discovery connection. Fields left out keep their current value. A change to the schedule, lookback window or engines is written through to the scan configs the connection created. Requires discovery_source_update permission on the organization, and discovery_source_delete as well when an adopted source is merged into the connection's source of its vendor, which deletes it.
 
         :param discovery_connection_id: ID of the discovery connection. (required)
         :type discovery_connection_id: str

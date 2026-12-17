@@ -15,7 +15,8 @@ class ListAiUsageResponse200BucketsItem:
     Attributes:
         key (str): the grouped dimension's value (the step, when grouping by agent); empty when grouping by model
         source (ListAiUsageResponse200BucketsItemSource):
-        agent (str): the saved agent the step ran as, empty for an inline step, when grouping by agent; empty otherwise
+        agent (str): when grouping by agent, the saved agent the step ran as (empty for an inline step), or for a script
+            row `script:<path>` or `app:<path>`, empty for an inline script; empty otherwise
         provider (str):
         model (str):
         input_tokens (int):

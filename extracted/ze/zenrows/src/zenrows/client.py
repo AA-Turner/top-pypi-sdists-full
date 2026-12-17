@@ -12,6 +12,7 @@ For the async (job-based) Batch API, see `zenrows.ZenRowsBatchClient`.
 """
 
 import asyncio
+import base64
 import math
 import numbers
 import os
@@ -21,6 +22,7 @@ import time
 import warnings
 from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from functools import partial
 from typing import Any
 from urllib.parse import quote
@@ -65,6 +67,61 @@ def is_no_data_extracted(response: requests.Response) -> bool:
     charged, and the client does not retry it."""
     code = _error_code(response)
     return response.status_code == 422 and code is not None and code.lower() == _NO_DATA_EXTRACTED
+
+
+class NotCreditsResponseError(ValueError):
+    """The response is not the body `include=credits` returns: the request
+    did not send `include=credits`, or the response is an error."""
+
+
+@dataclass(frozen=True)
+class CreditsResponse:
+    """The body Fetch returns for a successful request sent with
+    `params={"include": "credits"}`.
+
+    `content` is the body the same request returns without `include`, as a
+    string. It stays a string when that body is JSON (`extract`,
+    `css_extractor`, `outputs`, `json_response`): parse it yourself. When
+    `encoding` is `"base64"`, it holds a binary body (a screenshot, a PDF)
+    base64-encoded: use `body()`. `credits` is the number of credits billed
+    for the call, the same value as the `X-Request-Credits` header.
+    """
+
+    content: str
+    encoding: str
+    credits: int
+
+    def body(self) -> bytes:
+        """The page's bytes, decoding `content` when `encoding` is `"base64"`."""
+        if self.encoding == "base64":
+            return base64.b64decode(self.content)
+        if self.encoding == "utf8":
+            return self.content.encode("utf-8")
+        raise ValueError(f"unknown content encoding {self.encoding!r}")
+
+
+def parse_credits_response(response: requests.Response) -> CreditsResponse:
+    """Decode the body of a successful request sent with `include=credits`.
+
+    Raises `NotCreditsResponseError` for an error response or any other body.
+    """
+    if not 200 <= response.status_code < 300:
+        raise NotCreditsResponseError(f"status {response.status_code} is not a success")
+    try:
+        payload = response.json()
+    except ValueError as exc:
+        raise NotCreditsResponseError("body is not JSON") from exc
+    if (
+        not isinstance(payload, dict)
+        or not isinstance(payload.get("content"), str)
+        or not isinstance(payload.get("encoding"), str)
+        or not isinstance(payload.get("credits"), int)
+        or isinstance(payload.get("credits"), bool)
+    ):
+        raise NotCreditsResponseError("body is not an include=credits response")
+    return CreditsResponse(
+        content=payload["content"], encoding=payload["encoding"], credits=payload["credits"]
+    )
 
 
 def _retry_count(retries: Any) -> int:
@@ -161,7 +218,7 @@ def _check_domain(domain: str) -> None:
 def _prepared_domains_request(method: str, url: str, **kwargs: Any) -> requests.Response:
     # Not through `requests_session`: its retry adapter would retry a 429 or
     # 503, which these endpoints use for answers to read (out_of_allowance,
-    # overloaded). The Go and Node SDKs skip client retries here too.
+    # domain_rejection_limit, overloaded). The Go and Node SDKs skip client retries here too.
     with requests.Session() as session:
         return session.request(method, url, **kwargs)
 
@@ -186,9 +243,13 @@ class PreparedDomainError(Exception):
     `code` is the problem's `code` member, for example `invalid_argument`
     (400), `not_found` (404), `in_progress` (409: a preparation is already
     running, read its status instead of resubmitting), `out_of_allowance`
-    (429: no preparations left this month), or `overloaded` / `disabled`
-    (503); None when the body has no code. `problem` holds the whole body,
-    or None when it was not JSON.
+    (429: no preparations left this month), `domain_rejection_limit` (429:
+    this domain's preparations were rejected as many times as this month
+    allows; don't retry it this month, other domains still work), or
+    `overloaded` / `disabled` (503); None when the body has no code.
+    `problem` holds the whole body, or None when it was not JSON; a
+    `domain_rejection_limit` body also carries `domain`, `rejected`,
+    `limit` and `month`.
     """
 
     def __init__(
@@ -439,7 +500,7 @@ class ZenRowsClient:
         Raises `ValueError` for an empty `domain`, before any request, and
         `PreparedDomainError` on a non-2xx answer, for example 400
         `invalid_argument`, 409 `in_progress`, 429 `out_of_allowance` or
-        503 `overloaded` / `disabled`.
+        `domain_rejection_limit`, or 503 `overloaded` / `disabled`.
         """
         _check_domain(domain)
         response = _prepared_domains_request(

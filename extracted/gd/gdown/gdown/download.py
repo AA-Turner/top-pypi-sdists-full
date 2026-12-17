@@ -3,6 +3,7 @@ import contextlib
 import datetime
 import email.utils
 import hashlib
+import itertools
 import os
 import os.path as osp
 import random
@@ -42,13 +43,28 @@ from .parse_url import parse_url
 CHUNK_SIZE: Final = 512 * 1024  # 512KB
 home = osp.expanduser("~")
 DEFAULT_COOKIES_FILE: Final = osp.join(home, ".cache/gdown/cookies.txt")
+DEFAULT_USER_AGENT: Final = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36"  # NOQA: E501
 
 GoogleDriveFileToDownload = collections.namedtuple(
     "GoogleDriveFileToDownload", ("id", "path", "local_path")
 )
 
 
-def get_url_from_gdrive_confirmation(contents: str) -> str:  # noqa: GR005 -- public API accepts both call styles
+_MISSING_DOWNLOAD_LINK_MESSAGE: Final = (
+    "Cannot retrieve the public link of the file. "
+    "You may need to change the permission to "
+    "'Anyone with the link', or have had many accesses. "
+    "Check FAQ in https://github.com/wkentaro/gdown?tab=readme-ov-file#faq."
+)
+
+
+@dataclass(frozen=True)
+class _ConfirmationPage:
+    download_url: str | None
+    google_error: str | None
+
+
+def _parse_confirmation_page(*, contents: str) -> _ConfirmationPage:
     url = ""
     for line in contents.splitlines():
         m = re.search(r'href="(\/uc\?export=download[^"]+)', line)
@@ -81,16 +97,20 @@ def get_url_from_gdrive_confirmation(contents: str) -> str:  # noqa: GR005 -- pu
             break
         m = re.search('<p class="uc-error-subcaption">(.*)</p>', line)
         if m:
-            error = m.groups()[0]
-            raise FileURLRetrievalError(error)
-    if not url:
-        raise FileURLRetrievalError(
-            "Cannot retrieve the public link of the file. "
-            "You may need to change the permission to "
-            "'Anyone with the link', or have had many accesses. "
-            "Check FAQ in https://github.com/wkentaro/gdown?tab=readme-ov-file#faq.",
-        )
-    return url
+            text = re.split(r"</?p\b", m.groups()[0], maxsplit=1, flags=re.I)[0]
+            caption = bs4.BeautifulSoup(f"<p>{text}</p>", features="html.parser")
+            for br in caption.find_all("br"):
+                br.replace_with(" ")
+            error = " ".join(caption.get_text().split())
+            return _ConfirmationPage(download_url=None, google_error=error or None)
+    return _ConfirmationPage(download_url=url or None, google_error=None)
+
+
+def get_url_from_gdrive_confirmation(contents: str) -> str:  # noqa: GR005 -- public API accepts both call styles
+    page = _parse_confirmation_page(contents=contents)
+    if page.download_url is None:
+        raise FileURLRetrievalError(page.google_error or _MISSING_DOWNLOAD_LINK_MESSAGE)
+    return page.download_url
 
 
 def _sanitize_filename(*, filename: str) -> str:
@@ -265,12 +285,14 @@ def _get_session(
     *,
     proxy: str | None,
     use_cookies: bool,
-    user_agent: str,
+    user_agent: str | None,
     cookies_file: str | None,
 ) -> tuple[requests.Session, str]:
     sess = requests.session()
 
-    sess.headers.update({"User-Agent": user_agent})
+    sess.headers.update(
+        {"User-Agent": DEFAULT_USER_AGENT if user_agent is None else user_agent}
+    )
 
     if proxy is not None:
         sess.proxies = {"http": proxy, "https": proxy}
@@ -387,6 +409,19 @@ def _validate_resumed_response(
     return int(match[3]) - offset if match[3] != "*" else int(match[2]) - offset + 1
 
 
+_GOOGLE_EXPORT_DEFAULT_FORMATS: Final = {
+    "document": "docx",
+    "spreadsheets": "xlsx",
+    "presentation": "pptx",
+}
+
+
+def _google_export_url(*, kind: str, file_id: str, format: str | None) -> str:
+    if format is None:
+        format = _GOOGLE_EXPORT_DEFAULT_FORMATS[kind]
+    return f"https://docs.google.com/{kind}/d/{file_id}/export?format={format}"
+
+
 def _get_download_response(
     *,
     sess: requests.Session,
@@ -401,6 +436,7 @@ def _get_download_response(
     cookies_file: str,
 ) -> tuple[requests.Response, str]:
     url_origin = url
+    export_url: str | None = None
     while True:
         responses.close()
         res = _get_response_with_retries(
@@ -416,46 +452,30 @@ def _get_download_response(
         if not gdrive_file_id:
             return res, url
 
-        if res.headers.get("Content-Type", "").startswith("text/html"):
+        if export_url is not None:
+            pass
+        elif res.headers.get("Content-Type", "").startswith("text/html"):
             assert res.url is not None
-            if "/document/" in res.url and "/export" not in res.url:
-                url = (
-                    "https://docs.google.com/document/d/{id}/export"
-                    "?format={format}".format(
-                        id=gdrive_file_id,
-                        format="docx" if format is None else format,
-                    )
-                )
-                continue
-            elif "/spreadsheets/" in res.url and "/export" not in res.url:
-                url = (
-                    "https://docs.google.com/spreadsheets/d/{id}/export"
-                    "?format={format}".format(
-                        id=gdrive_file_id,
-                        format="xlsx" if format is None else format,
-                    )
-                )
-                continue
-            elif "/presentation/" in res.url and "/export" not in res.url:
-                url = (
-                    "https://docs.google.com/presentation/d/{id}/export"
-                    "?format={format}".format(
-                        id=gdrive_file_id,
-                        format="pptx" if format is None else format,
-                    )
+            kind = next(
+                (
+                    kind
+                    for kind in _GOOGLE_EXPORT_DEFAULT_FORMATS
+                    if f"/{kind}/" in res.url
+                ),
+                None,
+            )
+            if kind is not None and "/export" not in res.url:
+                url = export_url = _google_export_url(
+                    kind=kind, file_id=gdrive_file_id, format=format
                 )
                 continue
         elif (
-            "Content-Disposition" in res.headers
-            and res.headers["Content-Disposition"].endswith("pptx")
-            and format not in {None, "pptx"}
+            format not in {None, "pptx"}
+            and "Content-Disposition" in res.headers
+            and (_get_filename_from_response(response=res) or "").endswith(".pptx")
         ):
-            url = (
-                "https://docs.google.com/presentation/d/{id}/export"
-                "?format={format}".format(
-                    id=gdrive_file_id,
-                    format="pptx" if format is None else format,
-                )
+            url = export_url = _google_export_url(
+                kind="presentation", file_id=gdrive_file_id, format=format
             )
             continue
 
@@ -488,33 +508,69 @@ def _get_download_response(
         ):
             url = f"https://drive.google.com/open?id={gdrive_file_id}"
             continue
-        try:
-            url = get_url_from_gdrive_confirmation(contents)
-        except FileURLRetrievalError as e:
-            message = (
-                "Failed to retrieve file url:\n\n{}\n\n"
-                "You may still be able to access the file from the browser:"
-                "\n\n\t{}\n\n"
-                "but Gdown can't. Please check connections and permissions."
-            ).format(
-                textwrap.indent("\n".join(textwrap.wrap(str(e))), prefix="\t"),
+        page = _parse_confirmation_page(contents=contents)
+        if page.download_url is not None:
+            url = page.download_url
+            continue
+        if export_url is not None:
+            raise FileURLRetrievalError(
+                f"Failed to export the file:\n\n\t{export_url}\n\n"
+                + (
+                    page.google_error
+                    or f"Google answered HTTP {res.status_code} instead of a "
+                    "download. The file may not support this format, or it may "
+                    "not be shared with 'Anyone with the link'."
+                )
+            )
+        reason = page.google_error or _MISSING_DOWNLOAD_LINK_MESSAGE
+        raise FileURLRetrievalError(
+            "Failed to retrieve file url:\n\n{}\n\n"
+            "You may still be able to access the file from the browser:"
+            "\n\n\t{}\n\n"
+            "but Gdown can't. Please check connections and permissions.".format(
+                textwrap.indent("\n".join(textwrap.wrap(reason)), prefix="\t"),
                 url_origin,
             )
-            raise FileURLRetrievalError(message)
+        )
+
+
+def _name_max(*, dirname: str) -> int:
+    try:
+        name_max = os.pathconf(dirname or ".", "PC_NAME_MAX")
+    except (AttributeError, OSError, ValueError):
+        return 255
+    return name_max if name_max > 0 else 255
+
+
+def _clip_name(*, name: str, size: int) -> str:
+    while name and len(os.fsencode(name)) > size:
+        name = name[:-1]
+    return name
+
+
+def _partial_file_prefix(*, output: str, suffix: str) -> str:
+    max_character_bytes = 4
+    basename = osp.basename(output)
+    budget = _name_max(dirname=osp.dirname(output)) - 8 - len(os.fsencode(suffix))
+    if len(os.fsencode(basename)) + max_character_bytes <= budget:
+        return basename
+    digest = "." + hashlib.sha256(os.fsencode(basename)).hexdigest()[:16]
+    return _clip_name(name=basename, size=budget - len(digest)) + digest
 
 
 def _prepare_partial_file(*, output: str, resume: bool) -> tuple[str, bool]:
     # NamedTemporaryFile names are prefix + 8 random characters + suffix, so the
     # length tells this output's partial files from those of a longer name that
     # shares the prefix (e.g. "report" and "report2").
-    basename = osp.basename(output)
-    suffix = ".part"
+    suffix = ".gdown.part"
+    dirname = osp.dirname(output) or "."
+    prefix = _partial_file_prefix(output=output, suffix=suffix)
     existing_tmp_files = []
-    for file in os.listdir(osp.dirname(output) or "."):
+    for file in os.listdir(dirname):
         if (
-            file.startswith(basename)
+            file.startswith(prefix)
             and file.endswith(suffix)
-            and len(file) == len(basename) + 8 + len(suffix)
+            and len(file) == len(prefix) + 8 + len(suffix)
         ):
             existing_tmp_files.append(osp.join(osp.dirname(output), file))
     if resume and existing_tmp_files:
@@ -529,13 +585,60 @@ def _prepare_partial_file(*, output: str, resume: bool) -> tuple[str, bool]:
     # Close the temporary file before reopening it for Windows compatibility (#153).
     tmp_file_obj = tempfile.NamedTemporaryFile(
         suffix=suffix,
-        prefix=basename,
+        prefix=prefix,
         dir=osp.dirname(output),
         delete=False,
     )
     tmp_file = tmp_file_obj.name
     tmp_file_obj.close()
     return tmp_file, False
+
+
+def _numbered_paths(*, path: str) -> Iterator[str]:
+    yield path
+    basename = osp.basename(path)
+    head = path[: len(path) - len(basename)]
+    name_max = _name_max(dirname=osp.dirname(path))
+    for number in itertools.count(1):
+        suffix = f".{number}"
+        yield head + _clip_name(name=basename, size=name_max - len(suffix)) + suffix
+
+
+def _first_unused_path(*, path: str) -> str:
+    return next(
+        candidate
+        for candidate in _numbered_paths(path=path)
+        if not osp.lexists(candidate)
+    )
+
+
+def _claim_path(*, tmp_file: str, candidate: str) -> bool:
+    try:
+        os.link(tmp_file, candidate)
+    except FileExistsError:
+        return False
+    except OSError:
+        try:
+            placeholder = os.open(candidate, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except FileExistsError:
+            return False
+        try:
+            os.close(placeholder)
+            os.replace(tmp_file, candidate)
+        except BaseException:
+            os.unlink(candidate)
+            raise
+        return True
+    os.unlink(tmp_file)
+    return True
+
+
+def _publish_without_replacing(*, tmp_file: str, path: str) -> str:
+    return next(
+        candidate
+        for candidate in _numbered_paths(path=path)
+        if _claim_path(tmp_file=tmp_file, candidate=candidate)
+    )
 
 
 def _iter_response_chunks(
@@ -548,9 +651,11 @@ def _iter_response_chunks(
     responses: contextlib.ExitStack,
     url: str,
     tmp_file: str | None,
+    partial_resumable: bool,
     start_size: int,
     flush: Callable[[], None],
     pbar: tqdm.tqdm | None,
+    require_disposition: bool,
 ) -> Iterator[tuple[bytes, int | None]]:
     downloaded = 0
     reconnect = start_size != 0
@@ -586,6 +691,11 @@ def _iter_response_chunks(
                 )
             else:
                 res.raise_for_status()
+                if require_disposition and "Content-Disposition" not in res.headers:
+                    raise DownloadError(
+                        "Server answered the retry with a page instead of the file; "
+                        "nothing was written."
+                    )
 
         content_length = (
             range_size
@@ -631,10 +741,11 @@ def _iter_response_chunks(
             if expected_size is not None:
                 message += f" but the server announced {total} bytes"
             if tmp_file is not None:
-                message += (
-                    f".\nThe received bytes are kept in {tmp_file}, which resume "
-                    "(--continue on the command line) picks up"
-                )
+                message += f".\nThe received bytes are kept in {tmp_file}"
+                if partial_resumable:
+                    message += (
+                        ", which resume (--continue on the command line) picks up"
+                    )
             incomplete = DownloadError(message + ".")
             incomplete.__cause__ = transfer_error
             transfer_error = incomplete
@@ -657,12 +768,14 @@ def _write_response(
     url: str,
     f: BinaryIO,
     tmp_file: str | None,
+    partial_resumable: bool,
     start_size: int,
     quiet: bool,
     speed: float | None,
     progress: Callable[[int, int | None], None] | None,
     hasher: "hashlib._Hash | None",
     stack: contextlib.ExitStack,
+    require_disposition: bool,
 ) -> None:
     pbar = None
     if not quiet:
@@ -684,9 +797,11 @@ def _write_response(
         responses=responses,
         url=url,
         tmp_file=tmp_file,
+        partial_resumable=partial_resumable,
         start_size=start_size,
         flush=f.flush,
         pbar=pbar,
+        require_disposition=require_disposition,
     ):
         _check_cancelled(cancel=retry.cancel)
         f.write(chunk)
@@ -728,6 +843,7 @@ def download(
     timeout: float | tuple[float, float] | None = None,
     retries: int = 0,
     cancel: threading.Event | None = None,
+    clobber: bool = False,  # noqa: FBT001, FBT002
 ) -> str | BinaryIO | GoogleDriveFileToDownload:  # noqa: GR005 -- public API accepts both call styles
     """Download file from URL.
 
@@ -738,7 +854,10 @@ def download(
     output:
         Output filename/directory. Default is basename of URL.
         If output is an existing directory or ends with a path separator,
-        the basename will be appended automatically.
+        the basename will be appended automatically. When the name comes from
+        the server this way (or output is None), an existing file or directory
+        is kept and the download is saved as name.1, name.2, ... unless
+        clobber is True.
     quiet:
         Suppress terminal output. Default is False.
     proxy:
@@ -802,13 +921,17 @@ def download(
         An event already set cancels before work. The event is never cleared.
         Partial files remain available for resume; caller-owned streams stay open.
         Once final-file publication starts, a late event does not cancel success.
+    clobber:
+        Replace an existing file whose name the server picked instead of saving
+        the download as name.1, name.2, ... Default is False. An output file
+        named by the caller is always replaced.
 
     Returns
     -------
     output:
-        Output filename when downloading. When skip_download is True, a
-        GoogleDriveFileToDownload whose path is the resolved Google Drive
-        filename.
+        Path the file was written to when downloading. When skip_download is
+        True, a GoogleDriveFileToDownload whose path is the resolved Google
+        Drive filename.
 
     Raises
     ------
@@ -838,9 +961,6 @@ def download(
     if id is not None:
         url = f"https://drive.google.com/uc?id={id}"
     assert url is not None
-    if user_agent is None:
-        # We need to use different user agent for file download c.f., folder
-        user_agent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_10_1) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/39.0.2171.95 Safari/537.36"  # NOQA: E501
     if log_messages is None:
         log_messages = {}
 
@@ -906,23 +1026,35 @@ def download(
         if filename_from_url is None:
             filename_from_url = _sanitize_filename(filename=osp.basename(url))
 
+        keep_existing = output is None and not clobber
         if output is None:
             output = filename_from_url
 
-        if isinstance(output, str) and (
-            output.endswith(("/", "\\")) or osp.isdir(output)
+        if (
+            isinstance(output, str)
+            and not keep_existing
+            and (output.endswith(("/", "\\")) or osp.isdir(output))
         ):
             if not osp.exists(output):
                 os.makedirs(output)
             output = osp.join(output, filename_from_url)
+            keep_existing = not clobber
 
+        partial_resumable = False
+        server_named_output = None
         if isinstance(output, str):
             if resume and os.path.isfile(output):
                 if not quiet:
                     print(f"Skipping already downloaded file {output}", file=sys.stderr)
                 return output
+            partial_resumable = not os.path.isfile(output)
+            if keep_existing:
+                server_named_output = output
+                output = _first_unused_path(path=output)
 
-            tmp_file, resume = _prepare_partial_file(output=output, resume=resume)
+            tmp_file, resume = _prepare_partial_file(
+                output=server_named_output or output, resume=resume
+            )
             f = open(tmp_file, "ab")
             stack.callback(f.close)
         else:
@@ -966,18 +1098,28 @@ def download(
             url=url,
             f=f,
             tmp_file=tmp_file,
+            partial_resumable=partial_resumable,
             start_size=start_size,
             quiet=quiet,
             speed=speed,
             progress=progress,
             hasher=hasher,
             stack=stack,
+            require_disposition=bool(gdrive_file_id),
         )
 
     _check_cancelled(cancel=cancel)
     if tmp_file is not None:
         assert isinstance(output, str)
-        shutil.move(tmp_file, output)
+        if server_named_output is None:
+            shutil.move(tmp_file, output)
+        else:
+            published = _publish_without_replacing(
+                tmp_file=tmp_file, path=server_named_output
+            )
+            if published != output and not quiet:
+                print(f"Saved as: {osp.abspath(published)}", file=sys.stderr)
+            output = published
     if isinstance(output, str) and last_modified_time:
         mtime = last_modified_time.timestamp()
         os.utime(output, (mtime, mtime))

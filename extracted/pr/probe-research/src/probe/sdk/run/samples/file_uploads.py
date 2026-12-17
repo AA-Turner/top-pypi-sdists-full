@@ -1,12 +1,12 @@
-"""One producer's sample files (bundles, spilled texts) through the run's artifact door. A file goes only once its
-bytes are stored or copied into the outbox; an upload that ended as a pointer row is handed to the outbox, which
-retries it (S2). Bundle names never repeat (D22)."""
+"""One producer's sample files (bundles, spilled texts, an eval row's `files=`) through the run's artifact door. A
+file goes only once its bytes are stored or copied into the outbox; an upload that ended as a pointer row is handed to
+the outbox, which retries it (S2). Bundle names never repeat (D22)."""
 
 from __future__ import annotations
 
 import re
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -14,13 +14,18 @@ from ...artifact.filetype import kind_to_send
 from ...delivery.journal.artifact_names.artifact_names import get_name_refusal, warn_skipped_name
 from ..files.uploads import collect_unstored
 from ..losses import LossKind
+from ....generated.samples.part import FIELD_OWNERS
 from .bundles import Bundle, get_artifact_kind
 from .prepare import get_spill_fields
+from .wire import get_default_seal_step
+from .rollout.rollout import RolloutCapture
 
 if TYPE_CHECKING:
     from ..run import Run
 
 SAFE_NAME = re.compile(r"[^A-Za-z0-9_.-]+")
+#: The part field naming an eval row's files (EL P5b); never sent itself (the contract has no such field).
+FILES_FIELD = "files"
 
 
 class FileUploads:
@@ -34,6 +39,50 @@ class FileUploads:
         self.folder = Path(_get_spool_folder(run)) / "sample-bundles" / str(run.id) / SAFE_NAME.sub("_", producer)
         #: Outbox op id -> the file it reads in place (no room to copy it): removed once the op is sent.
         self._read_in_place: dict[str, Path] = {}
+
+    def attach_files(self, samples: Iterable[Any], step: int | None, role: str) -> list[Any]:
+        """``samples`` with each part's `files` map (``{"audio": probe.Audio(...), "ref": "ref.wav"}``) uploaded and
+        named on its `environment` outputs (role = the `files` key), as a rollout's attached files are. Every file of
+        the call is attached before any part waits on its uploads, so they upload together. A file that fails costs
+        the part its files, never the part; a part whose role cannot name files (`environment`) sends none. Called
+        outside the producer's lock (C9)."""
+        parts = list(samples)
+        captures: list[tuple[int, dict, RolloutCapture]] = []
+        for index, sample in enumerate(parts):
+            if not isinstance(sample, Mapping) or FILES_FIELD not in sample:
+                continue
+            part = {name: value for name, value in sample.items() if name != FILES_FIELD}
+            parts[index] = part
+            try:
+                files = sample[FILES_FIELD]
+                if not isinstance(files, Mapping):
+                    raise TypeError(f"a sample's files= is a map of name -> probe.Audio / probe.Image / path, not "
+                                    f"{type(files).__name__}")  # fmt: skip
+                if not files or self._run.is_resumed_step(_get_seal_step(part, step)):
+                    continue  # nothing to attach, or a relaunch's re-sent step the samples door drops (C-4)
+                if str(part.get("role") or role) not in FIELD_OWNERS["environment"]:
+                    raise ValueError(f"files= goes on a generator part, not a {part.get('role') or role} part")
+                if part.get("environment"):
+                    raise ValueError("a part with files= names its files there, not in its own environment")
+                captures.append((index, part, self._attach_part_files(part, files, step)))
+            except Exception as exc:  # noqa: BLE001 -- the part goes without its files
+                self._record_failure("log files", exc)
+        for index, part, capture in captures:
+            parts[index] = RolloutCapture.update_part(part, capture.export())
+        return parts
+
+    def _attach_part_files(self, part: dict, files: Mapping[str, Any], step: int | None) -> RolloutCapture:
+        """One part's files on a capture keyed by its `key`, each at the part's scheduled or consumed step, else
+        the call's."""
+        key = part.get("key")
+        if not isinstance(key, str) or not key:
+            raise ValueError("a sample with files= needs its key")
+        file_step = next((value for value in (part.get("scheduled_step"), part.get("consumed_step"), step)
+                          if isinstance(value, int) and not isinstance(value, bool)), None)  # fmt: skip
+        capture = RolloutCapture(self._run, key)
+        for name, value in files.items():
+            capture.attach_media(str(name), value, role=str(name), step=file_step)
+        return capture
 
     def upload_bundle(self, bundle: Bundle) -> bool:
         """One closed bundle; True once its file may go. Its name carries the write epoch and its digest (D22): a
@@ -121,3 +170,10 @@ def _get_spool_folder(run: Run) -> str:
     journal = getattr(run._client, "journal", None)
     folder = getattr(journal, "dir", None)
     return str(folder) if folder else tempfile.gettempdir()
+
+
+def _get_seal_step(part: Mapping[str, Any], step: int | None) -> int | None:
+    """The step a part counts toward in its seal, as `PartPreparer` picks it (`resume.is_resumed_sample`)."""
+    if step is not None:
+        return step
+    return part["seal_step"] if part.get("seal_step") is not None else get_default_seal_step(part)

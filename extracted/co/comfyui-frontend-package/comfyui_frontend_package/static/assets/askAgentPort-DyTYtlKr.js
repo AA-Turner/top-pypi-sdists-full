@@ -1,0 +1,1 @@
+import"./rolldown-runtime-CWfV2p-C.js";import{Lt as e,X as t}from"./vendor-vue-core-C8iMKLmT.js";var n=Symbol(`askAgentPort`),r={canAskAgent:e(!1),askAgentAboutIssues:()=>Promise.resolve()};function useAskAgentPort(){return t(n,r)}export{useAskAgentPort as n,n as t};

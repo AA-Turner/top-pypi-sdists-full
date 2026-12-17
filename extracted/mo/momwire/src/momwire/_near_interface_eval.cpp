@@ -978,49 +978,6 @@ void cone_table(double k_p, cd k_m, double d, double zf, double beta, double a,
     sh.table(u_edges, vals);
 }
 
-std::string py_repr(double x) {
-    if (std::isnan(x)) return "nan";
-    if (std::isinf(x)) return x > 0 ? "inf" : "-inf";
-    char buf[64];
-    int prec = 1;
-    for (; prec <= 17; prec++) {
-        std::snprintf(buf, sizeof buf, "%.*e", prec - 1, x);
-        if (std::strtod(buf, nullptr) == x) break;
-    }
-    // buf: d.ddde[+-]XX ; Python's repr: fixed for -4 <= exp < 16
-    std::string s = buf;
-    const size_t e = s.find('e');
-    std::string mant = s.substr(0, e);
-    const int exp = std::atoi(s.c_str() + e + 1);
-    bool neg = false;
-    if (!mant.empty() && mant[0] == '-') {
-        neg = true;
-        mant = mant.substr(1);
-    }
-    std::string digits;
-    for (char c : mant)
-        if (c != '.') digits += c;
-    std::string out;
-    if (exp >= -4 && exp < 16) {
-        if (exp >= 0) {
-            if (static_cast<int>(digits.size()) <= exp + 1) {
-                out = digits + std::string(static_cast<size_t>(exp + 1 - static_cast<int>(digits.size())), '0') + ".0";
-            } else {
-                out = digits.substr(0, static_cast<size_t>(exp + 1)) + "." + digits.substr(static_cast<size_t>(exp + 1));
-            }
-        } else {
-            out = "0." + std::string(static_cast<size_t>(-exp - 1), '0') + digits;
-        }
-    } else {
-        out = digits.substr(0, 1);
-        if (digits.size() > 1) out += "." + digits.substr(1);
-        char eb[16];
-        std::snprintf(eb, sizeof eb, "e%c%02d", exp < 0 ? '-' : '+', std::abs(exp));
-        out += eb;
-    }
-    return neg ? "-" + out : out;
-}
-
 namespace {
 // The default-on features (`Feature.default` in `momwire._features`):
 // requested from the start, as Python's bspline and razor solvers have them
@@ -1559,7 +1516,7 @@ void point_tables(const Evaluator &ev, const SheetPlan *plan, const double *rows
 
 void designed_index(const Evaluator &ev, Memo &memo, const double *rho, const double *z,
                     const double *zp, size_t n, const int64_t *labels, uint32_t *idx,
-                    int n_threads) {
+                    int n_threads, std::vector<double> *fresh) {
     // The memo's hits first (read-only, so any split). A row's hit or miss
     // depends on its triple alone, so the misses' first appearances are the
     // order `_unique_rows` then the memo filter would give the fresh rows.
@@ -1653,6 +1610,7 @@ void designed_index(const Evaluator &ev, Memo &memo, const double *rho, const do
     }
     const size_t m = rows.size() / 3;
     if (m == 0) return;
+    if (fresh != nullptr) fresh->insert(fresh->end(), rows.begin(), rows.end());
     std::vector<Six> vals(m);
     if (memo.cheb != nullptr)
         memo.cheb->serve(rows.data(), m, vals.data());
@@ -1660,6 +1618,21 @@ void designed_index(const Evaluator &ev, Memo &memo, const double *rho, const do
         evaluate_fresh(ev, rows.data(), m, labels ? lab.data() : nullptr,
                        memo.have_plan ? &memo.plan : nullptr, memo.cache.get(), vals.data());
     memo.append_values(vals.data(), m);
+}
+
+void unique_rows(const double *rho, const double *z, const double *zp, size_t n, const int64_t *labels,
+                 std::vector<double> &rows, std::vector<int64_t> &lab, uint32_t *inverse) {
+    TripleIndex seen;
+    seen.reserve(n);
+    for (size_t i = 0; i < n; i++) {
+        const double row[3] = {rho[i], z[i], zp[i]};
+        bool ins = false;
+        inverse[i] = seen.find_or_insert(row, static_cast<uint32_t>(rows.size() / 3), ins);
+        if (ins) {
+            rows.insert(rows.end(), row, row + 3);
+            if (labels) lab.push_back(labels[i]);
+        }
+    }
 }
 
 void designed_tables(const Evaluator &ev, Memo *memo, const double *rho, const double *z,
@@ -1670,21 +1643,10 @@ void designed_tables(const Evaluator &ev, Memo *memo, const double *rho, const d
         for (size_t i = 0; i < n; i++) out[i] = memo->at(idx[i]);
         return;
     }
-    // `_unique_rows`: distinct rows (-0.0 == 0.0) in first-appearance order.
-    TripleIndex seen;
-    seen.reserve(n);
     std::vector<double> rows;
     std::vector<int64_t> lab;
     std::vector<uint32_t> inverse(n);
-    for (size_t i = 0; i < n; i++) {
-        const double row[3] = {rho[i], z[i], zp[i]};
-        bool ins = false;
-        inverse[i] = seen.find_or_insert(row, static_cast<uint32_t>(rows.size() / 3), ins);
-        if (ins) {
-            rows.insert(rows.end(), row, row + 3);
-            if (labels) lab.push_back(labels[i]);
-        }
-    }
+    unique_rows(rho, z, zp, n, labels, rows, lab, inverse.data());
     const size_t m = rows.size() / 3;
     std::vector<Six> block(m);
     evaluate_fresh(ev, rows.data(), m, labels ? lab.data() : nullptr, nullptr, nullptr, block.data());

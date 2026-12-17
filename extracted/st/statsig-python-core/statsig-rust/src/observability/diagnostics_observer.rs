@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use serde::Serialize;
+use tokio::sync::Notify;
 
 use crate::{
     sdk_diagnostics::{
@@ -17,10 +18,15 @@ use super::ops_stats::OpsStatsEvent;
 #[serde(rename_all = "camelCase")]
 pub struct DiagnosticsEvent {
     pub marker: Option<Marker>,
-    pub context: Option<ContextType>,
+    pub context: ContextType,
     pub key: Option<KeyType>,
 
     pub should_enqueue: bool,
+
+    /// Set when shutdown asks for the api_call window. Notified once it has
+    /// been sent, after every marker queued before this event.
+    #[serde(skip)]
+    pub api_call_markers_sent: Option<Arc<Notify>>,
 }
 
 pub struct DiagnosticsObserver {
@@ -35,24 +41,17 @@ impl DiagnosticsObserver {
     }
 
     async fn handle_diagnostics_event(&self, event: DiagnosticsEvent) {
-        if let Some(context) = event.context {
-            self.diagnostics_handler.set_context(&context);
-        }
         if let Some(marker) = event.marker {
-            self.add_diagnostics_marker(event.context.as_ref(), marker);
+            self.diagnostics_handler.add_marker(event.context, marker);
         }
         if event.should_enqueue {
-            self.enqueue_diagnostics_event(event.context.as_ref(), event.key);
+            self.diagnostics_handler
+                .enqueue_diagnostics_event(event.context, event.key);
         }
-    }
-
-    fn add_diagnostics_marker(&self, context: Option<&ContextType>, marker: Marker) {
-        self.diagnostics_handler.add_marker(context, marker);
-    }
-
-    fn enqueue_diagnostics_event(&self, context: Option<&ContextType>, key: Option<KeyType>) {
-        self.diagnostics_handler
-            .enqueue_diagnostics_event(context, key);
+        if let Some(sent) = event.api_call_markers_sent {
+            self.diagnostics_handler.send_api_call_markers();
+            sent.notify_one();
+        }
     }
 }
 

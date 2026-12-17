@@ -44,15 +44,18 @@ class SandboxCoordinator:
         self,
         session: SandboxSessionActivity,
         condition_waiter: SessionConditionWaiter,
-        lifecycle: SandboxDurability | None = None,
         *,
-        sandbox: SandboxResource | None = None,
+        sandbox: SandboxResource,
         session_id: str | None = None,
         on_replacement: Callable[[SandboxReplacementReason], None] | None = None,
         new_sandbox_notice_pending: bool = False,
     ) -> None:
-        """``on_replacement`` hears why each sandbox the Session replaces is replaced."""
+        """Drive the durability ``sandbox`` holds, if any, and hear its losses.
 
+        ``on_replacement`` hears why each sandbox the Session replaces is replaced.
+        """
+
+        lifecycle = sandbox.durability
         self._session = session
         self._condition_waiter = condition_waiter
         self._lifecycle = lifecycle
@@ -70,17 +73,15 @@ class SandboxCoordinator:
         self._wake_on: Callable[[], bool] | None = None
         if lifecycle is not None:
             lifecycle.bind_session(session, changed=condition_waiter.notify_changed)
-        if sandbox is not None:
-            # Every loss the resource confirms, by lease expiry or by the provider, picks the
-            # replacement notice and counts once: the resource forgets each ready generation only
-            # once.
-            sandbox.on_loss(self._sandbox_lost)
+        # Every loss the resource confirms, by lease expiry or by the provider, picks the
+        # replacement notice and counts once: the resource forgets each ready generation only
+        # once.
+        sandbox.on_loss(self._sandbox_lost)
 
     def close(self) -> None:
         """Stop hearing the sandbox's losses and release its Session binding."""
 
-        if self._sandbox is not None:
-            self._sandbox.remove_loss_listener(self._sandbox_lost)
+        self._sandbox.remove_loss_listener(self._sandbox_lost)
         if isinstance(self._lifecycle, SandboxCheckpoints):
             self._lifecycle.unbind_session(self._session)
 
@@ -131,10 +132,10 @@ class SandboxCoordinator:
     def _replace_expired_sandbox(self, lifecycle: SandboxDurability) -> None:
         # Deterministic: Workflow time against carried provider state; the next sandbox operation
         # provisions anew.
-        generation = self._sandbox.current_generation if self._sandbox is not None else None
-        if self._sandbox is None or generation is None:
+        generation = self._sandbox.current_generation
+        if generation is None:
             return
-        provider_state = self._sandbox.continuation.provider_state
+        provider_state = self._sandbox.provider_state
         if provider_state is None or not lifecycle.expired(provider_state):
             return
         # The resource reports the loss to the lifecycle; a closed one, as during Continue-As-New,
@@ -157,7 +158,7 @@ class SandboxCoordinator:
         if self._on_replacement is not None:
             self._on_replacement(reason)
         # The resource moved to the next generation before it called the listener.
-        pending = self._sandbox.continuation.sandbox if self._sandbox is not None else None
+        pending = self._sandbox.continued_sandbox
         logger.info(
             "sandbox_lost",
             session_id=self._session_id,
@@ -191,8 +192,6 @@ class SandboxCoordinator:
         Returns False, freeing nothing, when work started on the sandbox while the release waited.
         """
 
-        if self._sandbox is None:
-            return False
         # A checkpoint reading the sandbox finishes first, so it never saves a sandbox being
         # deleted.
         await self._wait_until(lambda: not self._checkpointing)
@@ -258,7 +257,7 @@ class SandboxCoordinator:
     def _sandbox_ready(self) -> bool:
         # A sandbox provisioning discarded may still exist: it is not the Session's to checkpoint
         # or pause.
-        return self._sandbox is None or self._sandbox.is_ready
+        return self._sandbox.is_ready
 
     async def _wait_until(self, condition: Callable[[], bool]) -> None:
         # A Workflow host wakes every wait a change satisfies at once: one that another took the

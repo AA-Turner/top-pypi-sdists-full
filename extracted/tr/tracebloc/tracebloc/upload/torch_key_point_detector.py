@@ -8,7 +8,11 @@ from torch.utils.data import DataLoader
 # torch.amp is the successor; moving to it is a behaviour change, not this typing pass.
 from torch.cuda.amp import GradScaler, autocast  # pyright: ignore[reportDeprecated]
 from tracebloc.client import TraceblocClient
-from tracebloc.validation.pytorch_checks import TorchChecks
+from tracebloc.validation.pytorch_checks import (
+    TorchChecks,
+    smoke_batch_size,
+    smoke_batches,
+)
 from tracebloc.upload.model_upload import Model
 from tracebloc.upload.torch_smoke_loop import TorchSmokeLoop
 from tracebloc.utils.device import light_validation_setup
@@ -26,6 +30,52 @@ from tracebloc.utils.custom_loss_probe import (
     assert_custom_loss_robust,
     keypoint_loss_contract,
 )
+
+
+def uncapped_output_scale(items: int, declared: int, measured: int) -> float:
+    """How many times ``measured`` output items the last batch of the model's own
+    ``declared`` batch over ``items`` dummy items held: the resource estimate was
+    sized on that batch before the smoke check capped it."""
+    declared = int(declared)
+    last = items if declared >= items else (items % declared or declared)
+    return last / measured if measured else 1.0
+
+
+def _batch_dim(output: Any) -> int | None:
+    """The batch size ``output`` shows, or None when it shows none."""
+    if isinstance(output, dict):
+        heads = list(cast("dict[Any, Any]", output).values())
+    elif isinstance(output, tuple):
+        heads = list(cast("tuple[Any, ...]", output))
+        # collate_fn's per-image targets (keypoint R-CNN): one dict or list per image.
+        # Every element must be one: a model's mixed heads (a dict beside a tensor)
+        # are heads, not images.
+        if heads and all(isinstance(head, (dict, list)) for head in heads):
+            return len(heads)
+        # a list head's len is its own length, so a head with a shape speaks first
+        heads.sort(key=lambda head: isinstance(head, (dict, list)))
+    else:
+        shape: Any = getattr(output, "shape", None)
+        if shape is not None and len(shape) > 0:
+            return int(shape[0])
+        return len(cast("Sequence[Any]", output)) if isinstance(output, list) else None
+    for head in heads:
+        measured = _batch_dim(head)
+        if measured is not None:
+            return measured
+    return None
+
+
+def measured_output_items(output: Any) -> int:
+    """How many items of the smoke batch ``output`` covers. A batch-first tensor
+    holds them in its first dimension; a model with several heads returns a tuple
+    or dict whose ``len`` is the number of heads, so the first head showing a
+    batch dimension counts. Per-image targets (a list, or a tuple of dicts or
+    lists) count one per image."""
+    measured = _batch_dim(output)
+    if measured is not None:
+        return measured
+    return len(cast("Sequence[Any]", output)) if isinstance(output, (tuple, dict)) else 0
 
 
 class TorchKeypointDetector(TorchSmokeLoop, Model, TorchChecks):
@@ -92,7 +142,14 @@ class TorchKeypointDetector(TorchSmokeLoop, Model, TorchChecks):
         output = self.keypoint_training(train_loader=train_loader)
 
         util_analysis_result = get_cpu_gpu_estimate(
-            train_loader, output, self.model, self.batch_size, self.loss
+            train_loader,
+            output,
+            self.model,
+            self.batch_size,
+            self.loss,
+            output_scale=uncapped_output_scale(
+                self._smoke_items, self.batch_size, measured_output_items(output)
+            ),
         )
         if util_analysis_result is None:
             raise Exception(
@@ -115,14 +172,15 @@ class TorchKeypointDetector(TorchSmokeLoop, Model, TorchChecks):
             tmp_path=self.tmp_dir_path,
             num_feature_points=self.num_feature_points,
         ))
+        self._smoke_items = len(train_dataset)
         if self.model_type == RCNN:
             return DataLoader(
                 train_dataset,
-                batch_size=self.batch_size,
+                batch_size=smoke_batch_size(self.batch_size),
                 shuffle=True,
                 collate_fn=collate_fn,
             )
-        return DataLoader(train_dataset, batch_size=self.batch_size, shuffle=True)
+        return DataLoader(train_dataset, batch_size=smoke_batch_size(self.batch_size), shuffle=True)
 
     def _probe_custom_loss(self) -> None:
         """Validate the custom loss BEFORE the smoke-train.
@@ -165,7 +223,7 @@ class TorchKeypointDetector(TorchSmokeLoop, Model, TorchChecks):
             num_batches = 0
             self.model.train()
 
-            for data in train_loader:
+            for data in smoke_batches(train_loader):
                 optimizer.zero_grad()
                 images, targets = data
 

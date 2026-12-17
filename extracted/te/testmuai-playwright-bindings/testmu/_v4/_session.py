@@ -402,6 +402,12 @@ async def _async_run(fn):
             await pw.stop()
         except Exception:
             pass
+        # End this test's Test Inbox owner (a no-op unless an email step made an address).
+        try:
+            from testmu._v4._helpers.inbox import provider as _inbox_provider
+            _inbox_provider.end_export_owner()
+        except Exception:
+            pass
         # Reset state for next run (pytest/asyncio test isolation)
         state.pw = None
         state.relay = None

@@ -17,12 +17,16 @@ class EmailMarketingColdEnrolResult:
         already_enrolled (int):
         suppressed (int):
         invalid (int): Leads the address check found invalid; they are never enrolled (P5-026).
+        bought_google_signin (int): Leads bought through Find leads that were not enrolled because every mailbox on the
+            sequence is connected with Sign in with Google; bought leads are never sent through the Google sign-in (connect
+            an SMTP or Microsoft mailbox to email them).
     """
 
     added: int
     already_enrolled: int
     suppressed: int
     invalid: int
+    bought_google_signin: int
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -34,6 +38,8 @@ class EmailMarketingColdEnrolResult:
 
         invalid = self.invalid
 
+        bought_google_signin = self.bought_google_signin
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -42,6 +48,7 @@ class EmailMarketingColdEnrolResult:
                 "already_enrolled": already_enrolled,
                 "suppressed": suppressed,
                 "invalid": invalid,
+                "bought_google_signin": bought_google_signin,
             }
         )
 
@@ -58,11 +65,14 @@ class EmailMarketingColdEnrolResult:
 
         invalid = d.pop("invalid")
 
+        bought_google_signin = d.pop("bought_google_signin")
+
         email_marketing_cold_enrol_result = cls(
             added=added,
             already_enrolled=already_enrolled,
             suppressed=suppressed,
             invalid=invalid,
+            bought_google_signin=bought_google_signin,
         )
 
         email_marketing_cold_enrol_result.additional_properties = d

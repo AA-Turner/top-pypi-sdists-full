@@ -15,7 +15,11 @@ from collections.abc import Awaitable, Callable, Mapping
 from pydantic import JsonValue
 
 from ...app_server.session.procedures.session import ToolCallResponse
-from ...core import hook_failure_tool_result, skipped_tool_result
+from ...core import (
+    hook_failure_tool_result,
+    post_tool_call_result_inconsistency,
+    skipped_tool_result,
+)
 from ...core import protocol as core_protocol
 from ..logging import get_logger
 from .callables import pass_hook_notice_sink
@@ -153,10 +157,28 @@ async def run_app_tool_call(
             case command:
                 raise AssertionError(f"unexpected pre_tool_call Hook outcome: {command!r}")
     started_at = time_unix_ms()
-    result = _tool_result(await invoke(tool.arguments))
+    invoked = await invoke(tool.arguments)
+    result = _tool_result(invoked)
     post_hooks = _app_tool_hook_ids(materialization, "post_tool_call", tool)
     if not post_hooks:
         return result
+    # The time the Host that ran the tool measured, as a model's call reports it to its Hooks;
+    # else the time around the call, as Core falls back to. The clock can go back between the
+    # two readings, and Core's field is unsigned.
+    duration_ms = (
+        invoked.duration_ms
+        if isinstance(
+            invoked,
+            ProvidedToolInvocationSucceeded
+            | ProvidedToolInvocationFailed
+            | CapabilityInvocationFailed,
+        )
+        else None
+    )
+    if duration_ms is None:
+        duration_ms = max(0, time_unix_ms() - started_at)
+    # Read before the Hooks run: an in-process Hook receives this very object and can edit it.
+    result_json = core_protocol.ToolResultAdapter.dump_json(result).decode()
     with pass_hook_notice_sink(_log_hook_notice):
         ran = await execute_hook_action(
             core_protocol.PostToolCallHookAction(
@@ -166,8 +188,7 @@ async def run_app_tool_call(
                 input=core_protocol.PostToolCallHookInput(
                     tool_call=call,
                     tool_result=result,
-                    # The clock can go back between the two readings, and Core's field is unsigned.
-                    duration_ms=max(0, time_unix_ms() - started_at),
+                    duration_ms=duration_ms,
                 ),
             ),
             capability_revision=materialization.revision,
@@ -179,6 +200,23 @@ async def run_app_tool_call(
         case core_protocol.HookCompletedEvent(
             result=core_protocol.PostToolCallHookResult(output=output)
         ):
+            inconsistency = post_tool_call_result_inconsistency(
+                f"{tool.group_name}.{tool.tool_name}",
+                result_json,
+                core_protocol.ToolResultAdapter.dump_json(output.tool_result).decode(),
+            )
+            if inconsistency is not None:
+                # Core's Warning for a model's call, which an app's call has no Turn to carry:
+                # only this line names the Hooks that left the result's two views apart.
+                code, message = inconsistency
+                logger.warning(
+                    "app_tool_call_post_tool_call_result_inconsistent",
+                    code=code,
+                    tool=f"{tool.group_name}.{tool.tool_name}",
+                    call_id=call.call_id,
+                    hook_binding_ids=post_hooks,
+                    reason=message,
+                )
             return output.tool_result
         case core_protocol.HookFailedEvent(error=error):
             return _hook_failed_result(error)
@@ -286,19 +324,7 @@ def _tool_result(result: CapabilityInvocationResult) -> core_protocol.ToolResult
         case ProvidedToolInvocationSucceeded():
             return result.to_core_result()
         case ProvidedToolInvocationFailed():
-            failure = core_protocol.ToolFailureResult.model_validate(
-                {
-                    "content": result.content,
-                    "error": result.error,
-                    **({"_meta": result.metadata} if result.metadata else {}),
-                }
-            )
-            if "structured_content" in result.model_fields_set:
-                failure = failure.model_copy(
-                    update={"structured_content": result.structured_content}
-                )
-                failure.model_fields_set.add("structured_content")
-            return failure
+            return result.to_core_result()
         case CapabilityInvocationFailed():
             return core_protocol.ToolFailureResult(error=result.error)
         case _:
@@ -314,9 +340,10 @@ def _tool_result(result: CapabilityInvocationResult) -> core_protocol.ToolResult
 def tool_call_response(result: core_protocol.ToolResult) -> ToolCallResponse:
     """The ``tool/call`` answer for the call's result.
 
-    The ``app_tool_call`` history entry holds this answer's whole dump too, under its own
-    snake_case keys, so a field added to ``ToolCallResponse`` reaches the Session's history and
-    every client that reads the call from its events.
+    The ``app_tool_call`` history entry holds this answer's dump too, under its own snake_case
+    keys and for the result held to Core's hard inline limit, so a field added to
+    ``ToolCallResponse`` reaches the Session's history and every client that reads the call from
+    its events.
     """
 
     content: list[dict[str, JsonValue]] = [

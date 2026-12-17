@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: trame-server
-Version: 4.1.3
+Version: 4.2.0
 Summary: Internal server side implementation of trame
 Author: Kitware Inc.
 License: Apache License 2.0
@@ -27,6 +27,8 @@ Requires-Dist: pytest-benchmark; extra == 'dev'
 Requires-Dist: pytest-cov; extra == 'dev'
 Requires-Dist: ruff; extra == 'dev'
 Requires-Dist: trame; extra == 'dev'
+Provides-Extra: mcp
+Requires-Dist: trame-mcp<2,>=1.0; extra == 'mcp'
 Description-Content-Type: text/x-rst
 
 .. |pypi_download| image:: https://kitware.github.io/trame/downloads/trame-server.svg
@@ -168,6 +170,27 @@ and are prefixed with ``on_*``.
 * **on_exception**        : Server exception occurred when interacting with the UI, in a ``@state.change`` listener (sync or async) or in a controller task (``ctrl.add_task``). The exception instance is provided as arg.
 
 * **on_server_reload**    : If callback registered it can be use to hot_reload methods like the UI.
+
+
+**Agents (MCP)**
+
+Agent access through MCP (Model Context Protocol) comes with the optional
+`trame-mcp <https://github.com/Kitware/trame-mcp>`_ package, which provides
+``server.mcp``:
+
+.. code-block:: bash
+
+    pip install "trame-server[mcp]"
+
+Installing it turns nothing on: agents get access only once the application
+or the ``--mcp`` launch flag turns it on. Without it, the server has no
+``server.mcp``, and ``--mcp`` stops it at start. An application that works
+either way checks ``server.mcp_available``:
+
+.. code-block:: python
+
+    if server.mcp_available:
+        server.state.mcp_expose("resolution", type=int)
 
 
 License

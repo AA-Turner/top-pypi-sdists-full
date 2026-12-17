@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: mypy-pytest-parametrize
-Version: 2026.12.12
+Version: 2026.12.16
 Summary: Check pytest and Karva parametrized values against test annotations.
 Author-email: Adam Dangoor <adamdangoor@gmail.com>
 License: MIT License
@@ -41,7 +41,7 @@ Classifier: Programming Language :: Python :: 3.15
 Requires-Python: >=3.13
 Description-Content-Type: text/x-rst
 License-File: LICENSE
-Requires-Dist: mypy<2.5,>=2.4.0
+Requires-Dist: mypy<2.6,>=2.5.0
 Requires-Dist: pytest<10,>=9.1.0
 Dynamic: license-file
 
@@ -65,7 +65,7 @@ For example, this plugin reports the ``float`` passed to a parameter annotated a
        argnames="arg",
        argvalues=[
            123,
-           456.789,  # type: ignore[pytest-parametrize]
+           456.789,  # mypy: ignore[pytest-parametrize]
        ],
    )
    def test_foo(arg: int) -> None:

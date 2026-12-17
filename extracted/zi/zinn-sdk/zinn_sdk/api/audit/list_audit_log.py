@@ -18,6 +18,7 @@ def _get_kwargs(
     limit: int | Unset = 50,
     org_id: UUID | Unset = UNSET,
     action: str | Unset = UNSET,
+    area: str | Unset = UNSET,
     actor: str | Unset = UNSET,
     target: str | Unset = UNSET,
     since: datetime.datetime | Unset = UNSET,
@@ -36,6 +37,8 @@ def _get_kwargs(
     params["org_id"] = json_org_id
 
     params["action"] = action
+
+    params["area"] = area
 
     params["actor"] = actor
 
@@ -112,6 +115,7 @@ def sync_detailed(
     limit: int | Unset = 50,
     org_id: UUID | Unset = UNSET,
     action: str | Unset = UNSET,
+    area: str | Unset = UNSET,
     actor: str | Unset = UNSET,
     target: str | Unset = UNSET,
     since: datetime.datetime | Unset = UNSET,
@@ -142,6 +146,7 @@ def sync_detailed(
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         action (str | Unset):
+        area (str | Unset):
         actor (str | Unset):
         target (str | Unset):
         since (datetime.datetime | Unset):
@@ -160,6 +165,7 @@ def sync_detailed(
         limit=limit,
         org_id=org_id,
         action=action,
+        area=area,
         actor=actor,
         target=target,
         since=since,
@@ -180,6 +186,7 @@ def sync(
     limit: int | Unset = 50,
     org_id: UUID | Unset = UNSET,
     action: str | Unset = UNSET,
+    area: str | Unset = UNSET,
     actor: str | Unset = UNSET,
     target: str | Unset = UNSET,
     since: datetime.datetime | Unset = UNSET,
@@ -210,6 +217,7 @@ def sync(
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         action (str | Unset):
+        area (str | Unset):
         actor (str | Unset):
         target (str | Unset):
         since (datetime.datetime | Unset):
@@ -229,6 +237,7 @@ def sync(
         limit=limit,
         org_id=org_id,
         action=action,
+        area=area,
         actor=actor,
         target=target,
         since=since,
@@ -243,6 +252,7 @@ async def asyncio_detailed(
     limit: int | Unset = 50,
     org_id: UUID | Unset = UNSET,
     action: str | Unset = UNSET,
+    area: str | Unset = UNSET,
     actor: str | Unset = UNSET,
     target: str | Unset = UNSET,
     since: datetime.datetime | Unset = UNSET,
@@ -273,6 +283,7 @@ async def asyncio_detailed(
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         action (str | Unset):
+        area (str | Unset):
         actor (str | Unset):
         target (str | Unset):
         since (datetime.datetime | Unset):
@@ -291,6 +302,7 @@ async def asyncio_detailed(
         limit=limit,
         org_id=org_id,
         action=action,
+        area=area,
         actor=actor,
         target=target,
         since=since,
@@ -309,6 +321,7 @@ async def asyncio(
     limit: int | Unset = 50,
     org_id: UUID | Unset = UNSET,
     action: str | Unset = UNSET,
+    area: str | Unset = UNSET,
     actor: str | Unset = UNSET,
     target: str | Unset = UNSET,
     since: datetime.datetime | Unset = UNSET,
@@ -339,6 +352,7 @@ async def asyncio(
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         action (str | Unset):
+        area (str | Unset):
         actor (str | Unset):
         target (str | Unset):
         since (datetime.datetime | Unset):
@@ -359,6 +373,7 @@ async def asyncio(
             limit=limit,
             org_id=org_id,
             action=action,
+            area=area,
             actor=actor,
             target=target,
             since=since,

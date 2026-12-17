@@ -16,9 +16,9 @@
 # under the License.
 
 import pytest
-from nanoarrow.c_schema import allocate_c_schema, c_schema_view
 
 import nanoarrow as na
+from nanoarrow.c_schema import allocate_c_schema, c_schema_view
 
 
 def test_c_schema_basic():
@@ -134,6 +134,15 @@ def test_c_schema_metadata():
     assert view.extension_metadata == b"some_metadata"
 
 
+def test_c_schema_metadata_nested_iteration():
+    meta = {b"key1": b"value1", b"key2": b"value2", b"key3": b"value3"}
+    metadata = na.c_schema(na.int32()).modify(metadata=meta).metadata
+
+    # Looking up a key while iterating starts a second pass over the same
+    # SchemaMetadata, which must not disturb the first one
+    assert [(key, metadata[key]) for key in metadata] == list(meta.items())
+
+
 def test_c_schema_equals():
     int32 = na.c_schema(na.int32())
     struct = na.c_schema(na.struct({"col1": na.int32()}))
@@ -201,7 +210,9 @@ def test_c_schema_assert_type_equal():
         assert_type_equal(int32, string, check_nullability=False)
 
     assert_type_equal(nn_string, string, check_nullability=False)
-    with pytest.raises(ValueError):
+
+    msg = "Expected schema\n  'string'\nbut got\n  'string'"
+    with pytest.raises(ValueError, match=msg):
         assert_type_equal(nn_string, string, check_nullability=True)
 
 

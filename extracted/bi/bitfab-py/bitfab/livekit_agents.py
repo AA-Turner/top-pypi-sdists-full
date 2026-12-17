@@ -5,6 +5,7 @@ import contextlib
 import contextvars
 import inspect
 import json
+import logging
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextvars import ContextVar
@@ -46,6 +47,7 @@ from bitfab.integration_fixture import (
     has_integration_fixture,
 )
 from bitfab.livekit_simulate import (
+    MAX_CONCURRENT_SCENARIOS,
     REPLAY_USERDATA_KEY,
     AdaptScenario,
     SimulationMode,
@@ -89,6 +91,8 @@ USER_LATENCY_FIELDS = (
 REPLY_LATENCY_FIELDS = ("llm_node_ttft", "tts_node_ttfb", "e2e_latency")
 RUN_CALL_SIMULATION_RUN_ID = "bitfab-run-call"
 REPLAY_DELIVERY_TIMEOUT_SECONDS = 60.0
+logger = logging.getLogger(__name__)
+
 SIMULATED_USER_SPAN_NAME = "simulated_user"
 HANG_UP_TOOL_NAME = "hang_up"
 CALL_STARTED_NOTE = "(The call has connected. You speak first.)"
@@ -403,6 +407,8 @@ class _Turn:
     tool_calls: list[dict[str, Any]] = field(default_factory=list)
     interrupted: bool = False
     trace: Any = None
+    root: dict[str, Any] | None = None
+    history_recorded: bool = False
     latency: dict[str, float] = field(default_factory=dict)
     failure: str | None = None
 
@@ -626,14 +632,20 @@ class _SessionRecorder:
             self.replay_user_turn_pending = False
             if not await self._run_user_turn_completed(agent, chat_ctx):
                 return
+        items: list[dict[str, Any]] | None = None
         if self._client._should_record():
-            await self._enter_turn(agent, chat_ctx)
+            items = await self._enter_turn(agent, chat_ctx)
         if _active_trace_function_key() is None:
             async for chunk in _as_stream(original(chat_ctx, tools, model_settings)):
                 yield chunk
             return
         async for chunk in self._recorded_llm_call(
-            agent, original, chat_ctx, tools, model_settings
+            agent,
+            original,
+            chat_ctx,
+            tools,
+            model_settings,
+            _chat_items(chat_ctx) if items is None else items,
         ):
             yield chunk
 
@@ -659,6 +671,7 @@ class _SessionRecorder:
         chat_ctx: lk_llm.ChatContext,
         tools: list[Any],
         model_settings: Any,
+        items: list[dict[str, Any]],
     ) -> AsyncIterator[Any]:
         text: list[str] = []
         tool_calls: list[dict[str, Any]] = []
@@ -716,26 +729,31 @@ class _SessionRecorder:
             return [chunk async for chunk in stream_original()]
 
         request = {
-            "chatContext": _chat_items(chat_ctx),
+            "chatContext": items,
             "tools": sorted(lk_llm.ToolContext(tools).function_tools),
         }
         if _replay_context.get() is None:
             return llm_call(request)
         return _replayed_stream(replayed_llm_call(request))
 
-    async def _enter_turn(self, agent: Agent, chat_ctx: lk_llm.ChatContext) -> None:
+    async def _enter_turn(
+        self, agent: Agent, chat_ctx: lk_llm.ChatContext
+    ) -> list[dict[str, Any]] | None:
         if _active_trace_function_key() == self._key:
-            return
+            return None
+        items: list[dict[str, Any]] | None = None
         user_message = _last_user_message(chat_ctx)
         if user_message is not None and user_message.id not in self._seen_user_messages:
             self._seen_user_messages.add(user_message.id)
             self.finish_turn()
-            history = _items_before(_chat_items(chat_ctx), user_message.id)
-            self._turn = await self._open_turn(
-                agent, user_message.text_content or "", history
+            self._turn = await self._open_turn(agent, chat_ctx, user_message)
+            items = _chat_items(chat_ctx)
+            self._record_history(
+                agent, self._turn, _items_before(items, user_message.id)
             )
             self._turn.record_latency(user_message, USER_LATENCY_FIELDS)
         self._adopt_turn_scope()
+        return items
 
     def _adopt_turn_scope(self) -> None:
         if _active_trace_function_key() == self._key:
@@ -755,7 +773,10 @@ class _SessionRecorder:
         return self._conversation_id
 
     async def _open_turn(
-        self, agent: Agent, user_input: str, history: list[dict[str, Any]]
+        self,
+        agent: Agent,
+        chat_ctx: lk_llm.ChatContext,
+        user_message: lk_llm.ChatMessage,
     ) -> _Turn:
         loop = asyncio.get_running_loop()
         turn = _Turn(index=self._turn_count, done=loop.create_future())
@@ -772,11 +793,18 @@ class _SessionRecorder:
             waits_for_simulation_plan=False,
         )
         async def turn_root(_user_input: str) -> None:
-            self._record_root(agent, turn, history)
+            self._record_root(agent, turn)
             scope_ready.set_result(_current_turn_scope())
-            await turn.done
+            try:
+                await turn.done
+            finally:
+                if not turn.history_recorded:
+                    items = _chat_items(chat_ctx)
+                    self._record_history(
+                        agent, turn, _items_before(items, user_message.id)
+                    )
 
-        turn.task = loop.create_task(turn_root(user_input))
+        turn.task = loop.create_task(turn_root(user_message.text_content or ""))
         if self._call is not None:
             self._call.turn_tasks.append(turn.task)
         await asyncio.wait(
@@ -786,10 +814,9 @@ class _SessionRecorder:
             turn.scope = scope_ready.result()
         return turn
 
-    def _record_root(
-        self, agent: Agent, turn: _Turn, history: list[dict[str, Any]]
-    ) -> None:
+    def _record_root(self, agent: Agent, turn: _Turn) -> None:
         turn.trace = get_current_trace()
+        turn.root = _trace_root_span_context()
         if _replay_context.get() is None:
             turn.trace.set_session_id(self._conversation())
             turn.trace.set_name(
@@ -806,7 +833,12 @@ class _SessionRecorder:
                 **_room_metadata(),
             }
         )
-        root = _trace_root_span_context()
+
+    def _record_history(
+        self, agent: Agent, turn: _Turn, history: list[dict[str, Any]]
+    ) -> None:
+        turn.history_recorded = True
+        root = turn.root
         name = history_fixture_name(self._key)
         if root is None or has_integration_fixture(root, name):
             return
@@ -851,6 +883,9 @@ class _SessionRecorder:
         self._call = call
         self.replays_call = True
         self.live_tools = _original_span_id(assignment["server_item"]) is None
+        started_path = assignment.get("started_path")
+        if isinstance(started_path, str):
+            Path(started_path).touch()
         scope_ready: asyncio.Future[contextvars.Context] = loop.create_future()
 
         async def replayed_call(
@@ -869,13 +904,18 @@ class _SessionRecorder:
             get_job_context().add_shutdown_callback(self.wait_for_call)
         await asyncio.wait({scope_ready, replay}, return_when=asyncio.FIRST_COMPLETED)
         if not scope_ready.done():
-            reason = replay.exception() or replay.result()["error"]
-            with contextlib.suppress(Exception):
-                get_job_context().shutdown(reason="Bitfab could not start the replay")
-            raise RuntimeError(
+            failure = replay.exception()
+            reason = failure or replay.result()["error"]
+            message = (
                 "Bitfab could not start the replay of this call, so the call was "
                 f"not run: {reason}"
             )
+            with contextlib.suppress(Exception):
+                get_job_context().shutdown(reason="Bitfab could not start the replay")
+            if failure is not None:
+                raise RuntimeError(message)
+            logger.error(message)
+            raise asyncio.CancelledError(message)
         for variable, value in scope_ready.result().items():
             variable.set(value)
 
@@ -1277,12 +1317,16 @@ class BitfabLiveKitIntegration:
         lk_command: list[str] | None = None,
         adapt_scenario: AdaptScenario | None = None,
         scenarios_dir: str | None = None,
+        max_concurrency: int | None = None,
+        attempts: int = 1,
         **replay_options: Any,
     ) -> ReplayResult:
         """Replay whole calls through LiveKit's own simulator, ``lk agent simulate``.
 
         Each item runs one LiveKit scenario against the agent at
-        ``entrypoint`` on this machine:
+        ``entrypoint`` on this machine. All the scenarios go into one ``lk
+        agent simulate`` run, where LiveKit runs up to ``max_concurrency`` of
+        them at the same time:
 
         - A call recorded under ``lk agent simulate`` reruns the scenario it
           ran, as recorded: instructions, expectations, tags, and userdata.
@@ -1310,8 +1354,13 @@ class BitfabLiveKitIntegration:
         ``"recorded-or-placeholder"``. Seeded scenarios have no recording, so
         their tools run live. Needs the LiveKit CLI (``lk``) signed in to the
         agent's project. On Python below 3.12 the call trace does not hold the
-        turns' tool calls, so there is nothing to answer them from. Calls
-        replay one at a time. This API may change before it is stable.
+        turns' tool calls, so there is nothing to answer them from. This API
+        may change before it is stable.
+
+        LiveKit grading a scenario as failed does not fail its item: an item
+        fails when its call did not run to the end or raised. If ``lk`` goes 30
+        minutes with no call starting or finishing, it is stopped, the calls
+        that finished keep their results, and the rest fail.
 
         Args:
             entrypoint: Path to the agent's entrypoint file, as
@@ -1337,13 +1386,21 @@ class BitfabLiveKitIntegration:
                 Commit the folder so everyone replays a call with the same
                 scenario. The files describe real conversations, so check them
                 for personal details first.
+            max_concurrency: How many calls run at the same time, from 1 to 20.
+                Leave it out for LiveKit's default, 15. Every call runs on this
+                machine, so lower it when the machine or your model provider's
+                rate limit cannot keep up, most likely in ``"audio"`` mode.
+                LiveKit also runs at most 30 simulations at once across a
+                project, and the rest wait.
+            attempts: How many times to replay each call. Defaults to 1.
             **replay_options: Passed to ``client.replay``, such as
                 ``scenario_ids``, ``name``, ``code_change``,
                 ``experiment_group_id``, ``mock``, ``db_branch``, and
                 ``sandboxes``. ``dry_run`` resolves the items without starting
-                LiveKit. Not accepted: ``concurrency``, ``max_concurrency``,
-                ``attempts``, and ``process_launcher``, because calls replay
-                one at a time, and ``mock_override``, ``adapt_inputs``,
+                LiveKit. ``on_item_start`` is called when a call's session
+                starts, not while it waits for its turn. Not accepted:
+                ``concurrency`` and ``process_launcher``, because LiveKit
+                starts the jobs, and ``mock_override``, ``adapt_inputs``,
                 ``experimental_selective_replay``, and built ``Sandbox``
                 objects, which cannot be sent to the LiveKit job. Set overrides
                 and sandboxes on the ``Bitfab`` client in your agent, and use
@@ -1356,8 +1413,9 @@ class BitfabLiveKitIntegration:
             replayed call's ``transcript``, ``toolCalls``, and ``endedBy``.
 
         Raises:
-            ValueError: When no call trace function key is set, or when a
-                concurrency option is passed.
+            ValueError: When no call trace function key is set, when
+                ``max_concurrency`` is not between 1 and 20, or when given an
+                option that is not accepted.
         """
         call_key = self._call_trace_function_key
         if call_key is None:
@@ -1365,10 +1423,7 @@ class BitfabLiveKitIntegration:
                 "replay_calls() replays whole calls, so it needs an integration "
                 "made with call_trace_function_key."
             )
-        refused = sorted(
-            {"concurrency", "max_concurrency", "attempts", "process_launcher"}
-            & set(replay_options)
-        )
+        refused = sorted({"concurrency", "process_launcher"} & set(replay_options))
         unsent = sorted(
             name
             for name in (
@@ -1380,8 +1435,18 @@ class BitfabLiveKitIntegration:
         )
         if refused:
             raise ValueError(
-                f"replay_calls() runs one LiveKit simulation per call, one at a "
-                f"time, so it does not take {', '.join(refused)}."
+                f"replay_calls() runs calls in jobs LiveKit starts, so it does not "
+                f"take {', '.join(refused)}. Use max_concurrency and attempts."
+            )
+        if max_concurrency is not None and (
+            not isinstance(max_concurrency, int)
+            or isinstance(max_concurrency, bool)
+            or not 1 <= max_concurrency <= MAX_CONCURRENT_SCENARIOS
+        ):
+            raise ValueError(
+                "max_concurrency must be an integer between 1 and "
+                f"{MAX_CONCURRENT_SCENARIOS}, the most LiveKit runs at once in one "
+                f"simulation run (got {max_concurrency!r})."
             )
         if unsent:
             raise ValueError(
@@ -1400,19 +1465,24 @@ class BitfabLiveKitIntegration:
 
         if replay_options.get("dry_run"):
             return self._client.replay(
-                call_key, run_in_livekit, **selection, **replay_options
+                call_key,
+                run_in_livekit,
+                **selection,
+                attempts=attempts,
+                **replay_options,
             )
         return self._client.replay(
             call_key,
             run_in_livekit,
             **selection,
-            concurrency=ReplayConcurrency(primitive="process", max_concurrency=1),
+            concurrency=ReplayConcurrency(primitive="process", attempts=attempts),
             process_launcher=build_livekit_simulate_launcher(
                 self._client,
                 entrypoint=entrypoint,
                 lk_command=lk_command or ["lk"],
                 mode=mode,
                 mock=replay_options.get("mock", "marked"),
+                max_concurrency=max_concurrency,
                 adapt_scenario=adapt_scenario,
                 scenarios_dir=scenarios_dir,
                 sandboxes=sandboxes,

@@ -19,6 +19,8 @@ Reporting must never mask a test result — a hook that raises is logged and dro
 import json
 import logging
 
+from testmu_appium._step_variables import pop_step_db_name
+
 _log = logging.getLogger("testmu_appium")
 
 
@@ -66,6 +68,9 @@ class LTReporter:
             args["autoheal_source"] = autoheal_source
         if interacted_element:
             args["interacted_element"] = interacted_element
+        db_name = pop_step_db_name()
+        if db_name:
+            variables = {**(variables or {}), "db_name": db_name}
         if variables:
             args["variables"] = variables
         self._hook("lambda-testCase-end", json.dumps(args))

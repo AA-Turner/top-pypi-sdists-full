@@ -8,12 +8,11 @@ class AutocompleteMissingRule(BaseBodyOnlyRule):
     def name(self):
         return "autocomplete-missing"
 
-    def is_body_violated(self, body, form_tags):
+    def is_body_violated(self, form_tags):
         """
         Rule is violated if:
         1. none of the attrs of the list of form tags have an "autocomplete" attr
         2. at least one attr is "autocomplete" but it is is assigned to anything other than "off"
-        :param body: response body
         :param form_tags: list of Tag namedtuple
         :return: bool, properties dict
         """
@@ -27,12 +26,12 @@ class AutocompleteMissingRule(BaseBodyOnlyRule):
                 if attr_name.lower() == "autocomplete":
                     target_attr_found = True
                     if attr_value.lower() != "off":
-                        properties = self.build_properties(tag.tag, body)
+                        properties = self.build_properties(tag)
                         return True, properties
 
             # Report if no autocomplete attr found in the current form tag
             if not target_attr_found:
-                properties = self.build_properties(tag.tag, body)
+                properties = self.build_properties(tag)
                 return True, properties
 
         return False, {}

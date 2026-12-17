@@ -16,6 +16,7 @@ from decimal import Decimal
 import httpx
 
 from testmu_appium import _config
+from testmu_appium._inbox import on_email_page
 from testmu_appium._v4 import perception
 from testmu_appium._errors import (
     DegenerateViewportCaptureError,
@@ -715,6 +716,7 @@ def _as_recorded(value):
     return value
 
 
+@on_email_page("textual_analyzer")
 def textual_analyzer(
     driver,
     *,

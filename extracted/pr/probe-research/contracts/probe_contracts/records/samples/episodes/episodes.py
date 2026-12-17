@@ -18,7 +18,7 @@ from ..samples import BranchCause, EnvironmentLink, FinishReason, Timing, TrialF
 from ..task import BlobRef
 from ..turns import ToolDefinition, Turn, TurnsSource
 from .status import EpisodeState, EpisodeStatus
-from .tasks import EpisodeStepCount, MatchedWords
+from .tasks import EpisodeOutcomeCounts, EpisodeStepCount, MatchedWords
 
 #: Episodes one list page holds at most.
 MAX_EPISODE_PAGE = 500
@@ -73,10 +73,42 @@ class EpisodeTaskGradePoint(BaseModel):
     failed: int
 
 
+class EpisodeClock(StrEnum):
+    """Whose clock a task's rows are timed by, one per run: the server's (each step's seal) or the producer's own
+    (`Sample.timestamp`, when the run sent any)."""
+
+    SERVER = "server"
+    PRODUCER = "producer"
+
+
+class EpisodeTaskRow(EpisodeOutcomeCounts):
+    """One task at one step and writing (a resumed step's writings apart), one part."""
+
+    step: int
+    #: The write epoch the row's episodes came in; `is_before_resume`: not the step's newest.
+    writing: int
+    is_before_resume: bool = False
+    #: The newest data pass among its episodes; None when the trainer did not say.
+    data_epoch: int | None = None
+    #: When it happened on the history's `time_source`; None when that clock has no time for it.
+    at: datetime | None = None
+    reward_sum: float = 0.0
+    reward_count: int = 0
+    #: Its episodes disagreed (some passed and some failed, or rewards differed): something to learn from.
+    has_signal: bool = False
+
+
 class EpisodeTaskHistory(BaseModel):
-    """One point per captured step, including steps with no verdict for this task."""
+    """One point per captured step, including steps with no verdict for this task. With a `part`, also `rows`: one
+    per step and writing the task ran at in that part, oldest first."""
     points: list[EpisodeTaskGradePoint]
     evidence_snapshot: str
+    rows: list[EpisodeTaskRow] = Field(default_factory=list)
+    time_source: EpisodeClock | None = None
+    #: Rows with no time on `time_source` (left off a time axis, never filled from the other clock).
+    untimed_rows: int = 0
+    #: False when some steps are not counted (an archived step cut short or past the archive's bound).
+    is_complete: bool = True
 
 
 class EpisodeTaskCoverage(BaseModel):
@@ -111,11 +143,14 @@ class EpisodeLabels(MatchedWords, BaseModel):
     #: The row's writing is not its step's newest (a resumed run wrote the step again): its "Before resume" mark.
     #: Omitted when false.
     is_before_resume: bool = False
+    #: The trainer's 0-based pass over its data the episode's task was drawn in (its rollouts' earliest). Omitted when
+    #: none was sent.
+    data_epoch: int | None = None
 
     @model_serializer(mode="wrap")
     def _omit_no_words(self, handler: SerializerFunctionWrapHandler):
         """`MatchedWords`' omission (this replaces its serializer), `epoch_of` with one writing, and
-        `is_before_resume` when false."""
+        `is_before_resume` when false, `data_epoch` and a row's `timestamp` when none was sent."""
         body = handler(self)
         if not self.matched_words:
             body.pop("matched_words", None)
@@ -123,6 +158,10 @@ class EpisodeLabels(MatchedWords, BaseModel):
             body.pop("epoch_of", None)
         if not self.is_before_resume:
             body.pop("is_before_resume", None)
+        if self.data_epoch is None:
+            body.pop("data_epoch", None)
+        if getattr(self, "timestamp", None) is None:  # a row's own field
+            body.pop("timestamp", None)
         return body
 
 
@@ -140,6 +179,8 @@ class EpisodeRow(EpisodeLabels):
     reason: str | None = None
     reward: EpisodeReward
     created_at: datetime | None = None
+    #: The producer's own time of its newest rollout (`Sample.timestamp`); omitted when none was sent.
+    timestamp: datetime | None = None
     duration_s: float | None = None
     tokens: int | None = None
     turns: int | None = None
@@ -161,6 +202,8 @@ class RolloutRow(EpisodeLabels):
     reason: str | None = None
     reward: float | None = None
     created_at: datetime | None = None
+    #: The producer's own time for it (`Sample.timestamp`); omitted when none was sent.
+    timestamp: datetime | None = None
     duration_s: float | None = None
     tokens: int | None = None
     turns: int | None = None
@@ -322,6 +365,9 @@ class EpisodeRollout(BaseModel):
     activity: RolloutActivity
     usage: RolloutUsage
     duration_s: float | None = None
+    #: The trainer's data pass its task was drawn in, and the producer's own time for it (`Sample.timestamp`).
+    data_epoch: int | None = None
+    timestamp: datetime | None = None
     timing: Timing | None = None
     metrics: dict[str, float] = Field(default_factory=dict)
     extras: dict[str, Any] = Field(default_factory=dict)
@@ -340,7 +386,13 @@ class EpisodeDetail(EpisodeLabels):
     reason: str | None = None
     reward: EpisodeReward
     created_at: datetime | None = None
+    #: The producer's own time of its newest rollout (`Sample.timestamp`), as its list row has it; omitted when none
+    #: was sent.
+    timestamp: datetime | None = None
     rollouts: list[EpisodeRollout] = Field(default_factory=list)
+    #: Each rollout's agent, in rollout order, a windowed read's too: its `agent` label, else the agent its payload
+    #: names (a Harbor trial's `extras.harbor.agent.name`); None when neither names one.
+    agents: list[str | None] = Field(default_factory=list)
     #: One selected rollout, in creation order. Older callers receive the entire episode.
     rollout_offset: int | None = None
     rollout_total: int | None = None

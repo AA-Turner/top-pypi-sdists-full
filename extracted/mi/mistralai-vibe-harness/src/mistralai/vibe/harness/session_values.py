@@ -427,3 +427,23 @@ class OutputType(SessionModel):
 
 
 _OUTPUT_TYPE_NAME_DISALLOWED = re.compile(r"[^A-Za-z0-9_-]")
+
+
+# How the model reads a context message: inside a `<Context>` block, so it does not take it for
+# the user's words. Each Runtime builds the block for its own model adapters with these.
+# TODO: remove the Agents SDK's Channels copies of this escape (`channels/handling.py` and
+# `channels/_prompts.py`). They are redundant, since the SDK pins this Harness, and they store
+# the escaped text in history; removing them changes that history, so it is a change of its own.
+CONTEXT_BLOCK_START: Final = "<Context>\n"
+CONTEXT_BLOCK_END: Final = "\n</Context>"
+# The start of the tag that closes a `<Context>` block, in any case.
+_CONTEXT_END_TAG = re.compile(r"</(?=context)", re.IGNORECASE)
+
+
+def escape_context_end_tag(text: str) -> str:
+    r"""`text` with each `</Context`, in any case, written `<\/Context`.
+
+    Text in a `<Context>` block that wrote the end tag would close the block early, and the
+    model would read what follows as the user's words. Text escaped this way stays as it is.
+    """
+    return _CONTEXT_END_TAG.sub(r"<\/", text)

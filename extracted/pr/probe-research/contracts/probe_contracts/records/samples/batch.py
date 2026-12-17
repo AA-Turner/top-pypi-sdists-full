@@ -23,7 +23,7 @@ MAX_BATCH_BYTES = 4 * 1024 * 1024
 
 
 class TaskIn(Task.project("task_key", "scenario", "prompt", "prompt_blob", "dataset", "label", "reward_max",
-                          "name", "description")):
+                          "name", "description", "family")):
     """A task instance, once per run: the server derives its id from the key and the scenario."""
 
 

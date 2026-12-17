@@ -49,6 +49,8 @@ class GoldRecorder(Recorder):
         super().__init__(tracker)
         #: The buffer's step and its first slice's call ordinal (`_fill_buffer`, `:1714` or `:1670`).
         self._fill: tuple[int, int] | None = None
+        #: The pass the buffer's generation batch was drawn in (`tracker.get_data_epoch`).
+        self._fill_epoch: int | None = None
         self._live = LiveBatch()
         #: Dataloader workers: the sampler's order (None without workers, or when the loader is unordered).
         self._sampled: SampledRows | None = None
@@ -93,9 +95,9 @@ class GoldRecorder(Recorder):
             try:
                 result = generate(slices, on_policy_indices, *args, **kwargs)
             except BaseException as exc:
-                guard.call("a live sample", self._live.end_rest, exc)
+                guard.call("a live sample", self._live.end_ungraded, exc)
                 raise
-            guard.call("a live sample", self._live.end_rest)  # `ungraded`: the loss grades them
+            guard.call("a live sample", self._live.end_ungraded)
             return result
 
         self.tracker.install(trainer, "_fill_buffer", call_fill)
@@ -107,6 +109,7 @@ class GoldRecorder(Recorder):
     def _reserve(self, generation_batch: Any, buffer_steps: Any) -> None:
         step = self.tracker.get_step()
         self._fill = (step, self.tracker.take_call("train", step, int(buffer_steps)))
+        self._fill_epoch = self.tracker.get_data_epoch()
         self._live = LiveBatch()
         rows = self._batch_rows
         if rows is not None and rows[0] is generation_batch:
@@ -139,15 +142,17 @@ class GoldRecorder(Recorder):
             return
         index = self._find_slice(inputs) if is_training else None
         split = "train" if is_training else "eval"
-        call = self._fill[1] + index if index is not None and self._fill and self._fill[0] == step else None
+        is_buffered = index is not None and self._fill is not None and self._fill[0] == step
+        call = self._fill[1] + index if is_buffered else None
         call = self.tracker.take_call(split, step) if call is None else call
+        epoch = self._fill_epoch if is_buffered else self.tracker.get_data_epoch()
         self.tracker.last_calls[split] = (step, call)
         if not self.tracker.is_recording():
             return
         writer = STUDENT if index is not None and self._is_on_policy(index) else DATASET
         ref = {"kind": "policy", "version": step} if writer == STUDENT else parse_model_ref(self.tracker.sft_generated_by)
         parts = self.tracker.make_labeled_parts(inputs, step, split=split, writer=ref, extras={"gold_source": writer},
-                                                call=call)
+                                                call=call, data_epoch=epoch)
         for part in parts:
             if part.get("role", "generator") == "generator":
                 self._live.link(part)

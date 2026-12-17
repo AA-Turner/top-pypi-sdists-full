@@ -18,12 +18,14 @@ SLICE_SECONDS = 20.0
 def execute_op(journal: Any, client: Any, op_path: Path, op: dict) -> dict | None:
     """The drain's hook (`journal._execute`): one slice of work. An op a closing
     `finish()` is seeing through (``until: verifying``) is done once the server has every byte.
-    A fenced drain (the spill import) hashes inline: its process ends with the pass (E40)."""
+    A fenced drain (the spill import) hashes inline: its process ends with the pass (E40). A taken home copy's upload
+    is pointed at its file here first (`resume_from_source`)."""
     from ...journal.uploads import is_drain_fenced
 
     def save() -> None:
         write_text_atomic(op_path, json.dumps(op, indent=2) + "\n", mode=0o600)
 
+    resume_from_source(op, save, client)  # a taken home copy's upload: its file on this machine, or a dead letter
     state = op.get("multipart") or {}
     if not state.get("upload_id"):
         _check_server_takes_parts(client, op)
@@ -72,4 +74,5 @@ def _check_server_takes_parts(client: Any, op: dict) -> None:
         raise errors.ValidationError(f"this team does not upload files in parts ({team_feature})", status=422)
 
 
+from probe.sdk.artifact.storage_handlers.multipart.repoint import resume_from_source  # noqa: E402 -- as below
 from probe.sdk.artifact.storage_handlers.multipart.multipart import ANCHORED_FEATURE, FEATURE, advance  # noqa: E402 -- pieces need each other; the front door loads this one first

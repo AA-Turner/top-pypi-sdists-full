@@ -13,19 +13,23 @@ T = TypeVar("T", bound="SeoAutopilotSaleOfferGuestPostScheduleType0")
 class SeoAutopilotSaleOfferGuestPostScheduleType0:
     """The guest-post ramp of a managed bundle (blaze packs front-load the first months;
     `engine/seo_autopilot/plan_includes.py` `guest_post_ramp`), premium guest posts excluded (they have their own
-    include). Read as "{total} guest posts on real sites in your first {months} months, then {then} a month". Null when
-    there is no ramp (not a bundle, an adult bundle's flat schedule, or a one-month `_once` order): show
-    `includes.guest_post` instead.
+    include). Read as "Every month: {then} guest posts on real sites" plus "Intro boost in your first {months} months:
+    +{extra} extra guest posts ({total} in total)" (owner Option 2, 2026-12-16: after the ramp part of the standard
+    posts are vetted Zinn Hub® sites at $10 or less, about 2 for 1, so `then` is 2/5/8/13 for
+    Boost/Growth/Pro/Authority). Null when there is no ramp (not a bundle, an adult bundle's flat schedule, or a one-
+    month `_once` order): show `includes.guest_post` instead.
 
         Attributes:
             months (int): The first months that are front-loaded.
             total (int): Guest posts on real sites over those months.
-            then (int): Guest posts a month after them.
+            then (int): Guest posts every month (after the intro boost
+            extra (int): The intro boost: guest posts over those months on top of `then` a month (`total - months * then`).
     """
 
     months: int
     total: int
     then: int
+    extra: int
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -35,6 +39,8 @@ class SeoAutopilotSaleOfferGuestPostScheduleType0:
 
         then = self.then
 
+        extra = self.extra
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -42,6 +48,7 @@ class SeoAutopilotSaleOfferGuestPostScheduleType0:
                 "months": months,
                 "total": total,
                 "then": then,
+                "extra": extra,
             }
         )
 
@@ -56,10 +63,13 @@ class SeoAutopilotSaleOfferGuestPostScheduleType0:
 
         then = d.pop("then")
 
+        extra = d.pop("extra")
+
         seo_autopilot_sale_offer_guest_post_schedule_type_0 = cls(
             months=months,
             total=total,
             then=then,
+            extra=extra,
         )
 
         seo_autopilot_sale_offer_guest_post_schedule_type_0.additional_properties = d

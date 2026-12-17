@@ -1,5 +1,6 @@
 # Copyright © 2026 Contrast Security, Inc.
 # See https://www.contrastsecurity.com/enduser-terms-0317a for more details.
+import time
 from functools import cached_property, lru_cache
 
 import contrast
@@ -11,6 +12,7 @@ from contrast.agent.asgi import (
     ASGIResponse,
     track_scope_sources,
 )
+from contrast.agent.assess.rules.response.analyze import ResponseAnalyzer
 from contrast.agent.context import ContrastContext
 from contrast.agent.framework import UNKNOWN_FRAMEWORK
 from contrast.agent.middlewares.base_middleware import (
@@ -18,6 +20,7 @@ from contrast.agent.middlewares.base_middleware import (
 )
 from contrast.agent.policy.trigger_node import TriggerNode
 from contrast.utils.assess.duck_utils import safe_getattr_list
+from contrast.utils.decorators import fail_loudly
 from contrast.utils.safe_import import safe_import_list
 from contrast_vendor import structlog as logging
 
@@ -80,6 +83,8 @@ class ASGIMiddleware(BaseMiddleware):
         self.asgi_app = app
 
     async def __call__(self, scope, receive, send) -> None:
+        start_time = time.perf_counter()
+
         with scope_.contrast_scope():
             if request_state.get_request_id() is not None:
                 # This can happen if a single app is wrapped by multiple instances of
@@ -103,7 +108,9 @@ class ASGIMiddleware(BaseMiddleware):
                 request = ASGIRequest(scope, receive)
                 environ = await request.to_wsgi_environ()
 
-                context, web_context = self.should_analyze_request(environ)
+                context, web_context = self.should_analyze_request(
+                    environ, start_time=start_time
+                )
                 if context is not None:
                     self.enter_agent_call_contexts(context_stack, context, web_context)
                     await self.call_with_agent(context, web_context, request, send)
@@ -121,7 +128,12 @@ class ASGIMiddleware(BaseMiddleware):
         try:
             self.prefilter(context)
 
-            response = ASGIResponse(send)
+            response = ASGIResponse(
+                send,
+                analyzer_factory=(
+                    self._create_response_analyzer if context.assess_enabled else None
+                ),
+            )
             with scope_.pop_contrast_scope():
                 try:
                     await self.asgi_app(
@@ -129,7 +141,9 @@ class ASGIMiddleware(BaseMiddleware):
                         request.contrast__receive,
                         response.contrast__send,
                     )
-                    web_context.extract_response(response)
+                    # The body has already been sent and analyzed chunk by chunk, so
+                    # unlike other middlewares there is nothing to extract here.
+                    web_context.response = response
                 except Exception as exc:
                     web_context.response_exception = exc
                     raise
@@ -139,6 +153,21 @@ class ASGIMiddleware(BaseMiddleware):
         finally:
             if context.assess_enabled:
                 contrast.STRING_TRACKER.ageoff()
+
+    def _create_response_analyzer(self, status_code, headers) -> ResponseAnalyzer:
+        return ResponseAnalyzer(status_code, headers, trigger_node=self.trigger_node)
+
+    @fail_loudly("Unable to do assess response analysis")
+    def response_analysis(self, context, web_context) -> None:
+        """
+        Body chunks were analyzed as the application sent them. All that remains is to
+        evaluate the response rules against what was collected.
+        """
+        logger.debug("ASSESS: Running response analysis")
+
+        analyzer = web_context.response.analyzer
+        if analyzer is not None:
+            analyzer.finish(context)
 
     async def call_without_agent_async(self, scope, receive, send) -> None:
         await self.asgi_app(scope, receive, send)

@@ -44,7 +44,7 @@ def remove_path_finder():
 class ContrastMetaPathFinder(importlib.abc.MetaPathFinder):
     def __init__(self) -> None:
         super().__init__()
-        self.in_progress = {}
+        self.in_progress = set()
         # None until library discovery has been reported, since Fireball drops
         # observations of libraries that haven't been discovered yet. Stays None if
         # library analysis is disabled.
@@ -56,7 +56,7 @@ class ContrastMetaPathFinder(importlib.abc.MetaPathFinder):
     def find_spec(self, fullname, path, target=None):
         if fullname in self.in_progress:
             return None
-        self.in_progress[fullname] = True
+        self.in_progress.add(fullname)
         try:
             analyze_for_unsafe_code_execution(fullname)
 
@@ -70,7 +70,7 @@ class ContrastMetaPathFinder(importlib.abc.MetaPathFinder):
 
             return spec
         finally:
-            del self.in_progress[fullname]
+            self.in_progress.discard(fullname)
 
 
 def analyze_for_unsafe_code_execution(module_name: str):

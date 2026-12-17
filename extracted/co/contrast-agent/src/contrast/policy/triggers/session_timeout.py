@@ -28,12 +28,6 @@ session_timeout_triggers = [
         "unsafe_default": True,
     },
     {
-        "module": "falcon",
-        "class_name": "Response",
-        "method_name": "set_cookie",
-        "source": "KWARG:max_age,KWARG:expires",
-    },
-    {
         # Used by fastapi for cookies
         "module": "starlette.responses",
         "class_name": "Response",

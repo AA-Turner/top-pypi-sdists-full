@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: marin-rigging
-Version: 0.2.501.dev49731051205
+Version: 0.2.516.dev50048534607
 Requires-Python: <3.14,>=3.12
 Requires-Dist: aiobotocore>=2.12.2
 Requires-Dist: aiohttp>=3.9

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: typecode
-Version: 30.2.0
+Version: 31.0.0
 Summary: Comprehensive filetype and mimetype detection using libmagic and Pygments.
 Home-page: https://github.com/aboutcode-org/typecode
 Author: nexB. Inc. and others
@@ -11,14 +11,14 @@ Classifier: Development Status :: 5 - Production/Stable
 Classifier: Intended Audience :: Developers
 Classifier: Programming Language :: Python :: 3
 Classifier: Programming Language :: Python :: 3 :: Only
-Classifier: Programming Language :: Python :: 3.6
-Classifier: Programming Language :: Python :: 3.7
-Classifier: Programming Language :: Python :: 3.8
-Classifier: Programming Language :: Python :: 3.9
-Classifier: Programming Language :: Python :: 3.10
+Classifier: Programming Language :: Python :: 3.11
+Classifier: Programming Language :: Python :: 3.12
+Classifier: Programming Language :: Python :: 3.13
+Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Classifier: Topic :: Software Development
 Classifier: Topic :: Utilities
-Requires-Python: >=3.10
+Requires-Python: >=3.11
 Description-Content-Type: text/x-rst
 License-File: apache-2.0.LICENSE
 License-File: NOTICE
@@ -27,9 +27,9 @@ License-File: CHANGELOG.rst
 License-File: CODE_OF_CONDUCT.rst
 License-File: README.rst
 Requires-Dist: attrs!=20.1.0,>=18.1
-Requires-Dist: binaryornot
 Requires-Dist: commoncode>=30.2.0
 Requires-Dist: pdfminer.six>=20200101
+Requires-Dist: pluggy<1.7
 Requires-Dist: plugincode>=30.0.0
 Provides-Extra: full
 Requires-Dist: typecode_libmagic>=5.39.210223; extra == "full"

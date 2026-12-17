@@ -2,7 +2,7 @@
 
 import asyncio
 from pathlib import Path
-from typing import cast
+from typing import ClassVar, cast
 
 from pydantic import JsonValue
 
@@ -27,10 +27,31 @@ MAX_FILE_BYTES = sandbox_helpers.MAX_FILE_BYTES
 class LocalSandboxToolExecutor(SandboxToolExecutor):
     """Execute validated built-ins inside one trusted local workspace."""
 
+    supports_outside_default_scope: ClassVar[bool] = True
+
     def __init__(self, workspace: Path) -> None:
         self._workspace = workspace.resolve(strict=True)
         if not self._workspace.is_dir():
             raise ValueError(f"workspace is not a directory: {self._workspace}")
+
+    def resolve_outside_default_scope_path(self, requested: str) -> Path:
+        """Resolve one explicitly approved local file call against this workspace."""
+        return sandbox_helpers.path_policy.resolve_outside_default_scope_path(
+            self._workspace, requested
+        ).path
+
+    def is_outside_default_scope_path(self, requested: str, resolved: Path) -> bool:
+        """Whether plain default-scope resolution would not reach ``resolved``."""
+        try:
+            default_resolved = sandbox_helpers.path_policy.resolve_file_tool_path(
+                self._workspace, requested
+            ).path
+            default_canonical = sandbox_helpers.path_policy.resolve_outside_default_scope_path(
+                self._workspace, str(default_resolved)
+            ).path
+        except (sandbox_helpers.SandboxToolError, OSError, ValueError):
+            return True
+        return default_canonical != resolved
 
     async def execute(self, request: SandboxToolRequest) -> ToolExecutionResult:
         if request.operation == "bash":
@@ -39,7 +60,20 @@ class LocalSandboxToolExecutor(SandboxToolExecutor):
         payload: dict[str, JsonValue] = {
             **request.arguments,
             "workspace": str(self._workspace),
+            **(
+                {
+                    "allow_outside_default_scope": True,
+                    **(
+                        {"authorized_path": request.authorized_path}
+                        if request.authorized_path is not None
+                        else {}
+                    ),
+                }
+                if request.allow_outside_default_scope
+                else {}
+            ),
         }
+        payload.pop("extra_roots", None)
         response = await asyncio.to_thread(
             sandbox_helpers.execute,
             request.operation,

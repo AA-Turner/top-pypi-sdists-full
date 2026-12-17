@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tokensafe"
-version = "5.16.12"
+version = "5.16.16"
 description = "TokenSafe cuts what your agent reads, Sextant checks the running app, Review Gatekeeper gates the merge. One local install."
 readme = "README.md"
 authors = [
@@ -62,6 +62,7 @@ dependencies = [
     "tree-sitter-ruby",
     "tree-sitter-swift",
     "Pillow>=13.0.0; python_version >= \"3.11\"",
+    "tomli>=2.0.1; python_version < \"3.11\"",
 ]
 
 [project.urls]
@@ -125,3 +126,9 @@ layers = [
     "tokensafe.context_index",
     "tokensafe.repo_layout",
 ]
+
+[tool.pytest.ini_options]
+# `docs/eval-fixtures/` holds deliberately buggy sample projects for evaluation:
+# collecting them from the repo root aborted the suite with ModuleNotFoundError
+# (2026-12-16). Run a fixture explicitly with `pytest docs/eval-fixtures/<name>`.
+testpaths = ["tests"]

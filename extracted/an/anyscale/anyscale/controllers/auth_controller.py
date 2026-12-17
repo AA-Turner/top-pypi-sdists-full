@@ -1,3 +1,4 @@
+from functools import partial
 import json
 import os
 from typing import Optional
@@ -112,10 +113,18 @@ class AuthController:
         dirname = os.path.dirname(self.path)
         if not os.path.exists(dirname):
             os.makedirs(dirname, CREDENTIALS_DIRS_PERMISSIONS)
-        with open(self.path, "w", CREDENTIALS_FILE_PERMISSIONS) as f:
-            f.write(self._auth_token_get_json_string(token))
-            f.flush()
-        os.chmod(self.path, CREDENTIALS_FILE_PERMISSIONS)
+
+        # The mode of os.open applies only to a new file, so the chmod makes an old file private
+        # before it gets the token. The write stays in place, because a rename fails for a file
+        # with its own mount, and in a folder that the user cannot write.
+        opener = partial(os.open, mode=CREDENTIALS_FILE_PERMISSIONS)
+        with open(self.path, "w", opener=opener) as f:
+            try:
+                os.chmod(self.path, CREDENTIALS_FILE_PERMISSIONS)
+            finally:
+                # A failed chmod still saves the token, and then the error shows, as before.
+                f.write(self._auth_token_get_json_string(token))
+                f.flush()
         self.log.log(f"Your credentials have been saved to {CREDENTIALS_FILE}")
 
     def _warn_environment_variable(self) -> None:

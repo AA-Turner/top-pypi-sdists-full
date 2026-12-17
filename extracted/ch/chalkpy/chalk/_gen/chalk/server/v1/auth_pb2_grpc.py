@@ -146,6 +146,36 @@ class AuthServiceStub(object):
             request_serializer=chalk_dot_server_dot_v1_dot_auth__pb2.RenewInternalExchangeTokenRequest.SerializeToString,
             response_deserializer=chalk_dot_server_dot_v1_dot_auth__pb2.RenewInternalExchangeTokenResponse.FromString,
         )
+        self.ListMcpOAuthGrants = channel.unary_unary(
+            "/chalk.server.v1.AuthService/ListMcpOAuthGrants",
+            request_serializer=chalk_dot_server_dot_v1_dot_auth__pb2.ListMcpOAuthGrantsRequest.SerializeToString,
+            response_deserializer=chalk_dot_server_dot_v1_dot_auth__pb2.ListMcpOAuthGrantsResponse.FromString,
+        )
+        self.RevokeMcpOAuthGrant = channel.unary_unary(
+            "/chalk.server.v1.AuthService/RevokeMcpOAuthGrant",
+            request_serializer=chalk_dot_server_dot_v1_dot_auth__pb2.RevokeMcpOAuthGrantRequest.SerializeToString,
+            response_deserializer=chalk_dot_server_dot_v1_dot_auth__pb2.RevokeMcpOAuthGrantResponse.FromString,
+        )
+        self.ListApiClients = channel.unary_unary(
+            "/chalk.server.v1.AuthService/ListApiClients",
+            request_serializer=chalk_dot_server_dot_v1_dot_auth__pb2.ListApiClientsRequest.SerializeToString,
+            response_deserializer=chalk_dot_server_dot_v1_dot_auth__pb2.ListApiClientsResponse.FromString,
+        )
+        self.RevokeApiClient = channel.unary_unary(
+            "/chalk.server.v1.AuthService/RevokeApiClient",
+            request_serializer=chalk_dot_server_dot_v1_dot_auth__pb2.RevokeApiClientRequest.SerializeToString,
+            response_deserializer=chalk_dot_server_dot_v1_dot_auth__pb2.RevokeApiClientResponse.FromString,
+        )
+        self.ListAgentDelegations = channel.unary_unary(
+            "/chalk.server.v1.AuthService/ListAgentDelegations",
+            request_serializer=chalk_dot_server_dot_v1_dot_auth__pb2.ListAgentDelegationsRequest.SerializeToString,
+            response_deserializer=chalk_dot_server_dot_v1_dot_auth__pb2.ListAgentDelegationsResponse.FromString,
+        )
+        self.RevokeAgentDelegations = channel.unary_unary(
+            "/chalk.server.v1.AuthService/RevokeAgentDelegations",
+            request_serializer=chalk_dot_server_dot_v1_dot_auth__pb2.RevokeAgentDelegationsRequest.SerializeToString,
+            response_deserializer=chalk_dot_server_dot_v1_dot_auth__pb2.RevokeAgentDelegationsResponse.FromString,
+        )
         self.GetWorkloadIdentityToken = channel.unary_unary(
             "/chalk.server.v1.AuthService/GetWorkloadIdentityToken",
             request_serializer=chalk_dot_server_dot_v1_dot_auth__pb2.GetWorkloadIdentityTokenRequest.SerializeToString,
@@ -327,6 +357,47 @@ class AuthServiceServicer(object):
         context.set_details("Method not implemented!")
         raise NotImplementedError("Method not implemented!")
 
+    def ListMcpOAuthGrants(self, request, context):
+        """Lists active renewable connections in the caller's team, newest approval first."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details("Method not implemented!")
+        raise NotImplementedError("Method not implemented!")
+
+    def RevokeMcpOAuthGrant(self, request, context):
+        """Disconnects one renewable connection. Repeating the request is harmless."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details("Method not implemented!")
+        raise NotImplementedError("Method not implemented!")
+
+    def ListApiClients(self, request, context):
+        """Lists the caller's active API clients by default, newest first."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details("Method not implemented!")
+        raise NotImplementedError("Method not implemented!")
+
+    def RevokeApiClient(self, request, context):
+        """Stops future exchanges. Access tokens already issued retain their original expiry."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details("Method not implemented!")
+        raise NotImplementedError("Method not implemented!")
+
+    def ListAgentDelegations(self, request, context):
+        """Lists the agent delegations in the request's environment. Callers see their own; a caller
+        holding PERMISSION_TOKENS_LIST sees everyone's.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details("Method not implemented!")
+        raise NotImplementedError("Method not implemented!")
+
+    def RevokeAgentDelegations(self, request, context):
+        """Revokes active agent delegations in the request's environment, so the seeds and working
+        tokens derived from them stop working at their next request. Callers revoke their own; a
+        caller holding PERMISSION_TOKENS_WRITE may revoke anyone's.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details("Method not implemented!")
+        raise NotImplementedError("Method not implemented!")
+
     def GetWorkloadIdentityToken(self, request, context):
         """Issues a short-lived OIDC ID token that third parties supporting workload
         identity federation can validate against the JWKS published at <issuer>/.well-known/jwks.json.
@@ -485,6 +556,36 @@ def add_AuthServiceServicer_to_server(servicer, server):
             servicer.RenewInternalExchangeToken,
             request_deserializer=chalk_dot_server_dot_v1_dot_auth__pb2.RenewInternalExchangeTokenRequest.FromString,
             response_serializer=chalk_dot_server_dot_v1_dot_auth__pb2.RenewInternalExchangeTokenResponse.SerializeToString,
+        ),
+        "ListMcpOAuthGrants": grpc.unary_unary_rpc_method_handler(
+            servicer.ListMcpOAuthGrants,
+            request_deserializer=chalk_dot_server_dot_v1_dot_auth__pb2.ListMcpOAuthGrantsRequest.FromString,
+            response_serializer=chalk_dot_server_dot_v1_dot_auth__pb2.ListMcpOAuthGrantsResponse.SerializeToString,
+        ),
+        "RevokeMcpOAuthGrant": grpc.unary_unary_rpc_method_handler(
+            servicer.RevokeMcpOAuthGrant,
+            request_deserializer=chalk_dot_server_dot_v1_dot_auth__pb2.RevokeMcpOAuthGrantRequest.FromString,
+            response_serializer=chalk_dot_server_dot_v1_dot_auth__pb2.RevokeMcpOAuthGrantResponse.SerializeToString,
+        ),
+        "ListApiClients": grpc.unary_unary_rpc_method_handler(
+            servicer.ListApiClients,
+            request_deserializer=chalk_dot_server_dot_v1_dot_auth__pb2.ListApiClientsRequest.FromString,
+            response_serializer=chalk_dot_server_dot_v1_dot_auth__pb2.ListApiClientsResponse.SerializeToString,
+        ),
+        "RevokeApiClient": grpc.unary_unary_rpc_method_handler(
+            servicer.RevokeApiClient,
+            request_deserializer=chalk_dot_server_dot_v1_dot_auth__pb2.RevokeApiClientRequest.FromString,
+            response_serializer=chalk_dot_server_dot_v1_dot_auth__pb2.RevokeApiClientResponse.SerializeToString,
+        ),
+        "ListAgentDelegations": grpc.unary_unary_rpc_method_handler(
+            servicer.ListAgentDelegations,
+            request_deserializer=chalk_dot_server_dot_v1_dot_auth__pb2.ListAgentDelegationsRequest.FromString,
+            response_serializer=chalk_dot_server_dot_v1_dot_auth__pb2.ListAgentDelegationsResponse.SerializeToString,
+        ),
+        "RevokeAgentDelegations": grpc.unary_unary_rpc_method_handler(
+            servicer.RevokeAgentDelegations,
+            request_deserializer=chalk_dot_server_dot_v1_dot_auth__pb2.RevokeAgentDelegationsRequest.FromString,
+            response_serializer=chalk_dot_server_dot_v1_dot_auth__pb2.RevokeAgentDelegationsResponse.SerializeToString,
         ),
         "GetWorkloadIdentityToken": grpc.unary_unary_rpc_method_handler(
             servicer.GetWorkloadIdentityToken,
@@ -1259,6 +1360,180 @@ class AuthService(object):
             "/chalk.server.v1.AuthService/RenewInternalExchangeToken",
             chalk_dot_server_dot_v1_dot_auth__pb2.RenewInternalExchangeTokenRequest.SerializeToString,
             chalk_dot_server_dot_v1_dot_auth__pb2.RenewInternalExchangeTokenResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+        )
+
+    @staticmethod
+    def ListMcpOAuthGrants(
+        request,
+        target,
+        options=(),
+        channel_credentials=None,
+        call_credentials=None,
+        insecure=False,
+        compression=None,
+        wait_for_ready=None,
+        timeout=None,
+        metadata=None,
+    ):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            "/chalk.server.v1.AuthService/ListMcpOAuthGrants",
+            chalk_dot_server_dot_v1_dot_auth__pb2.ListMcpOAuthGrantsRequest.SerializeToString,
+            chalk_dot_server_dot_v1_dot_auth__pb2.ListMcpOAuthGrantsResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+        )
+
+    @staticmethod
+    def RevokeMcpOAuthGrant(
+        request,
+        target,
+        options=(),
+        channel_credentials=None,
+        call_credentials=None,
+        insecure=False,
+        compression=None,
+        wait_for_ready=None,
+        timeout=None,
+        metadata=None,
+    ):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            "/chalk.server.v1.AuthService/RevokeMcpOAuthGrant",
+            chalk_dot_server_dot_v1_dot_auth__pb2.RevokeMcpOAuthGrantRequest.SerializeToString,
+            chalk_dot_server_dot_v1_dot_auth__pb2.RevokeMcpOAuthGrantResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+        )
+
+    @staticmethod
+    def ListApiClients(
+        request,
+        target,
+        options=(),
+        channel_credentials=None,
+        call_credentials=None,
+        insecure=False,
+        compression=None,
+        wait_for_ready=None,
+        timeout=None,
+        metadata=None,
+    ):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            "/chalk.server.v1.AuthService/ListApiClients",
+            chalk_dot_server_dot_v1_dot_auth__pb2.ListApiClientsRequest.SerializeToString,
+            chalk_dot_server_dot_v1_dot_auth__pb2.ListApiClientsResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+        )
+
+    @staticmethod
+    def RevokeApiClient(
+        request,
+        target,
+        options=(),
+        channel_credentials=None,
+        call_credentials=None,
+        insecure=False,
+        compression=None,
+        wait_for_ready=None,
+        timeout=None,
+        metadata=None,
+    ):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            "/chalk.server.v1.AuthService/RevokeApiClient",
+            chalk_dot_server_dot_v1_dot_auth__pb2.RevokeApiClientRequest.SerializeToString,
+            chalk_dot_server_dot_v1_dot_auth__pb2.RevokeApiClientResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+        )
+
+    @staticmethod
+    def ListAgentDelegations(
+        request,
+        target,
+        options=(),
+        channel_credentials=None,
+        call_credentials=None,
+        insecure=False,
+        compression=None,
+        wait_for_ready=None,
+        timeout=None,
+        metadata=None,
+    ):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            "/chalk.server.v1.AuthService/ListAgentDelegations",
+            chalk_dot_server_dot_v1_dot_auth__pb2.ListAgentDelegationsRequest.SerializeToString,
+            chalk_dot_server_dot_v1_dot_auth__pb2.ListAgentDelegationsResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+        )
+
+    @staticmethod
+    def RevokeAgentDelegations(
+        request,
+        target,
+        options=(),
+        channel_credentials=None,
+        call_credentials=None,
+        insecure=False,
+        compression=None,
+        wait_for_ready=None,
+        timeout=None,
+        metadata=None,
+    ):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            "/chalk.server.v1.AuthService/RevokeAgentDelegations",
+            chalk_dot_server_dot_v1_dot_auth__pb2.RevokeAgentDelegationsRequest.SerializeToString,
+            chalk_dot_server_dot_v1_dot_auth__pb2.RevokeAgentDelegationsResponse.FromString,
             options,
             channel_credentials,
             insecure,

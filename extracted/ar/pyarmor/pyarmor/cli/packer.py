@@ -26,7 +26,6 @@ import os
 import shutil
 import sys
 
-from fnmatch import fnmatch
 from subprocess import check_call, DEVNULL
 
 logger = logging.getLogger('packer')
@@ -44,30 +43,83 @@ def autoclean_output(output, autoclean=True):
         shutil.rmtree(output)
 
 
+SPEC_PATCH_CODE = '''
+import marshal
+import os
+
+from PyInstaller.compat import base_prefix, EXTENSION_SUFFIXES
+from sys import prefix, exec_prefix
+from fnmatch import fnmatch
+
+exlist = set([base_prefix, prefix, exec_prefix])
+expats = [os.path.join(os.path.normpath(x), '*') for x in exlist]
+
+src = {src!r}
+resfile = {resfile!r}
+hookscript = {hookscript!r}
+
+nsrc = len(src) + 1
+rsrc = os.path.relpath(src)
+rsrc = '' if rsrc == '.' else rsrc
+psrc = os.path.join(src, '*')
+
+hiddenimports = set([])
+plist = set([])
+mlist = []
+
+for name, path, kind in a.pure:
+    if name.startswith('pyi_rth'):
+        continue
+    hiddenimports.add(name)
+    if fnmatch(path, psrc) and not any([fnmatch(path, x) for x in expats]):
+        if name.find('.') == -1 and os.path.basename(path) != '__init__.py':
+            mlist.append(os.path.join(rsrc, path[nsrc:]))
+        else:
+            pkgname = os.path.dirname(path[nsrc:]).split(os.sep)[0]
+            plist.add(os.path.join(rsrc, pkgname))
+
+for name, path, kind in a.binaries:
+    if kind == 'EXTENSION':
+        for x in EXTENSION_SUFFIXES:
+            if fnmatch(name, '*' + x):
+                name = name[:-len(x)]
+                break
+        hiddenimports.add(name.replace(os.sep, '.'))
+
+with open(resfile, 'wb') as f:
+    marshal.dump(mlist + list(plist), f)
+with open(hookscript, 'w', encoding='utf-8') as f:
+    f.write("hiddenimports=[%s]" % ", ".join([repr(x) for x in hiddenimports]))
+'''
+
+
 class Packer:
-    """Pack Pyarmor 9 obfuscated scripts.
+    """Pack obfuscated scripts for Pyarmor 9.
 
     Args:
-        ctx: build context
+        project: Project object
         mode: onefile or onedir
-        project: project dict
+        output: final output path
     """
 
-    def __init__(self, ctx, project, mode):
-        self.ctx = ctx
+    def __init__(self, project, mode, output):
         self.project = project
+        self.ctx = project.ctx
+        self.output = output if output else 'dist'
 
         if mode is None:
-            def nothing(*args, **kwargs): pass
-            self.analysis = nothing
-            self.build = nothing
+            def do_nothing(*args, **kwargs): pass
+            self.analysis = do_nothing
+            self.build = do_nothing
+            self.obfpath = self.output
             return
 
-        self.output = ''
-        self.name = ''
-        self.obfpath = ''
-        self.packpath = ''
-        self.workpath = ''
+        self.script = next(project.scripts).path
+        self.name = os.path.splitext(os.path.basename(self.script))[0]
+        self.obfpath = os.path.normpath(self.ctx.pack_obfpath)
+        self.packpath = os.path.normpath(self.ctx.pack_basepath)
+        self.workpath = os.path.join(self.packpath, 'build')
+
         self.pyicmd = [sys.executable, '-m', 'PyInstaller']
         self.autoclean = mode in ('FC', 'DC')
         self.modeopt = '-F' if mode in ('onefile', 'F', 'FC') else '-D'
@@ -76,7 +128,7 @@ class Packer:
     def _init_opts(self):
         self.pyiopts = []
 
-        opts = self.ctx.pyi_options
+        opts = self.project.pack_options
         exopts = '--noconfirm', '-y', '--onefile', '-F', '--onedir', '-D'
         exvalues = '--distpath', '--specpath', '--workpath'
 
@@ -106,29 +158,24 @@ class Packer:
         cmdspec.append(self.script)
         logger.debug('%s', ' '.join(cmdspec))
         logger.info('call PyInstaller to generate specfile')
-        check_call(cmdspec, stdout=DEVNULL, stderr=DEVNULL)
+        check_call(cmdspec)
 
         specfile = self.name + '.spec'
         rtname = self.ctx.runtime_package_name
         resfile = os.path.join(self.packpath, 'resources.list')
         hookscript = os.path.join(self.packpath, 'hook-%s.py' % rtname)
-        self.patch_specfile(specfile, hookscript, resfile)
+        self._patch_specfile(specfile, hookscript, resfile)
 
         cmdlist = self.pyicmd + ['--clean', '--workpath', self.workpath]
         cmdlist.append(specfile)
         logger.debug('%s', ' '.join(cmdlist))
         logger.info('call PyInstaller to analysis, '
                     'it may take several minutes ...')
-        check_call(cmdlist, stdout=DEVNULL, stderr=DEVNULL)
+        check_call(cmdlist)
 
         with open(resfile, 'rb') as f:
             reslist = marshal.load(f)
 
-        resoptions = self.ctx.get_res_options('')
-        excludes = resoptions.get('excludes', '').split()
-        if excludes:
-            reslist = [x for x in reslist
-                       if not any([fnmatch(x, pat) for pat in excludes])]
         return reslist
 
     def build(self):
@@ -162,7 +209,7 @@ class Packer:
                 logger.error('no found line starts with "pyz = PYZ"')
                 raise RuntimeError('unsupported specfile "%s"' % specfile)
 
-        lines.append(spec_patch_code.format(
+        lines.append(SPEC_PATCH_CODE.format(
             src=os.path.abspath(os.path.dirname(self.script)),
             hookscript=os.path.abspath(hookscript),
             resfile=os.path.abspath(resfile)))

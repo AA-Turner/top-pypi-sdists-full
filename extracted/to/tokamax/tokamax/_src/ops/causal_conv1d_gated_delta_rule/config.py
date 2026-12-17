@@ -88,6 +88,16 @@ class GDNConfig:
   is_shared: bool = False
 
   @property
+  def pair_v_heads(self) -> bool:
+    """Whether chunked state matmuls pair sibling V heads along MXU columns."""
+    tpu_info = pltpu.get_tpu_info()
+    return (
+        self.v_per_kq_head % 2 == 0
+        and self.v_head_dim % tpu_info.num_lanes == 0
+        and 2 * self.v_head_dim <= int(tpu_info.mxu_column_size)
+    )
+
+  @property
   def conv_hbm_offset(self) -> int:
     if self.is_shared:
       # In Unified pool. Conv state is stored after recurrent state.
@@ -228,6 +238,9 @@ class GDNConfig:
   # intra-step f32 state_updated and state_new live ranges fit tiling.py's
   # single-state working budget when seq_tile_size * num_v_heads reaches 256.
   MAX_BATCHED_RECURRENT_HEADS: ClassVar[int] = 128
+  # Target diagonal block size reached via matrix-unit (MXU) Schur block
+  # doubling (adapting Bao et al., https://arxiv.org/abs/2611.01426).
+  BLOCK_DOUBLING_TARGET_BLOCK_SIZE: ClassVar[int] = 64
 
 
   @classmethod

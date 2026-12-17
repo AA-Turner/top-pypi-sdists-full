@@ -46,8 +46,11 @@ impl DynamicValue {
 
     #[must_use]
     pub fn for_timestamp_evaluation(timestamp: i64) -> DynamicValue {
+        // current_time is compared with both the time operators (int_value) and
+        // the numeric ones, which read float_value (e.g. V2 Switch phases).
         DynamicValue {
             int_value: Some(timestamp),
+            float_value: Some(timestamp as f64),
             ..DynamicValue::default()
         }
     }
@@ -58,8 +61,8 @@ impl DynamicValue {
             return Some(ts);
         }
 
-        // Fast-reject: if the string is out of range or lacks typical date delimiters
-        if s.len() < 8 || s.len() > 20 || (!s.contains('-') && !s.contains('T') && !s.contains(':'))
+        // RFC3339 with nanosecond precision and a timezone offset takes 35 characters.
+        if s.len() < 8 || s.len() > 35 || (!s.contains('-') && !s.contains('T') && !s.contains(':'))
         {
             return None;
         }

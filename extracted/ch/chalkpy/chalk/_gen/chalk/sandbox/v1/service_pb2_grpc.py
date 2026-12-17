@@ -296,6 +296,16 @@ class CustomImageServiceStub(object):
             request_serializer=chalk_dot_sandbox_dot_v1_dot_service__pb2.StreamCustomImageBuildUpdatesRequest.SerializeToString,
             response_deserializer=chalk_dot_sandbox_dot_v1_dot_service__pb2.StreamCustomImageBuildUpdatesResponse.FromString,
         )
+        self.PublishImageTags = channel.unary_unary(
+            "/chalk.sandbox.v1.CustomImageService/PublishImageTags",
+            request_serializer=chalk_dot_sandbox_dot_v1_dot_service__pb2.PublishImageTagsRequest.SerializeToString,
+            response_deserializer=chalk_dot_sandbox_dot_v1_dot_service__pb2.PublishImageTagsResponse.FromString,
+        )
+        self.RemoveImageTags = channel.unary_unary(
+            "/chalk.sandbox.v1.CustomImageService/RemoveImageTags",
+            request_serializer=chalk_dot_sandbox_dot_v1_dot_service__pb2.RemoveImageTagsRequest.SerializeToString,
+            response_deserializer=chalk_dot_sandbox_dot_v1_dot_service__pb2.RemoveImageTagsResponse.FromString,
+        )
         self.ListCustomImageBuilds = channel.unary_unary(
             "/chalk.sandbox.v1.CustomImageService/ListCustomImageBuilds",
             request_serializer=chalk_dot_sandbox_dot_v1_dot_service__pb2.ListCustomImageBuildsRequest.SerializeToString,
@@ -361,6 +371,20 @@ class CustomImageServiceServicer(object):
         """StreamCustomImageBuildUpdates streams build status updates for a given build ID
         by polling the underlying Argo workflow until it reaches a terminal state.
         """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details("Method not implemented!")
+        raise NotImplementedError("Method not implemented!")
+
+    def PublishImageTags(self, request, context):
+        """PublishImageTags assigns references atomically to a built image. Publishing an
+        existing reference moves only that reference; other names are unchanged.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details("Method not implemented!")
+        raise NotImplementedError("Method not implemented!")
+
+    def RemoveImageTags(self, request, context):
+        """RemoveImageTags atomically removes selected associations, retaining images."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details("Method not implemented!")
         raise NotImplementedError("Method not implemented!")
@@ -443,6 +467,16 @@ def add_CustomImageServiceServicer_to_server(servicer, server):
             servicer.StreamCustomImageBuildUpdates,
             request_deserializer=chalk_dot_sandbox_dot_v1_dot_service__pb2.StreamCustomImageBuildUpdatesRequest.FromString,
             response_serializer=chalk_dot_sandbox_dot_v1_dot_service__pb2.StreamCustomImageBuildUpdatesResponse.SerializeToString,
+        ),
+        "PublishImageTags": grpc.unary_unary_rpc_method_handler(
+            servicer.PublishImageTags,
+            request_deserializer=chalk_dot_sandbox_dot_v1_dot_service__pb2.PublishImageTagsRequest.FromString,
+            response_serializer=chalk_dot_sandbox_dot_v1_dot_service__pb2.PublishImageTagsResponse.SerializeToString,
+        ),
+        "RemoveImageTags": grpc.unary_unary_rpc_method_handler(
+            servicer.RemoveImageTags,
+            request_deserializer=chalk_dot_sandbox_dot_v1_dot_service__pb2.RemoveImageTagsRequest.FromString,
+            response_serializer=chalk_dot_sandbox_dot_v1_dot_service__pb2.RemoveImageTagsResponse.SerializeToString,
         ),
         "ListCustomImageBuilds": grpc.unary_unary_rpc_method_handler(
             servicer.ListCustomImageBuilds,
@@ -618,6 +652,64 @@ class CustomImageService(object):
             "/chalk.sandbox.v1.CustomImageService/StreamCustomImageBuildUpdates",
             chalk_dot_sandbox_dot_v1_dot_service__pb2.StreamCustomImageBuildUpdatesRequest.SerializeToString,
             chalk_dot_sandbox_dot_v1_dot_service__pb2.StreamCustomImageBuildUpdatesResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+        )
+
+    @staticmethod
+    def PublishImageTags(
+        request,
+        target,
+        options=(),
+        channel_credentials=None,
+        call_credentials=None,
+        insecure=False,
+        compression=None,
+        wait_for_ready=None,
+        timeout=None,
+        metadata=None,
+    ):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            "/chalk.sandbox.v1.CustomImageService/PublishImageTags",
+            chalk_dot_sandbox_dot_v1_dot_service__pb2.PublishImageTagsRequest.SerializeToString,
+            chalk_dot_sandbox_dot_v1_dot_service__pb2.PublishImageTagsResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+        )
+
+    @staticmethod
+    def RemoveImageTags(
+        request,
+        target,
+        options=(),
+        channel_credentials=None,
+        call_credentials=None,
+        insecure=False,
+        compression=None,
+        wait_for_ready=None,
+        timeout=None,
+        metadata=None,
+    ):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            "/chalk.sandbox.v1.CustomImageService/RemoveImageTags",
+            chalk_dot_sandbox_dot_v1_dot_service__pb2.RemoveImageTagsRequest.SerializeToString,
+            chalk_dot_sandbox_dot_v1_dot_service__pb2.RemoveImageTagsResponse.FromString,
             options,
             channel_credentials,
             insecure,

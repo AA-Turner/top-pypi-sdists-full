@@ -11,9 +11,9 @@ T = TypeVar("T", bound="AgedDomainDetailTransferFeeType0")
 
 @_attrs_define
 class AgedDomainDetailTransferFeeType0:
-    """AGEDORDER r6: the transfer-in fee line "move it into my Zinn® account" adds at checkout (our standard transfer-in
-    price for the TLD, cart currency). Null: the TLD has no transfer price, so the domain can only be delivered by
-    transfer code.
+    """AGEDORDER r6 (null for a managed `.id` name): the transfer-in fee line "move it into my Zinn® account" adds at
+    checkout (our standard transfer-in price for the TLD, cart currency). Null: the TLD has no transfer price, so the
+    domain can only be delivered by transfer code.
 
         Attributes:
             minor (int):

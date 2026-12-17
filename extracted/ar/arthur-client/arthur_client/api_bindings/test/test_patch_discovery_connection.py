@@ -50,6 +50,9 @@ class TestPatchDiscoveryConnection(unittest.TestCase):
                     ],
                 vendors = [
                     'microsoft_sentinel'
+                    ],
+                adopt_discovery_source_ids = [
+                    ''
                     ]
             )
         else:

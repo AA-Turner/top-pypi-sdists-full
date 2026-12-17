@@ -3,7 +3,7 @@
 import os
 import shutil
 import sys
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Literal
 
@@ -25,7 +25,7 @@ _FALLBACK_SHELLS = ("bash", "zsh", "sh")
 _WINDOWS_POWERSHELLS = ("pwsh.exe", "powershell.exe")
 
 
-def resolve_command_shell() -> str:
+def resolve_command_shell(*, env: Mapping[str, str] | None = None) -> str:
     """Return the shell that runs a model command in this sandbox.
 
     In order: the shell the host configured (`COMMAND_SHELL_ENV`), the user's login
@@ -34,25 +34,32 @@ def resolve_command_shell() -> str:
     (`PIPESTATUS`, arrays, `[[`, `&>`), which zsh and dash run differently. An `sh`
     login shell is no preference: `useradd` gives it to non-root users on Debian and
     Ubuntu even when bash is installed. A configured shell that is not installed
-    falls through to the rest. Windows uses `windows_command_args` instead.
+    falls through to the rest. When `env` is given, lookup uses its `PATH` (or
+    `os.defpath` if unset) while `COMMAND_SHELL_ENV` is still read from `os.environ`.
+    Windows uses `windows_command_args` instead.
     """
     configured = os.environ.get(COMMAND_SHELL_ENV)
-    if configured and (found := shutil.which(configured)):
+    if configured and (found := _which(configured, env)):
         return found
     login = _login_shell()
     if (
         login is not None
         and os.path.basename(login) in _LOGIN_SHELL_NAMES
-        and (found := shutil.which(login))
+        and (found := _which(login, env))
     ):
         return found
     for candidate in _FALLBACK_SHELLS:
-        if found := shutil.which(candidate):
+        if found := _which(candidate, env):
             return found
     return "/bin/sh"
 
 
-def windows_command_args(command: str, shell: WindowsCommandShell | None = None) -> list[str]:
+def windows_command_args(
+    command: str,
+    shell: WindowsCommandShell | None = None,
+    *,
+    env: Mapping[str, str] | None = None,
+) -> list[str]:
     """Return the arguments that run a model command on Windows.
 
     `shell` is the Session's command environment when it names a Windows shell: the
@@ -61,14 +68,15 @@ def windows_command_args(command: str, shell: WindowsCommandShell | None = None)
     falling back. Without it, Git Bash when it is installed, else PowerShell: found
     the same way, and the order in which Vibe picks its Windows command environment.
     The host's configured shell (`COMMAND_SHELL_ENV`) is not read: its sandbox
-    definitions offer only `bash` and `sh`.
+    definitions offer only `bash` and `sh`. When `env` is given, shell lookup reads
+    environment variables from `env` instead of `os.environ`.
     """
     if shell is not None:
-        return windows_shell_args(shell, command)
+        return windows_shell_args(shell, command, env=env)
     shells: tuple[WindowsCommandShell, ...] = ("git_bash", "powershell")
     for shell in shells:
         try:
-            return windows_shell_args(shell, command)
+            return windows_shell_args(shell, command, env=env)
         except FileNotFoundError:
             continue
     raise FileNotFoundError(
@@ -76,13 +84,18 @@ def windows_command_args(command: str, shell: WindowsCommandShell | None = None)
     )
 
 
-def windows_shell_args(shell: WindowsCommandShell, command: str) -> list[str]:
+def windows_shell_args(
+    shell: WindowsCommandShell,
+    command: str,
+    *,
+    env: Mapping[str, str] | None = None,
+) -> list[str]:
     """Return the arguments that run `command` in `shell` on Windows.
 
     Raises `FileNotFoundError` when `shell` is not installed.
     """
     if shell == "powershell":
-        executable = windows_powershell_path()
+        executable = windows_powershell_path() if env is None else windows_powershell_path(env=env)
         if executable is None:
             raise FileNotFoundError("no PowerShell executable found")
         wrapped_command = (
@@ -96,7 +109,7 @@ def windows_shell_args(shell: WindowsCommandShell, command: str) -> list[str]:
             "}"
         )
         return [executable, "-NoLogo", "-NoProfile", "-Command", wrapped_command]
-    executable = windows_bash_path()
+    executable = windows_bash_path() if env is None else windows_bash_path(env=env)
     if executable is None:
         raise FileNotFoundError("no Git Bash executable found")
     return [executable, "-c", command]
@@ -113,11 +126,11 @@ def windows_process_tree_kill_args(process_id: int) -> list[str]:
     return [taskkill, "/T", "/F", "/PID", str(process_id)]
 
 
-def windows_powershell_path() -> str | None:
+def windows_powershell_path(*, env: Mapping[str, str] | None = None) -> str | None:
     for name in _WINDOWS_POWERSHELLS:
-        if (path := next(_installed_executables(name), None)) is not None:
+        if (path := next(_installed_executables(name, env=env), None)) is not None:
             return path
-    system_root = os.environ.get("SYSTEMROOT")
+    system_root = _windows_env_get(env, "SYSTEMROOT")
     if system_root:
         candidate = Path(system_root) / "System32/WindowsPowerShell/v1.0/powershell.exe"
         if candidate.is_file():
@@ -125,12 +138,12 @@ def windows_powershell_path() -> str | None:
     return None
 
 
-def windows_bash_path() -> str | None:
-    for candidate in _installed_executables("bash"):
+def windows_bash_path(*, env: Mapping[str, str] | None = None) -> str | None:
+    for candidate in _installed_executables("bash", env=env):
         if not _is_wsl_launcher(candidate):
             return candidate
 
-    if (git := next(_installed_executables("git"), None)) is not None:
+    if (git := next(_installed_executables("git", env=env), None)) is not None:
         git_root = Path(git).resolve().parent.parent
         for relative_path in ("bin/bash.exe", "usr/bin/bash.exe"):
             candidate = git_root / relative_path
@@ -138,9 +151,9 @@ def windows_bash_path() -> str | None:
                 return str(candidate)
 
     for base in (
-        os.environ.get("PROGRAMFILES"),
-        os.environ.get("PROGRAMFILES(X86)"),
-        os.environ.get("LOCALAPPDATA"),
+        _windows_env_get(env, "PROGRAMFILES"),
+        _windows_env_get(env, "PROGRAMFILES(X86)"),
+        _windows_env_get(env, "LOCALAPPDATA"),
     ):
         if not base:
             continue
@@ -151,7 +164,11 @@ def windows_bash_path() -> str | None:
     return None
 
 
-def _installed_executables(name: str) -> Iterator[str]:
+def _installed_executables(
+    name: str,
+    *,
+    env: Mapping[str, str] | None = None,
+) -> Iterator[str]:
     """Yield each `name` the `PATH` directories hold, in order, as absolute paths.
 
     Not `shutil.which`: on Windows it searches the current directory, the workspace,
@@ -161,15 +178,43 @@ def _installed_executables(name: str) -> Iterator[str]:
     extensions = (
         [""]
         if os.path.splitext(name)[1]
-        else [ext for ext in (os.environ.get("PATHEXT") or ".COM;.EXE;.BAT;.CMD").split(";") if ext]
+        else [
+            ext
+            for ext in (_windows_env_get(env, "PATHEXT") or ".COM;.EXE;.BAT;.CMD").split(";")
+            if ext
+        ]
     )
-    for directory in os.get_exec_path():
+    if env is None:
+        directories = os.get_exec_path()
+    else:
+        path_value = _windows_env_get(env, "PATH")
+        directories = path_value.split(os.pathsep) if path_value else []
+    for directory in directories:
         if not os.path.isabs(directory):
             continue
         for extension in extensions:
             candidate = os.path.join(directory, name + extension)
             if os.path.isfile(candidate):
                 yield candidate
+
+
+def _which(command: str, env: Mapping[str, str] | None) -> str | None:
+    if env is None:
+        return shutil.which(command)
+    raw_path = env.get("PATH", os.defpath)
+    safe_path = os.pathsep.join(d for d in raw_path.split(os.pathsep) if os.path.isabs(d))
+    return shutil.which(command, path=safe_path)
+
+
+def _windows_env_get(env: Mapping[str, str] | None, name: str) -> str | None:
+    if env is None:
+        return os.environ.get(name)
+    target = name.upper()
+    match: str | None = None
+    for key, value in env.items():
+        if key.upper() == target:
+            match = value
+    return match
 
 
 def _is_wsl_launcher(path: str) -> bool:

@@ -11351,10 +11351,10 @@ def owed_not(oid: int):
     except LookupError as e: raise HTTPException(404, str(e))
 
 @app.get('/api/since')
-def since_summary():
+def since_summary(live: bool = False):
     """The opening screen's two lines: what happened since last night, and what was learned this week (since.py - no model)."""
     from . import since
-    return since.summary(store)
+    return since.live(store) if live else since.summary(store)
 
 @app.get('/api/learned/changes')
 def learned_changes(days: int = 30):
@@ -13149,6 +13149,8 @@ def settings():
     # ...and what holds for a knob on this install now (suggest.knob_notes: the decision-model cards Suggestions by offers, or none)
     from . import suggest
     notes = suggest.knob_notes(store)
+    if notes[suggest.BY]['Options'] == [suggest.OFF]:
+        rows = [r for r in rows if r['Name'] != suggest.BY]
     return {'data': [{**r, 'Default': shipped(r['Name']), **notes.get(r['Name'], {})} for r in rows]}
 
 @app.patch('/api/settings')

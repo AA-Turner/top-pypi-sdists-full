@@ -4,7 +4,7 @@ build-backend = "uv_build"
 
 [project]
 name = "scalo"
-version = "2.32.28"
+version = "2.32.29"
 description = "Python services from config file to container image: a generated Dockerfile and deployment contract, redacted logs, metrics, health probes, secrets and a service CLI."
 readme = "docs/pypi.md"
 requires-python = ">=3.15"
@@ -52,7 +52,7 @@ dependencies = [
     "dulwich>=1.2.15",
     "anyio>=4.14.2",
     "asyncer>=0.0.17",
-    "grippo>=0.4,<0.5",
+    "grippo>=0.5,<0.6",
 ]
 license = "Apache-2.0"
 license-files = [
@@ -212,6 +212,7 @@ pythonpath = [
 log_cli = true
 log_cli_level = "INFO"
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 markers = [
     "unit: fast unit tests (no external dependencies)",
     "integration: integration tests (Docker required)",
@@ -358,16 +359,16 @@ no_tips = true
 
 [tool.hatch.build.targets.sdist]
 exclude = [
-    "/.gemini",
+    "/GEMINI.md",
     "/.windsurf",
     "/ci",
-    "/CURSOR.md",
-    "/.claude",
-    "/STATE.md",
-    "/GEMINI.md",
-    "/.cursor",
-    "/hyperi-ai",
     "/.github/copilot-instructions.md",
+    "/.claude",
+    "/hyperi-ai",
+    "/CURSOR.md",
+    "/STATE.md",
+    "/.cursor",
+    "/.gemini",
     "/CLAUDE.md",
 ]
 

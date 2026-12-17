@@ -2,7 +2,13 @@
 
 import typing as t
 from calendar import monthrange
-from datetime import date, datetime, time, timedelta
+from datetime import (
+    date,
+    datetime,
+    time,
+    timedelta,
+    timezone as datetime_timezone,
+)
 
 from mimesis.compat import pytz
 from mimesis.datasets import GMT_OFFSETS, TIMEZONES
@@ -33,7 +39,8 @@ class Datetime(BaseDataProvider):
         """Bulk create datetime objects.
 
         This method creates a list of datetime objects from
-        ``date_start`` to ``date_end``.
+        ``date_start`` to ``date_end``, including both endpoints when the
+        step reaches ``date_end`` exactly. No value exceeds ``date_end``.
 
         You can use the following keyword arguments:
 
@@ -70,12 +77,15 @@ class Datetime(BaseDataProvider):
         if date_end < date_start:
             raise ValueError("date_start cannot be greater than date_end")
 
-        if timedelta(**kwargs) <= timedelta():
+        step = timedelta(**kwargs)
+        if step <= timedelta():
             raise ValueError("timedelta must be positive")
 
         while date_start <= date_end:
-            date_start += timedelta(**kwargs)
             dt_objects.append(date_start)
+            if date_end - date_start < step:
+                break
+            date_start += step
 
         return dt_objects
 
@@ -256,6 +266,9 @@ class Datetime(BaseDataProvider):
         - TimestampFormat.RFC_3339
         - TimestampFormat.ISO_8601
 
+        RFC 3339 output uses UTC, converting timezone-aware datetimes before
+        appending the ``Z`` suffix.
+
         Example:
         >>> from mimesis import Datetime
         >>> from mimesis.enums import TimestampFormat
@@ -263,7 +276,7 @@ class Datetime(BaseDataProvider):
         >>> dt.timestamp(fmt=TimestampFormat.POSIX)
         1697322442
         >>> dt.timestamp(fmt=TimestampFormat.RFC_3339)
-        '2023-12-08T18:46:34'
+        '2023-12-08T18:46:34Z'
         >>> dt.timestamp(fmt=TimestampFormat.ISO_8601)
         '2009-05-30T21:45:57.328600'
 
@@ -275,6 +288,8 @@ class Datetime(BaseDataProvider):
         stamp = self.datetime(**kwargs)
 
         if fmt == TimestampFormat.RFC_3339:
+            if stamp.tzinfo is not None:
+                stamp = stamp.astimezone(datetime_timezone.utc)
             return stamp.strftime("%Y-%m-%dT%H:%M:%SZ")
         if fmt == TimestampFormat.ISO_8601:
             return stamp.isoformat()
@@ -305,7 +320,7 @@ class Datetime(BaseDataProvider):
         :param timezone: Set custom timezone (pytz required).
         :return: A datetime object between now and the specified time in the future.
         """
-        now = datetime.now()
+        now = datetime.now(datetime_timezone.utc if timezone else None)
         start_dt = now + timedelta(seconds=1)
         window = timedelta(seconds=seconds) if seconds else timedelta(days=days)
         end_dt = now + window
@@ -316,7 +331,7 @@ class Datetime(BaseDataProvider):
             if not pytz:
                 raise ImportError("Timezone support requires the pytz package")
             tz = pytz.timezone(timezone)
-            result = tz.localize(result)
+            result = result.astimezone(tz)
 
         return result
 
@@ -345,7 +360,7 @@ class Datetime(BaseDataProvider):
         :param timezone: Set custom timezone (pytz required).
         :return: A datetime object between the specified time ago and now.
         """
-        now = datetime.now()
+        now = datetime.now(datetime_timezone.utc if timezone else None)
         window = timedelta(seconds=seconds) if seconds else timedelta(days=days)
         start_dt = now - window
         end_dt = now - timedelta(seconds=1)
@@ -356,7 +371,7 @@ class Datetime(BaseDataProvider):
             if not pytz:
                 raise ImportError("Timezone support requires the pytz package")
             tz = pytz.timezone(timezone)
-            result = tz.localize(result)
+            result = result.astimezone(tz)
 
         return result
 

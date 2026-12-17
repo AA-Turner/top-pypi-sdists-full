@@ -2,14 +2,17 @@
 
 import asyncio
 import os
+import sys
 import tempfile
+import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import IO
 
 from pydantic import BaseModel, JsonValue, ValidationError
 
-from ....core import checkpoint_requires_newer_reader
+from ....core import checkpoint_requires_newer_reader, saved_versions_in, saved_versions_of_bytes
 from ...capabilities.carried_catalog import share_tool_catalog
 from ...model import saved_state_json, validate_saved_state
 from ...session.journal import SessionJournal
@@ -29,10 +32,77 @@ def check_saved_versions(value: str | bytes) -> None:
 
     Raises ``SavedByNewerBuildError`` when its ``state_version``, or the ``checkpoint_version``
     of the Core checkpoint it holds, is newer than this build reads, even when its other fields
-    would not parse. Core reads the checkpoint's version: the Runtime keeps the checkpoint
-    opaque. Any other value, older or damaged, is left to the full read, which refuses it as
-    damaged.
+    would not parse. Core reads ``value`` in bounded memory, wherever the versions sit; a value
+    it cannot decide on (damaged, nested too deep, a number of more than 1,000 digits, a
+    ``state_version`` it cannot tell from a float, or text rather than bytes) is read whole, so
+    the memory bound holds for the values Core decides on. Any other value, older or damaged, is
+    left to the full read, which refuses it as damaged.
     """
+    if isinstance(value, bytes) and _decided(
+        *saved_versions_of_bytes(value, _newest_read_state_version())
+    ):
+        return
+    _check_saved_versions_whole(value)
+
+
+def check_saved_versions_in(path: Path) -> None:
+    """``check_saved_versions`` of the file at ``path``, which Core reads, never Python. Raises
+    ``OSError`` when it cannot be read. A file found readable is not read again while it stays
+    the same version of itself (one attach checks the same journal several times). Blocking."""
+    stat = path.stat()
+    newest = _newest_read_state_version()
+    version = _journal_version(path, stat)
+    changed = max(stat.st_mtime_ns, stat.st_ctime_ns)
+    # On Windows the change time is the creation time, which a rewrite in place does not move.
+    settled = (
+        sys.platform != "win32" and stat.st_ino != 0 and time.time_ns() - changed >= _SETTLE_NS
+    )
+    if settled and _readable.get(version) == newest:
+        return
+    if not _decided(*saved_versions_in(path, newest)):
+        _check_saved_versions_whole(path.read_bytes())
+    # Remembered only if the file is still the version that was stat'ed before it was read.
+    if settled and _journal_version(path, path.stat()) == version:
+        with _readable_lock:
+            _readable[version] = newest
+            while len(_readable) > _READABLE_SIZE:
+                _readable.pop(next(iter(_readable)))
+
+
+def _journal_version(path: Path, stat: os.stat_result) -> tuple[str, int, int, int, int, int]:
+    return (
+        str(path),
+        stat.st_dev,
+        stat.st_ino,
+        stat.st_size,
+        stat.st_mtime_ns,
+        stat.st_ctime_ns,
+    )
+
+
+_SETTLE_NS = 2_000_000_000
+_READABLE_SIZE = 8
+_readable: dict[tuple[str, int, int, int, int, int], int] = {}
+_readable_lock = threading.Lock()
+
+
+def _decided(status: str, version: int) -> bool:
+    """Whether Core decided on the value, raising when it found a newer version. A tag this build
+    does not know is not a decision: the value is read whole."""
+    if status == "newer_state":
+        raise SavedByNewerBuildError(
+            f"the Runtime State is version {version}; this build reads versions up "
+            f"to {_newest_read_state_version()}"
+        )
+    if status == "newer_checkpoint":
+        raise SavedByNewerBuildError(
+            f"the Core checkpoint is version {version}, newer than this build reads"
+        )
+    return status == "not_newer"
+
+
+def _check_saved_versions_whole(value: str | bytes) -> None:
+    """The check of a value read whole, for what Core does not decide on."""
     try:
         saved = _SavedVersions.model_validate_json(value)
     except ValidationError:
@@ -179,6 +249,7 @@ __all__ = [
     "JsonFileSessionJournal",
     "SavedByNewerBuildError",
     "check_saved_versions",
+    "check_saved_versions_in",
     "in_memory_journal",
     "replace_file_atomically",
     "replace_file_with",

@@ -377,7 +377,7 @@ UsageGroupByFieldType = Literal[
     "USER_ID",
 ]
 UsageStatisticType = Literal["AVG", "MAX", "MIN", "SUM"]
-UsageTypeType = Literal["COMPUTE", "LICENSE", "PERSISTENT_VOLUME"]
+UsageTypeType = Literal["COMPUTE", "COMPUTE_IDLE", "LICENSE", "PERSISTENT_VOLUME"]
 VolumeStateType = Literal[
     "AVAILABLE", "IN_USE", "PENDING_ATTACHMENT", "PENDING_CREATION", "PENDING_DELETION"
 ]

@@ -4847,8 +4847,26 @@ fn pane_output_wakes_the_cadence_worker_for_a_scrape() {
     use std::str::FromStr as _;
 
     let (tree, clients) = harness();
+    // The pane prints only once the test opens the gate. The pane's clock
+    // starts at dispatch, the test's at the worker, and a spawn gap past
+    // ~0.8 s used to deliver `hi` inside the 1.2 s startup window — under
+    // the suite's concurrent pane storm that made `before` read two
+    // scrapes and failed the first assert. A gate file makes "before the
+    // pane printed" a state the fixture controls, not a wall-clock
+    // coincidence.
+    let print_flag = std::env::temp_dir().join(format!(
+        "par-mux-cadence-print-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::SystemTime::UNIX_EPOCH)
+            .expect("the clock is set")
+            .as_nanos()
+    ));
     dispatch(
-        "new-session -s s -x 80 -y 24 -- /bin/sh -c 'sleep 2; echo hi'",
+        &format!(
+            "new-session -s s -x 80 -y 24 -- /bin/sh -c 'while [ ! -f \"$0\" ]; do sleep 0.05; done; echo hi; sleep 300' {}",
+            print_flag.display()
+        ),
         1,
         &tree,
         &clients,
@@ -4877,7 +4895,9 @@ fn pane_output_wakes_the_cadence_worker_for_a_scrape() {
     // The startup scrape has run, and the pane has printed nothing.
     std::thread::sleep(Duration::from_millis(1200));
     let before = idle.scrapes.load(Ordering::Relaxed);
-    // The pane prints at two seconds.
+    // Open the gate: the pane prints ~50 ms after this write, strictly
+    // after the sample that must find it absent.
+    std::fs::write(&print_flag, b"go").expect("the print gate opens");
     let deadline = Instant::now() + Duration::from_secs(5);
     while idle.scrapes.load(Ordering::Relaxed) == before && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(20));
@@ -4902,6 +4922,7 @@ fn pane_output_wakes_the_cadence_worker_for_a_scrape() {
         after, 2,
         "a pane that has stopped printing is not scraped again"
     );
+    let _ = std::fs::remove_file(&print_flag);
 }
 
 /// A pane that floods costs the cadence worker one scrape per interval and
@@ -4983,6 +5004,33 @@ fn a_dead_agent_is_cleared_by_the_confirm_scrape_without_further_output() {
     let report = r#"{"id":1,"method":"pane.report_agent","params":{"pane_id":"%0","agent":"kimi","state":"working","seq":1,"source":"par-mux:test"}}"#;
     let (reply, _) = handle_report(report, &tree);
     assert!(reply.contains("\"result\":\"ok\""), "{reply}");
+
+    // Scrape 1 must not answer Unknown: a first scrape that cannot prove
+    // anything (the sleep's argv unreadable mid-exec, the fresh-spawn
+    // window) records no liveness miss, so no confirm deadline is armed
+    // and the claim waits for the hour backstop — the mechanism the
+    // unknown-first-scrape tick test pins, and the only way this test
+    // can fail its first assert. Start the worker only once the real
+    // table names the sleep, the wait
+    // the_real_table_keeps_a_claim_for_a_process_in_the_pane_tree uses.
+    let child = tree
+        .lock()
+        .pane(pane_id)
+        .expect("pane exists")
+        .child_pid()
+        .expect("the pane spawned a child");
+    let settled_by = Instant::now() + Duration::from_secs(10);
+    loop {
+        match crate::mux::foreground::ProcessTable::snapshot()
+            .map(|table| table.agent_alive(child, "sleep"))
+        {
+            Some(crate::mux::foreground::Liveness::Matches) => break,
+            _ if Instant::now() >= settled_by => {
+                panic!("the sleep stand-in never became visible to the real process table")
+            }
+            _ => std::thread::sleep(Duration::from_millis(50)),
+        }
+    }
 
     let clock = Arc::new(crate::mux::background::Signal::new());
     let shutdown = ShutdownSignal::new().expect("a wake pipe");

@@ -85,11 +85,20 @@ def _parse_response(*, client: AuthenticatedClient | Client, response: httpx2.Re
 def _build_response(
     *, client: AuthenticatedClient | Client, response: httpx2.Response
 ) -> Response[Error | SandboxGroup]:
+    try:
+        parsed = _parse_response(client=client, response=response)
+    except (KeyError, TypeError, ValueError):
+        # An edge proxy can send an error with a body that is not the documented
+        # JSON, such as plain text or HTML. Keep the status and the headers, as
+        # for an undocumented status.
+        if not response.is_error:
+            raise
+        parsed = None
     return Response(
         status_code=HTTPStatus(response.status_code),
         content=response.content,
         headers=response.headers,
-        parsed=_parse_response(client=client, response=response),
+        parsed=parsed,
     )
 
 
@@ -100,7 +109,8 @@ def sync_detailed(
 ) -> Response[Error | SandboxGroup]:
     """Create sandbox group
 
-     Create a sandbox group. The first group in a workspace becomes its default.
+     Create a sandbox group. The first group created outside an environment becomes the workspace's
+    default.
 
     Args:
         body (SandboxGroupPOST): The sandbox group to create.
@@ -131,7 +141,8 @@ def sync(
 ) -> Error | SandboxGroup | None:
     """Create sandbox group
 
-     Create a sandbox group. The first group in a workspace becomes its default.
+     Create a sandbox group. The first group created outside an environment becomes the workspace's
+    default.
 
     Args:
         body (SandboxGroupPOST): The sandbox group to create.
@@ -157,7 +168,8 @@ async def asyncio_detailed(
 ) -> Response[Error | SandboxGroup]:
     """Create sandbox group
 
-     Create a sandbox group. The first group in a workspace becomes its default.
+     Create a sandbox group. The first group created outside an environment becomes the workspace's
+    default.
 
     Args:
         body (SandboxGroupPOST): The sandbox group to create.
@@ -186,7 +198,8 @@ async def asyncio(
 ) -> Error | SandboxGroup | None:
     """Create sandbox group
 
-     Create a sandbox group. The first group in a workspace becomes its default.
+     Create a sandbox group. The first group created outside an environment becomes the workspace's
+    default.
 
     Args:
         body (SandboxGroupPOST): The sandbox group to create.

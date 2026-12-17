@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: lovia
-Version: 0.9.501
+Version: 0.9.504
 Summary: A lightweight and elegant Agent framework
 Project-URL: Homepage, https://github.com/cymoo/lovia
 Project-URL: Repository, https://github.com/cymoo/lovia
@@ -15,6 +15,8 @@ Classifier: Programming Language :: Python :: 3
 Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
+Classifier: Programming Language :: Python :: 3.13
+Classifier: Programming Language :: Python :: 3.14
 Classifier: Topic :: Scientific/Engineering :: Artificial Intelligence
 Classifier: Topic :: Software Development :: Libraries :: Application Frameworks
 Requires-Python: >=3.10
@@ -185,7 +187,7 @@ still running in the background: two tasks and two commands.*
 - **Runs outlive the tab.** Close it and the work goes on. Steer a run while
   it works, branch a conversation, schedule runs, keep a memory you can edit,
   and find any chat by what was said in it.
-- **Extensions (beta).** Settings → Extensions installs the official ones in a
+- **Extensions.** Settings → Extensions installs the official ones in a
   click: talk to your assistant from WeChat or Telegram, get a notification on
   your phone when a reply is ready or it needs you, collect the to-dos from every chat. Others
   install from PyPI, GitHub or a local path; they run as lovia itself, so

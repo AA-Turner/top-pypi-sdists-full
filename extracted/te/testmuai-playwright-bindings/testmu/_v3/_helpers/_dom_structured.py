@@ -145,15 +145,29 @@ def _should_collapse(role: str, node: AxNode) -> bool:
     if role in _ALWAYS_COLLAPSE:
         return True
     if role == "generic":
-        return _visible_child_count(node) < 2
+        # A wrapper whose only content is text is the element that holds that
+        # text (a label, a value): keep it so el(i) can anchor on it.
+        return _visible_child_count(node) < 2 and not _holds_only_text(node)
     return False
 
 
-def _visible_child_count(node: AxNode) -> int:
-    return sum(
-        1
-        for c in node.children
+def _visible_children(node: AxNode) -> list[AxNode]:
+    return [
+        c for c in node.children
         if c.is_visible is not False and c.in_viewport is not False
+    ]
+
+
+def _visible_child_count(node: AxNode) -> int:
+    return len(_visible_children(node))
+
+
+def _holds_only_text(node: AxNode) -> bool:
+    kids = _visible_children(node)
+    return (
+        len(kids) == 1
+        and (kids[0].role or "").strip().lower() in _TEXT_ROLES
+        and bool(kids[0].name)
     )
 
 

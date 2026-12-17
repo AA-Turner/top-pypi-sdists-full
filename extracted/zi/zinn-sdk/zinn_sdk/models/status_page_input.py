@@ -25,8 +25,7 @@ class StatusPageInput:
         title (str | Unset):
         intro (str | Unset):
         monitor_ids (list[UUID] | Unset):
-        colours (StatusPageColours | Unset): Hex colours (#rrggbb). Text and background pairs need 4.5:1 contrast; brand
-            needs 3:1 on the background.
+        colours (StatusPageColours | Unset): Hex colours (#rrggbb; a short
         theme (StatusPageInputTheme | Unset):
         timezone (str | Unset): An IANA name such as Europe/London.
         default_locale (str | Unset): One of the 58 public locales.

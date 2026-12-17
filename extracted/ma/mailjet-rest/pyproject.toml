@@ -36,7 +36,7 @@ maintainers = [
 license = "MIT"
 license-files = ["LICENSE"]
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 
 dependencies = [
     "requests>=2.33.0",
@@ -60,13 +60,12 @@ keywords = [
         "idempotency",
     ]
 classifiers = [
-        "Development Status :: 4 - Beta",
+        "Development Status :: 5 - Production/Stable",
         "Environment :: Console",
         "Intended Audience :: Developers",
         "Natural Language :: English",
         "Operating System :: OS Independent",
         "Programming Language :: Python :: 3",
-        "Programming Language :: Python :: 3.10",
         "Programming Language :: Python :: 3.11",
         "Programming Language :: Python :: 3.12",
         "Programming Language :: Python :: 3.13",
@@ -86,17 +85,17 @@ classifiers = [
 
 [project.optional-dependencies]
 async = [
-    "httpx2>=2.0.0",
+    "httpx2>=2.7.0",
 ]
 
 linting = [
     "bandit",
-    "httpx2>=2.0.0",
+    "httpx2>=2.7.0",
     "mypy",
     "pre-commit",
     "pyright",
     "python-dotenv>=1.2.2",
-    "ruff",
+    "ruff>=0.17.7",
     "slotscheck",
     "types-requests",
     "vulture",
@@ -104,7 +103,8 @@ linting = [
 
 tests = [
     "coverage>=7.16.2",
-    "httpx2>=2.0.0",
+    "cryptography",
+    "httpx2>=2.7.0",
     "hypothesis",
     "pyfakefs",
     "pytest-benchmark>=5.3.0",
@@ -137,9 +137,8 @@ other = [
     "types-jsonschema",
 ]
 
-speedups = [
-    "orjson>=3.10.0",
-]
+# Temporarily empty until upstream patches CERT VU#691395 (PYSEC-2026-4403..4406 in orjson <=3.13.0).
+speedups = []
 
 [tool.ruff]
 # Exclude a variety of commonly ignored directories.
@@ -175,8 +174,8 @@ extend-exclude = ["mailjet_rest/_version.py", "test"]
 
 line-length = 120
 
-# Assume Python 3.10.
-target-version = "py310"
+# Assume Python 3.11.
+target-version = "py311"
 # Enumerate all fixed violations.
 show-fixes = true
 
@@ -194,21 +193,24 @@ exclude = ["samples/*"]
 # Never enforce `E501` (line length violations).
 ignore = [
     # Architectural & backwards compatibility constraints
-    "builtin-argument-shadowing",                    # A002
+    "builtin-parameter-shadowing",                   # A002
     "any-type",                                      # ANN401
-    "boolean-type-hint-positional-argument",         # FBT001
-    "boolean-default-value-positional-argument",     # FBT002
-    "unused-noqa",                                   # RUF100
+    "boolean-annotated-positional-parameter",        # FBT001
+    "boolean-positional-parameter-default",          # FBT002
+    "unused-suppression-comment",                    # RUF100
+    "async-function-with-timeout",                   # ASYNC109 (HTTP SDK methods accept timeout=)
+    "deprecated-import",                             # UP035 (preserve typing_extensions compat blocks)
+    "outdated-version-block",                        # UP036 (preserve generated stub & legacy py311 guards)
 
     # Complexity & Magic Numbers constraints for legacy SDK design
     "magic-value-comparison",                        # PLR2004
-    "too-many-arguments",                            # PLR0913
-    "too-many-positional-arguments",                 # PLR0917
+    "too-many-parameters",                           # PLR0913
+    "too-many-positional-parameters",                # PLR0917
 #   "too-many-statements-in-try-body",               # PLW0717
 
     # Missing Documentation constraints
     "missing-copyright-notice",                      # CPY001
-    "docstring-missing-exception",                   # DOC501
+    "undocumented-raised-exception",                 # DOC501
     "line-too-long",                                 # E501
 #   "docstring-missing-public-module",               # D100
 #   "docstring-missing-public-package",              # D104
@@ -263,7 +265,7 @@ dummy-variable-rgx = "^(_+|(_+[a-zA-Z0-9_]*[a-zA-Z0-9]+?))$"
     "T20",    # Print statements in tests
     "TC",     # Type checking block constraints
     "boolean-positional-value-in-call",  # Intentional boolean boundary test vectors
-    "math-constant",                     # Literal '3.14' numeric parsing tests
+    "hardcoded-math-constant",           # Literal '3.14' numeric parsing tests
     "hardcoded-string-charset",          # Literal '0123456789' string truncation tests
     "shared-clock-mock",                 # Intentional time/asyncio clock isolation in unit tests
 ]
@@ -271,15 +273,17 @@ dummy-variable-rgx = "^(_+|(_+[a-zA-Z0-9_]*[a-zA-Z0-9]+?))$"
     "D",      # Docstrings not required in stub files
     "DOC",
     "builtin-import-shadowing",   # Re-exported TimeoutError intentionally shadows builtin
-    "invalid-function-name",      # Generated ROUTE_MAP properties preserve camelCase route names
-    "invalid-argument-name",
+    "non-lowercase-function-name",  # Generated ROUTE_MAP properties preserve camelCase route names
+    "non-lowercase-parameter-name",
     "too-many-public-methods",
-    "unnecessary-default-type-args",  # Preserve 3-arg Generator for Python 3.10 compatibility
+    "unnecessary-default-type-arguments",  # Preserve 3-arg Generator for Python 3.10 compatibility
     "SLF",
 ]
-"scripts/*" = [
+    "scripts/*" = [
+    "EXE",                        # Utility scripts do not require executable shebangs
     "implicit-namespace-package", # Utility scripts do not need __init__.py
     "print",                      # CLI status prints in scripts/
+    "datetime-timezone-utc",      # Preserve timezone.utc compatibility in utility scripts
 ]
 
 [tool.ruff.lint.pylint]
@@ -332,8 +336,7 @@ convention = "google"
 strict = true
 # Adapted from this StackOverflow post:
 # https://stackoverflow.com/questions/55944201/python-type-hinting-how-do-i-enforce-that-project-wide
-python_version = "3.10"
-mypy_path = "type_stubs"
+python_version = "3.11"
 untyped_calls_exclude = ["requests", "urllib3"]
 namespace_packages = true
 explicit_package_bases = true
@@ -372,9 +375,6 @@ strict_equality = true
 #exclude = '''(?x)(
 #    (^|/)test[^/]*\.py$    # files named "test*.py"
 #  )'''
-exclude = [
-    "mailjet_rest/samples",
-]
 
 # Configuring error messages
 show_error_context = false
@@ -396,7 +396,7 @@ disable_error_code = ["untyped-decorator", "unreachable", "no-untyped-def", "no-
 [tool.bandit]
 # usage: bandit -c pyproject.toml -r .
 targets = ["mailjet_rest"]
-exclude_dirs = ["tests", "samples", "docs"]
+exclude_dirs = ["tests", "samples", "docs", "scripts"]
 severity = "low"
 
 [tool.bandit.any_other_function_with_shell_equals_true]
@@ -419,11 +419,6 @@ subprocess = [
 [tool.slotscheck]
 strict-imports = false
 require-subclass = false
-exclude-modules = '''
-(
-    ^mailjet_rest\.samples\..*
-)
-'''
 
 [tool.coverage.run]
 source_pkgs = ["mailjet_rest"]
@@ -457,6 +452,8 @@ markers = [
 [tool.mutmut]
 source_paths = ["mailjet_rest"]
 only_mutate = [
+    "mailjet_rest/_httpx_compat.py",
+    "mailjet_rest/_json.py",
     "mailjet_rest/builders.py",
     "mailjet_rest/client.py",
     "mailjet_rest/config.py",
@@ -480,8 +477,20 @@ do_not_mutate = [
     "mailjet_rest/types.py",
 ]
 also_copy = ["scripts/", ".clusterfuzzlite/"]
-pytest_add_cli_args = ["-o", "addopts=", "-p", "no:benchmark", "-p", "no:xdist", "--ignore=tests/unit/packaging_and_fuzz/test_stubs.py"]
+pytest_add_cli_args = [
+    "-o",
+    "addopts=",
+    "-p",
+    "no:benchmark",
+    "-p",
+    "no:xdist",
+    "--ignore=tests/unit/packaging_and_fuzz",
+    "--ignore=tests/regression/packaging_ci_and_samples",
+]
 pytest_add_cli_args_test_selection = ["tests/unit", "tests/regression"]
 
 [tool.typos.default.extend-words]
 Treshold = "Treshold"
+
+[tool.typos.files]
+extend-exclude = ["tests/fuzz/fuzzer.dict"]

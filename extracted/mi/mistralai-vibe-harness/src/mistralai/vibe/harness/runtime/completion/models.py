@@ -261,6 +261,7 @@ class CompletionRequestDescription(RuntimeModel):
 
     sampling: CompletionSamplingParams = CompletionSamplingParams()
     output_type: str | None = None
+    request_stream: bool | None = None
 
 
 class ModelAssistantContentDelta(RuntimeModel):
@@ -384,6 +385,9 @@ PROVIDER_STATUS_KINDS: frozenset[CompletionFailureKind] = frozenset(
 EMPTY_REPLY_REASON = "empty_reply"
 # The `details` reason of a reply the provider's content filter stopped.
 CONTENT_FILTER_REASON = "content_filter"
+# The `details` reason of a reply the model API stopped part way, as when the model keeps
+# repeating itself. It is retried as a broken stream.
+ABORTED_REPLY_REASON = "aborted_reply"
 
 
 class CompletionFailure(RuntimeModel):
@@ -404,11 +408,15 @@ class CompletionFailure(RuntimeModel):
 
 
 class CompletionError(RuntimeError):
-    """A completion adapter failure with a stable Runtime-owned classification."""
+    """A completion adapter failure with a stable Runtime-owned classification.
 
-    def __init__(self, failure: CompletionFailure) -> None:
+    `usage` is what the failed provider call reported it consumed, when it did.
+    """
+
+    def __init__(self, failure: CompletionFailure, *, usage: CompletionUsage | None = None) -> None:
         super().__init__(failure.message)
         self.failure = failure
+        self.usage = usage
 
 
 class UnsupportedCompletionRequestError(CompletionError):
@@ -436,6 +444,7 @@ type CompletionExecutionResult = Annotated[
 
 
 __all__ = [
+    "ABORTED_REPLY_REASON",
     "CONTENT_FILTER_REASON",
     "EMPTY_REPLY_REASON",
     "AgentCompletionRequest",

@@ -2,9 +2,11 @@
 # See https://www.contrastsecurity.com/enduser-terms-0317a for more details.
 from __future__ import annotations
 
+import time
 from functools import cached_property
 from typing import TYPE_CHECKING
 
+from aiohttp.web_exceptions import HTTPException, HTTPServerError
 from aiohttp.web_urldispatcher import DynamicResource
 
 import contrast
@@ -46,6 +48,8 @@ class AioHttpMiddleware(BaseMiddleware):
         super().__init__()
 
     async def __call__(self, request, handler) -> StreamResponse:
+        start_time = time.perf_counter()
+
         with scope.contrast_scope():
             if request_state.get_request_id() is not None:
                 # This can happen if a single app is wrapped by multiple instances of
@@ -61,7 +65,9 @@ class AioHttpMiddleware(BaseMiddleware):
             with self.context_stack(request.method, request.path) as context_stack:
                 environ = await sources.aiohttp_request_to_environ(request)
 
-                context, web_context = self.should_analyze_request(environ)
+                context, web_context = self.should_analyze_request(
+                    environ, start_time=start_time
+                )
                 if context is not None:
                     self.enter_agent_call_contexts(context_stack, context, web_context)
                     return await self.call_with_agent(
@@ -83,6 +89,18 @@ class AioHttpMiddleware(BaseMiddleware):
                     response = await handler(request)
                     wrapped_response = AioHttpResponseWrapper(response)
                     web_context.extract_response(wrapped_response)
+                except HTTPException as exc:
+                    # aiohttp HTTP exceptions (e.g. HTTPFound, HTTPNotFound) are
+                    # responses, not application failures. Only server errors
+                    # (HTTPServerError) are recorded as exceptions for error.type.
+                    if isinstance(exc, HTTPServerError):
+                        web_context.response_exception = exc
+                    try:
+                        web_context.extract_response(AioHttpResponseWrapper(exc))
+                    except Exception:
+                        logger.debug("Failed to extract aiohttp HTTP exception")
+                        web_context.response_exception = exc
+                    raise
                 except Exception as exc:
                     web_context.response_exception = exc
                     raise

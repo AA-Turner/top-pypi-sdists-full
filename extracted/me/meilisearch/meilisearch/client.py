@@ -7,7 +7,7 @@ import hmac
 import json
 import re
 from collections.abc import Iterator, Mapping, MutableMapping, Sequence
-from typing import Any
+from typing import Any, TypedDict
 from urllib import parse
 
 from meilisearch._httprequests import HttpRequests
@@ -23,6 +23,20 @@ from meilisearch.models.search_rule import SearchRule, SearchRulesResults
 from meilisearch.models.task import Batch, BatchResults, Task, TaskInfo, TaskResults
 from meilisearch.models.webhook import Webhook, WebhooksResults
 from meilisearch.task import TaskHandler
+
+
+class _IndexPagination(TypedDict):
+    limit: int
+    offset: int
+    total: int
+
+
+class IndexesResults(_IndexPagination):
+    results: list[Index]
+
+
+class RawIndexesResults(_IndexPagination):
+    results: list[dict[str, Any]]
 
 
 class Client:
@@ -129,7 +143,7 @@ class Client:
 
         return TaskInfo(**task)
 
-    def get_indexes(self, parameters: Mapping[str, Any] | None = None) -> dict[str, list[Index]]:
+    def get_indexes(self, parameters: Mapping[str, Any] | None = None) -> IndexesResults:
         """Get all indexes.
 
         Parameters
@@ -140,7 +154,7 @@ class Client:
         Returns
         -------
         indexes:
-            Dictionary with limit, offset, total and results a list of Index instances.
+            Dictionary with limit, offset, total and a list of Index instances in results.
 
         Raises
         ------
@@ -163,7 +177,7 @@ class Client:
         ]
         return response
 
-    def get_raw_indexes(self, parameters: Mapping[str, Any] | None = None) -> list[dict[str, Any]]:
+    def get_raw_indexes(self, parameters: Mapping[str, Any] | None = None) -> RawIndexesResults:
         """Get all indexes in dictionary format.
 
         Parameters
@@ -174,7 +188,7 @@ class Client:
         Returns
         -------
         indexes:
-            Dictionary with limit, offset, total and results a list of indexes in dictionary format. (e.g [{ 'uid': 'movies' 'primaryKey': 'objectID' }])
+            Dictionary with limit, offset, total and a list of raw index dictionaries in results.
 
         Raises
         ------
@@ -259,6 +273,10 @@ class Client:
             https://www.meilisearch.com/docs/reference/api/network
             Each query may include showPerformanceDetails to request a performance
             trace in the response (results[].performanceDetails, returned as raw data).
+            Each query may include inlineRule to preview a dynamic search rule
+            (Meilisearch Enterprise, dynamicSearchRules). Create the client with
+            custom_headers={"Meili-Include-Metadata": "true"} to include
+            metadata.inlineRuleConditionOutcomes on queries that send inlineRule.
         federation: (optional):
             Dictionary containing offset, limit, and optionally showPerformanceDetails
             for federated search (top-level performanceDetails in the response).
@@ -285,10 +303,6 @@ class Client:
         input: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Render a template against an input document.
-
-        This is an experimental route. Enable the ``renderRoute`` feature on your
-        Meilisearch instance before calling it, for example
-        ``client.update_experimental_features({"renderRoute": True})``.
 
         https://www.meilisearch.com/docs/reference/api/template
 
@@ -319,7 +333,7 @@ class Client:
         return self.http.post(self.config.paths.render_template, body=body)
 
     def update_documents_by_function(
-        self, index_uid: str, queries: dict[str, list[dict[str, Any]]]
+        self, index_uid: str, queries: Mapping[str, Any]
     ) -> dict[str, Any]:
         """Update Documents by function
         Parameters
@@ -327,7 +341,9 @@ class Client:
         index_uid:
             The index_uid where you want to update documents of.
         queries:
-            List of dictionaries containing functions with or without filters that you want to use to update documents.
+            Dictionary with the ``function`` to run on each document (Rhai code), and optionally a ``filter``
+            string to select the documents and a ``context`` dictionary passed to the function,
+            for example {"function": "doc.title = doc.title.to_upper()", "filter": "id > 3"}.
 
         Returns
         -------
@@ -995,6 +1011,8 @@ class Client:
         uid: int,
         timeout_in_ms: int = 5000,
         interval_in_ms: int = 50,
+        *,
+        raise_on_failure: bool = False,
     ) -> Task:
         """Wait until Meilisearch processes a task until it fails or succeeds.
 
@@ -1006,6 +1024,9 @@ class Client:
             Time the method should wait before raising a MeilisearchTimeoutError
         interval_in_ms (optional):
             Time interval the method should wait (sleep) between requests
+        raise_on_failure (optional):
+            If True, raise a MeilisearchTaskFailedError when the task reaches the
+            ``failed`` status. Defaults to False.
 
         Returns
         -------
@@ -1016,8 +1037,16 @@ class Client:
         ------
         MeilisearchTimeoutError
             An error containing details about why Meilisearch can't process your request. Meilisearch error codes are described here: https://www.meilisearch.com/docs/reference/errors/error_codes#meilisearch-errors
+        MeilisearchTaskFailedError
+            Raised when ``raise_on_failure`` is True and the task reaches the
+            ``failed`` status. The exception retains the failed Task and its error mapping.
         """
-        return self.task_handler.wait_for_task(uid, timeout_in_ms, interval_in_ms)
+        return self.task_handler.wait_for_task(
+            uid,
+            timeout_in_ms,
+            interval_in_ms,
+            raise_on_failure=raise_on_failure,
+        )
 
     def get_batches(self, parameters: MutableMapping[str, Any] | None = None) -> BatchResults:
         """Get all batches.
@@ -1078,7 +1107,7 @@ class Client:
             accessible indexes for the signing API Key.
             In the specific case where you do not want to have any restrictions you can also use a list ["*"].
         expires_at (optional):
-            Date and time when the key will expire. Note that if an expires_at value is included it should be in UTC time.
+            Date and time when the key will expire. A naive datetime (without timezone) is treated as UTC.
         api_key (optional):
             The API key parent of the token. If you leave it empty the client API Key will be used.
 
@@ -1098,6 +1127,8 @@ class Client:
             raise ValueError("An uid is required and must comply to the uuid4 format.")
         if not search_rules or search_rules == [""]:
             raise ValueError("The search_rules field is mandatory and should be defined.")
+        if expires_at is not None and expires_at.tzinfo is None:
+            expires_at = expires_at.replace(tzinfo=datetime.timezone.utc)
         if expires_at and expires_at < datetime.datetime.now(tz=datetime.timezone.utc):
             raise ValueError("The date expires_at should be in the future.")
 

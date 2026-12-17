@@ -1,6 +1,6 @@
 Metadata-Version: 2.3
 Name: encord
-Version: 0.2.7
+Version: 0.2.8
 Summary: Encord Python SDK Client
 Keywords: encord
 Author: Cord Technologies Limited
@@ -21,7 +21,8 @@ Requires-Dist: requests>=2.25.0,<3.0.0
 Requires-Dist: cryptography>=43.0.0
 Requires-Dist: tqdm>=4.32.1,<5.0.0
 Requires-Dist: pydantic>=2.5
-Requires-Dist: orjson>=2
+Requires-Dist: meteorjson>=3.13.0,<4 ; python_full_version >= '3.10'
+Requires-Dist: orjson>=2 ; python_full_version < '3.10'
 Requires-Dist: typing-extensions>=4.0.0
 Requires-Dist: pycocotools>=2.0.7,<3.0.0 ; extra == 'coco'
 Requires-Dist: shapely>=2.0.4,<3.0.0 ; extra == 'coco'
@@ -29,10 +30,12 @@ Requires-Dist: opencv-python>=4.11.0.86,<5.0.0.0 ; extra == 'coco'
 Requires-Dist: numpy>=1.24,<2.0.0 ; python_full_version < '3.12' and extra == 'coco'
 Requires-Dist: numpy>=1.26,<2.0.0 ; python_full_version == '3.12.*' and extra == 'coco'
 Requires-Dist: numpy>=1.26 ; python_full_version >= '3.13' and extra == 'coco'
+Requires-Dist: google-crc32c>=1.5.0,<2.0.0 ; extra == 'scenarios'
 Requires-Python: >=3.9
 Project-URL: repository, https://github.com/encord-team/encord-client-python
 Project-URL: documentation, https://docs.encord.com/sdk-documentation/getting-started-sdk/sdk-intro
 Provides-Extra: coco
+Provides-Extra: scenarios
 Description-Content-Type: text/markdown
 
 <h1 align="center">

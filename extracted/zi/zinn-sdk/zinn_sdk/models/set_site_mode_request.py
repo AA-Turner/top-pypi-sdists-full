@@ -25,8 +25,8 @@ class SetSiteModeRequest:
         message (str | Unset):
         template_key (str | Unset): A key from `listSiteModeTemplates`; empty keeps the site's own seeded look. An
             unknown key is a 422.
-        accent_colour (str | Unset): The customer's own accent colour (`#rrggbb`), light and dark; empty keeps the
-            design's. Anything else is a 422.
+        accent_colour (str | Unset): The customer's own accent colour (`#rrggbb`, or the short `#rgb`, stored as
+            `#rrggbb`), light and dark; empty keeps the design's. Anything else is a 422.
         logo (str | Unset): The customer's logo as an inline `data:image/(png|jpeg|webp|gif);base64,` URI, at most 96 KB
             decoded (the page makes no outside request). SVG and mismatched bytes are a 422. Empty = no logo.
         launch_at (datetime.datetime | None | Unset): Coming soon only. The page shows a live countdown to this time

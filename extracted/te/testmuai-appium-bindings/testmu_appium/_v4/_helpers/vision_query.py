@@ -8,6 +8,7 @@ presence) rather than text-shaped; ``textual_query`` covers the text-shaped read
 import logging
 
 from testmu_appium import _config
+from testmu_appium._inbox import on_email_page
 from testmu_appium._errors import TestmuConfigError
 from testmu_appium._v4._helpers._analyzer_result import is_not_visible
 from testmu_appium._v4._helpers._http import auth, headers, request_with_retry
@@ -25,6 +26,7 @@ def _resolve_query(query: str) -> str:
     return resolved if isinstance(resolved, str) else str(resolved)
 
 
+@on_email_page("vision_query")
 def vision_query(
     driver,
     *,

@@ -39,6 +39,8 @@ class SkyrlHooks:
         self._client: Any = None
         #: The fully async trainer, whose step a generate call is scheduled at (`_get_scheduled_step`).
         self._async_trainer: Any = None
+        #: The trainer, whose pass over its data a train call's rows were drawn in (`_get_data_epoch`).
+        self._trainer: Any = None
         #: SkyRL's Harbor generator: its trials join the samples (`harbor.HarborJoin`), else None.
         self.harbor: HarborJoin | None = None
         #: This process's timed blocks, sent as phases with the metrics row that reports them (`phases.py`).
@@ -66,6 +68,8 @@ class SkyrlHooks:
         async def call_generate(input_batch: Any, *args: Any, **kwargs: Any) -> Any:
             first = self._get_weight_version()
             scheduled = self._get_scheduled_step()  # before the first await: the step the worker just read
+            epoch = self._get_data_epoch()  # the same: the pass the prompts were drawn in
+            eval_epoch = epoch if getattr(self.recorder, "has_committed", False) else None  # weights a pass here trained
             call_id = self.recorder.take_call()
             keys = self.guard.call("a live sample", self._start_live, input_batch, call_id, first, scheduled) or []
             token = self.live.enter_call(call_id) if self.live is not None else None
@@ -81,7 +85,7 @@ class SkyrlHooks:
                 if token is not None:
                     self.live.exit_call(token)
             parts = self.guard.call("a generate call", self._record_generation, input_batch, output, first, scheduled,
-                                    call_id)
+                                    call_id, epoch, eval_epoch)
             if parts:
                 self.training_guard.call("per-sample eval metrics", self.eval_points.log, input_batch, output, parts)
             if keys:
@@ -97,6 +101,7 @@ class SkyrlHooks:
         workers) and the callback. The fully async trainer converts its groups through the same
         `convert_to_training_input` (`fully_async_trainer.py:1224`): the groups wrap only hands it the groups it
         dropped and reads an exhausted epoch's partial batch."""
+        self._trainer = trainer
         dropped_now = threading.local()  # the fully async conversion runs in a worker thread (`asyncio.to_thread`)
         if is_fully_async:
             self._async_trainer = trainer
@@ -167,6 +172,14 @@ class SkyrlHooks:
         step = getattr(self._async_trainer, "global_step", None) if self._async_trainer is not None else None
         return step if isinstance(step, int) and not isinstance(step, bool) else None
 
+    def _get_data_epoch(self) -> int | None:
+        """The trainer's 0-based pass over its training data (`_current_epoch`, set as each epoch starts and from
+        `global_step // len(train_dataloader)` on a resume, `trainer.py:333,364-366`). The fully async trainer starts
+        its generation workers per epoch and never crosses one (`fully_async_trainer.py:9-11`), so a call reads the
+        epoch its prompts were drawn in. None without a trainer."""
+        epoch = getattr(self._trainer, "_current_epoch", None)
+        return epoch if isinstance(epoch, int) and not isinstance(epoch, bool) and epoch >= 0 else None
+
     def _start_live(self, input_batch: Mapping[str, Any], call_id: int, first: int | None,
                     scheduled: int | None) -> list[str]:  # fmt: skip
         """The call's trajectories as live samples; a Harbor generator's are its tries instead (`live.watch_try`)."""
@@ -176,7 +189,8 @@ class SkyrlHooks:
         return self.live.start_call(input_batch, call_id, version, scheduled)
 
     def _record_generation(self, input_batch: Mapping[str, Any], output: Mapping[str, Any], first: int | None,
-                           scheduled: int | None = None, call_id: int | None = None) -> list[dict]:
+                           scheduled: int | None = None, call_id: int | None = None,
+                           data_epoch: int | None = None, eval_data_epoch: int | None = None) -> list[dict]:
         last = self._get_weight_version()
         fallback = _get_fallback_version(input_batch)
         versions = CallVersions(
@@ -187,7 +201,8 @@ class SkyrlHooks:
         if self.harbor is not None:
             trials = self.harbor.take(output.get("trajectory_ids") or input_batch.get("trajectory_ids"))
         return self.recorder.record_generation(input_batch, output, versions, harbor=trials, scheduled_step=scheduled,
-                                               call_id=call_id)
+                                               call_id=call_id, data_epoch=data_epoch,
+                                               eval_data_epoch=eval_data_epoch)
 
     def _record_sync_batch(self, trainer: Any, generator_output: Mapping[str, Any]) -> list[list[str]]:
         return self.recorder.record_batch(int(trainer.global_step), generator_output, should_drop_leftovers=True)

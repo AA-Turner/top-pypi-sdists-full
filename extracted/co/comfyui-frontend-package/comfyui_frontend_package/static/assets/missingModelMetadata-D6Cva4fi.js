@@ -1,0 +1,1 @@
+import"./rolldown-runtime-CWfV2p-C.js";import{r as e}from"./missingModelDownload-BlAxBYwy.js";async function fetchAndStoreModelMetadata(t,n,r){let i=await e(t);!r?.aborted&&i.fileSize!==null&&n.setFileSize(t,i.fileSize),!r?.aborted&&i.gatedRepoUrl&&n.setGatedRepoUrl(t,i.gatedRepoUrl)}export{fetchAndStoreModelMetadata as t};

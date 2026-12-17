@@ -1,6 +1,5 @@
 from datetime import date, datetime, time, timedelta
 from enum import Enum
-from typing import List, Optional
 
 
 class Product(str, Enum):
@@ -81,7 +80,7 @@ def _vintage_bounds(operating_date: date, as_of: datetime) -> tuple[int, time]:
     return days_ago, as_of.time()
 
 
-class Forecast(object):
+class Forecast:
     """-"""
     def __init__(self, client):
         self.client = client
@@ -159,7 +158,7 @@ class Forecast(object):
         product: Product | str,
         start_time: datetime,
         end_time: datetime,
-        quantiles: List[float],
+        quantiles: list[float],
         forecast_type=None,
         predictions_per_hour=None,
         prediction_lead_time_mins=None,
@@ -280,7 +279,7 @@ class Forecast(object):
         product: Product | str,
         start_time: datetime,
         end_time: datetime,
-        quantiles: List[float],
+        quantiles: list[float],
         days_ago: int,
         before_time: time,
         exact_vintage: bool = False,
@@ -364,7 +363,7 @@ class Forecast(object):
         self,
         object_name: str,
         product: Product | str,
-        quantiles: List[float],
+        quantiles: list[float],
         vintage_start_time: datetime,
         vintage_end_time: datetime,
         forecast_type=None,
@@ -402,7 +401,7 @@ class Forecast(object):
 
     def actuals(
         self, object_name: str, product: Product | str, start_time: datetime, end_time: datetime,
-        predictions_per_hour: Optional[int] = None
+        predictions_per_hour: int | None = None
     ):
         """
 

@@ -612,7 +612,7 @@ class _StreamProgress(ModelAttemptProgress):
         # timeout and the call deadline bound that wait.
         if self._last_output_at is None:
             return True
-        silence = time.monotonic() - self._last_output_at
+        silence = asyncio.get_running_loop().time() - self._last_output_at
         return silence < self._idle_seconds + _STALL_EXIT_GRACE_SECONDS
 
     def record_call(self) -> None:
@@ -628,7 +628,7 @@ class _StreamProgress(ModelAttemptProgress):
         super().record_item(item)
 
     def record_output(self) -> None:
-        self._last_output_at = time.monotonic()
+        self._last_output_at = asyncio.get_running_loop().time()
         super().record_output()
 
 
@@ -722,14 +722,14 @@ async def _model_completion(
                     prior_stalls=prior_stalls,
                     prior_attempts=effective_attempt() - 1,
                 )
-            read_started_at = time.monotonic()
+            read_started_at = asyncio.get_running_loop().time()
             read_recorded = False
             read_failure_reason: str | None = None
             try:
                 async with _heartbeat_during_history_io(prior_stalls, lambda: prior_shown):
                     async with asyncio.timeout(_HISTORY_READ_TIMEOUT_SECONDS):
                         read_result = await store.read(history.base.ref, session_id=session_id)
-                read_duration = time.monotonic() - read_started_at
+                read_duration = asyncio.get_running_loop().time() - read_started_at
                 read_recorded = True
                 if not read_result.records:
                     record_read_duration(
@@ -775,7 +775,9 @@ async def _model_completion(
                 if temporalio.exceptions.is_cancelled_exception(error):
                     raise
                 if not read_recorded:
-                    record_read_duration(time.monotonic() - read_started_at, outcome="error")
+                    record_read_duration(
+                        asyncio.get_running_loop().time() - read_started_at, outcome="error"
+                    )
                 record_fallback("read_error")
                 error_type = type(error).__name__
                 logger.warning(
@@ -1072,13 +1074,15 @@ async def _model_completion(
                 history_ref = append_task.result()
                 record_append_wait(0.0, outcome="ok")
             else:
-                wait_started_at = time.monotonic()
+                wait_started_at = asyncio.get_running_loop().time()
                 async with _heartbeat_during_history_io(prior_stalls, shown_entries):
                     async with asyncio.timeout(
                         _HISTORY_APPEND_WAIT_TIMEOUT_SECONDS
                     ) as wait_timeout:
                         history_ref = await append_task
-                record_append_wait(time.monotonic() - wait_started_at, outcome="ok")
+                record_append_wait(
+                    asyncio.get_running_loop().time() - wait_started_at, outcome="ok"
+                )
         except asyncio.CancelledError:
             if delta_publisher is not None and _cancelled_by_the_workflow():
                 await delta_publisher.complete_entries_left_open()
@@ -1088,7 +1092,11 @@ async def _model_completion(
                 if delta_publisher is not None and _cancelled_by_the_workflow():
                     await delta_publisher.complete_entries_left_open()
                 raise
-            wait_seconds = 0.0 if wait_started_at is None else time.monotonic() - wait_started_at
+            wait_seconds = (
+                0.0
+                if wait_started_at is None
+                else asyncio.get_running_loop().time() - wait_started_at
+            )
             if (
                 isinstance(error, TimeoutError)
                 and wait_timeout is not None

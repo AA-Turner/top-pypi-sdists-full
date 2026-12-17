@@ -1,5 +1,4 @@
 import copy
-import itertools
 import logging
 from typing import Optional
 
@@ -10,7 +9,6 @@ from .data_ref import DataRef
 from .enums import VEXObject
 from .errors import SkipStatementsError
 from .expr import Const, RdTmp
-from .native import pvc
 from .stmt import (
     CAS,
     LLSC,
@@ -22,7 +20,6 @@ from .stmt import (
     LoadG,
     WrTmp,
     get_enum_from_int,
-    get_int_from_enum,
 )
 from .types import Arch
 
@@ -48,6 +45,7 @@ class IRSB(VEXObject):
     :ivar bool direct_next: Whether this block ends with a direct (not indirect) jump or branch
     :ivar int size:         The size of this block in bytes
     :ivar int addr:         The address of this basic block, i.e. the address in the first IMark
+    :ivar bool uses_x87_stack: Whether this block reads or updates the x87 register stack
     """
 
     __slots__ = [
@@ -58,6 +56,7 @@ class IRSB(VEXObject):
         "_tyenv",
         "jumpkind",
         "is_noop_block",
+        "uses_x87_stack",
         "_direct_next",
         "_size",
         "_instructions",
@@ -91,9 +90,8 @@ class IRSB(VEXObject):
         cross_insn_opt=True,
     ):
         """
-        :param data:                The bytes to lift. Can be either a string of bytes or a cffi buffer object.
+        :param data:                The bytes to lift.
                                     You may also pass None to initialize an empty IRSB.
-        :type data:                 str or bytes or cffi.FFI.CData or None
         :param int mem_addr:        The address to lift the data at.
         :param arch:                The architecture to lift the data as.
         :param max_inst:            The maximum number of instructions to lift. (See note below)
@@ -138,6 +136,7 @@ class IRSB(VEXObject):
         self._instructions: int | None = None
         self._exit_statements: tuple[tuple[int, int, IRStmt], ...] | None = None
         self.is_noop_block: bool = False
+        self.uses_x87_stack: bool = False
         self.default_exit_target = None
         self.data_refs = ()
         self.const_vals = ()
@@ -283,6 +282,7 @@ class IRSB(VEXObject):
         self._size = new_size
         self._instructions = new_instructions
         self._direct_next = new_direct_next
+        self.uses_x87_stack = self.uses_x87_stack or extendwith.uses_x87_stack
 
         # TODO: Change exit_statements, data_references, etc.
 
@@ -548,7 +548,7 @@ class IRSB(VEXObject):
     def _from_c(self, lift_r, skip_stmts=False):
         c_irsb = lift_r.irsb
         if not skip_stmts:
-            self.statements = [stmt.IRStmt._from_c(c_irsb.stmts[i]) for i in range(c_irsb.stmts_used)]
+            self.statements = [stmt.IRStmt._from_c(c_stmt) for c_stmt in c_irsb.stmts]
             self.tyenv = IRTypeEnv._from_c(self.arch, c_irsb.tyenv)
         else:
             self.statements = None
@@ -558,8 +558,9 @@ class IRSB(VEXObject):
         self.jumpkind = get_enum_from_int(c_irsb.jumpkind, "IRJumpKind")
         self._size = lift_r.size
         self.is_noop_block = lift_r.is_noop_block == 1
+        self.uses_x87_stack = lift_r.uses_x87_stack == 1
         self._instructions = lift_r.insts
-        self._instruction_addresses = tuple(itertools.islice(lift_r.inst_addrs, lift_r.insts))
+        self._instruction_addresses = tuple(lift_r.inst_addrs)
 
         # Conditional exits
         exit_statements = []
@@ -567,8 +568,7 @@ class IRSB(VEXObject):
             if lift_r.exit_count > self.MAX_EXITS:
                 # There are more exits than the default size of the exits array. We will need all statements
                 raise SkipStatementsError("exit_count exceeded MAX_EXITS (%d)" % self.MAX_EXITS)
-            for i in range(lift_r.exit_count):
-                ex = lift_r.exits[i]
+            for ex in lift_r.exits:
                 exit_stmt = stmt.IRStmt._from_c(ex.stmt)
                 exit_statements.append((ex.ins_addr, ex.stmt_idx, exit_stmt))
 
@@ -586,14 +586,14 @@ class IRSB(VEXObject):
         if lift_r.data_ref_count > 0:
             if lift_r.data_ref_count > self.MAX_DATA_REFS:
                 raise SkipStatementsError(f"data_ref_count exceeded MAX_DATA_REFS ({self.MAX_DATA_REFS})")
-            self.data_refs = [DataRef.from_c(lift_r.data_refs[i]) for i in range(lift_r.data_ref_count)]
+            self.data_refs = [DataRef.from_c(r) for r in lift_r.data_refs]
 
         # Const values
         self.const_vals = None
         if lift_r.const_val_count > 0:
             if lift_r.const_val_count > self.MAX_CONST_VALS:
                 raise SkipStatementsError(f"const_val_count exceeded MAX_CONST_VALS ({self.MAX_CONST_VALS})")
-            self.const_vals = [ConstVal.from_c(lift_r.const_vals[i]) for i in range(lift_r.const_val_count)]
+            self.const_vals = [ConstVal.from_c(r) for r in lift_r.const_vals]
 
     def _set_attributes(
         self,
@@ -633,6 +633,7 @@ class IRSB(VEXObject):
             exit_statements=irsb.exit_statements,
             default_exit_target=irsb.default_exit_target,
         )
+        self.uses_x87_stack = irsb.uses_x87_stack
 
 
 class IRTypeEnv(VEXObject):
@@ -679,14 +680,7 @@ class IRTypeEnv(VEXObject):
 
     @staticmethod
     def _from_c(arch, c_tyenv):
-        return IRTypeEnv(arch, [get_enum_from_int(c_tyenv.types[t], "IRType") for t in range(c_tyenv.types_used)])
-
-    @staticmethod
-    def _to_c(tyenv):
-        c_tyenv = pvc.emptyIRTypeEnv()
-        for ty in tyenv.types:
-            pvc.newIRTemp(c_tyenv, get_int_from_enum(ty))
-        return c_tyenv
+        return IRTypeEnv(arch, [get_enum_from_int(ty, "IRType") for ty in c_tyenv.types])
 
     def typecheck(self):
         for ty in self.types:

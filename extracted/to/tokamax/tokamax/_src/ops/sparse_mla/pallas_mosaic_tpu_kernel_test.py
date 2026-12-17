@@ -234,7 +234,7 @@ class CorrectnessTest(parameterized.TestCase):
   @parameterized.parameters(False, True)
   def test_correctness(self, use_tc_gather: bool):
     if not use_tc_gather and (
-        pltpu.get_tpu_info().generation >= 8
+        pltpu.get_tpu_info().chip_version == pltpu.ChipVersion.TPU_8I
         or pltpu.get_tpu_info().sparse_core is None
     ):
       self.skipTest("SparseCore kernel requires a SparseCore.")
@@ -359,7 +359,7 @@ class CorrectnessTest(parameterized.TestCase):
   @parameterized.parameters(False, True)
   def test_correctness_with_padding(self, use_tc_gather: bool):
     if not use_tc_gather and (
-        pltpu.get_tpu_info().generation >= 8
+        pltpu.get_tpu_info().chip_version == pltpu.ChipVersion.TPU_8I
         or pltpu.get_tpu_info().sparse_core is None
     ):
       self.skipTest("SparseCore kernel requires a SparseCore.")
@@ -584,6 +584,17 @@ class CorrectnessTest(parameterized.TestCase):
     np.testing.assert_allclose(out_base, out_agent, rtol=0.1, atol=0.1)
 
   @parameterized.named_parameters(
+      dict(
+          testcase_name="dense_vmem_h32_partial",
+          batch_size=1,
+          actual_batch_size=1,
+          q_len=13,
+          page_size=64,
+          kv_len_val=512,
+          topk=512,
+          num_heads=32,
+          expected_mode="dense_vmem",
+      ),
       dict(
           testcase_name="dense_vmem_h64",
           batch_size=1,

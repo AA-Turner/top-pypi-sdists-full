@@ -1,0 +1,1 @@
+import"./rolldown-runtime-CWfV2p-C.js";var e=[];function registerEscapeOverride(t){return e.push(t),()=>{let n=e.indexOf(t);n!==-1&&e.splice(n,1)}}function consultEscapeOverride(t){for(let n=e.length-1;n>=0;n--)if(e[n](t))return!0;return!1}export{registerEscapeOverride as n,consultEscapeOverride as t};

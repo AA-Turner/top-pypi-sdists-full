@@ -268,15 +268,18 @@ class ObjectMapper(metaclass=ExtenderMeta):
         warning_msg = None
         # Numpy Array or Zarr array
         # NOTE: Numpy < 2.0 has only fixed-length strings.
-        # Numpy 2.0 introduces variable-length strings (dtype=np.dtypes.StringDType()).
-        # HDMF does not yet do any special handling of numpy arrays with variable-length strings.
+        # Numpy 2.0 introduces variable-length strings (dtype=np.dtypes.StringDType(), kind 'T').
+        # For a text spec, a numpy array of kind 'T' is returned unchanged as utf8. For an ascii or isodatetime
+        # spec, it is encoded to fixed-length ascii bytes, which raises UnicodeEncodeError on a non-ASCII character.
         if is_zarr_array(value):
             if spec_dtype_type is _unicode:
-                # Zarr stores strings as objects, so we cannot convert to unicode dtype
+                # Zarr stores strings as variable-length object (Zarr v2) or StringDType (Zarr v3) arrays,
+                # so the array is returned unconverted
                 ret = value
                 ret_dtype = "utf8"
             elif spec_dtype_type in (_ascii, _isoformat):
-                # Zarr stores strings as objects, so we cannot convert to ascii dtype
+                # Zarr stores strings as variable-length object (Zarr v2) or StringDType (Zarr v3) arrays,
+                # so the array is returned unconverted
                 ret = value
                 ret_dtype = "ascii"
             else:
@@ -288,7 +291,7 @@ class ObjectMapper(metaclass=ExtenderMeta):
                 ret_dtype = ret.dtype.type
         elif isinstance(value, (np.ndarray, StrDataset)):
             if spec_dtype_type is _unicode:
-                if isinstance(value, StrDataset):
+                if isinstance(value, StrDataset) or value.dtype.kind == 'T':
                     ret = value
                 else:
                     ret = value.astype('U')
@@ -300,11 +303,16 @@ class ObjectMapper(metaclass=ExtenderMeta):
                     # produces a space-separated form.
                     flat = np.array([_isoformat(v) for v in value.ravel()], dtype='S')
                     ret = flat.reshape(value.shape)
+                elif value.dtype.kind == 'T':
+                    ret = np.char.encode(value, 'ascii')
                 else:
                     ret = value.astype('S')
                 ret_dtype = "ascii"
             elif spec_dtype_type is _ascii:
-                ret = value.astype('S')
+                if value.dtype.kind == 'T':
+                    ret = np.char.encode(value, 'ascii')
+                else:
+                    ret = value.astype('S')
                 ret_dtype = "ascii"
             else:
                 dtype_func, warning_msg = cls.__resolve_numeric_dtype(value.dtype, spec_dtype_type)
@@ -416,6 +424,9 @@ class ObjectMapper(metaclass=ExtenderMeta):
                 elif np.issubdtype(value.dtype, np.dtype('O')):
                     # Only variable-length strings should ever appear as generic objects.
                     # Everything else should have a well-defined type
+                    ret_dtype = 'utf8'
+                elif value.dtype.kind == 'T':
+                    # numpy variable-length strings (StringDType)
                     ret_dtype = 'utf8'
                 else:
                     ret_dtype = value.dtype.type
@@ -724,7 +735,10 @@ class ObjectMapper(metaclass=ExtenderMeta):
             # NOTE: if a user passes a h5py.Dataset that is not wrapped with a hdmf.utils.StrDataset,
             # then this conversion may not be correct. Users should unpack their string h5py.Datasets
             # into a numpy array (or wrap them in StrDataset) before passing them to a container object.
-            if hasattr(value, '__iter__') and not isinstance(value, (str, bytes)):
+            if is_array_like(value) and value.ndim == 0:
+                # Array-API-conforming libraries such as zarr v3 return 0-d arrays from scalar indexing.
+                value = value[()]
+            if (hasattr(value, '__iter__') or is_array_like(value)) and not isinstance(value, (str, bytes)):
                 return [__apply_string_type(item, string_type) for item in value]
             else:
                 return string_type(value)
@@ -843,6 +857,11 @@ class ObjectMapper(metaclass=ExtenderMeta):
         '''
         container, manager, parent, source = getargs('container', 'manager', 'parent', 'source', kwargs)
         builder, matched_spec = getargs('builder', 'matched_spec', kwargs)
+        # The parent's subspec may declare a more general type than this container's, e.g., the generic
+        # VectorData column of DynamicTable holding a VectorData subtype. Its dtype and shape were resolved from
+        # that general type, so take dtype and shape from this type's own spec. Its added attributes still apply
+        # (see all_attrs below).
+        is_subtype_match = matched_spec is not None and matched_spec.data_type != self.__spec.data_type_def
         name = manager.get_builder_name(container)
         if isinstance(self.__spec, GroupSpec):
             self.logger.debug("Building %s '%s' as a group (source: %s)"
@@ -863,7 +882,7 @@ class ObjectMapper(metaclass=ExtenderMeta):
                 # After creation, downstream code reads the override from builder.matched_spec instead.
                 # The position subspec (when given) already has dtype/shape/dims merged from the def-site
                 # type via namespace resolution at load time, so we just pick whichever spec is more specific.
-                spec = matched_spec if matched_spec is not None else self.spec
+                spec = matched_spec if matched_spec is not None and not is_subtype_match else self.spec
                 dimension_labels, matched_shape = self.__get_spec_info(container.data, spec)
                 if isinstance(spec.dtype, RefSpec):
                     self.logger.debug("Building %s '%s' as a dataset of references (source: %s)"
@@ -1420,7 +1439,12 @@ class ObjectMapper(metaclass=ExtenderMeta):
                    % value.__class__.__name__)
             raise ValueError(msg)
 
-    def __get_subspec_values(self, builder, spec, manager):
+    def __get_subspec_values(self, builder, spec, manager, guessed_links=None):
+        """Get the values of the subspecs of ``spec`` from ``builder``.
+
+        If ``guessed_links`` is a dict, each named link spec that was filled with a link of another name (see
+        ``__get_named_link``) is added to it as a key, with the name of the link that was used as the value.
+        """
         ret = dict()
         # First get attributes
         attributes = builder.attributes
@@ -1433,7 +1457,8 @@ class ObjectMapper(metaclass=ExtenderMeta):
             elif isinstance(attr_val, ReferenceBuilder):
                 ret[attr_spec] = manager.construct(attr_val.builder)
             else:
-                ret[attr_spec] = self.__parse_if_datetime(attr_val, attr_spec)
+                attr_val = self.__parse_if_datetime(attr_val, attr_spec)
+                ret[attr_spec] = self.__cast_scalar_to_spec_dtype(attr_val, attr_spec)
         if isinstance(spec, GroupSpec):
             if not isinstance(builder, GroupBuilder):  # pragma: no cover
                 raise ValueError("__get_subspec_values - must pass GroupBuilder with GroupSpec")
@@ -1451,23 +1476,15 @@ class ObjectMapper(metaclass=ExtenderMeta):
                     groups[link_builder.name] = target
                 self.__index_link_target(link_dt, target, manager)
             # now assign links to their respective specification
-            consumed_link_names = set()
-            for subspec in spec.links:
-                if subspec.name is not None and subspec.name in links:
-                    ret[subspec] = manager.construct(links[subspec.name].builder)
-                    consumed_link_names.add(subspec.name)
-                else:
-                    sub_builder = link_dt.get(subspec.target_type)
-                    if sub_builder is not None:
-                        ret[subspec] = self.__flatten(sub_builder, subspec, manager)
+            consumed_link_names = self.__get_link_values(spec, links, link_dt, manager, ret, guessed_links)
             # remove named links already resolved above so they are not also
             # picked up by generic data-type matching in __get_sub_builders
             for name in consumed_link_names:
                 groups.pop(name, None)
                 datasets.pop(name, None)
             # now process groups and datasets
-            self.__get_sub_builders(groups, spec.groups, manager, ret)
-            self.__get_sub_builders(datasets, spec.datasets, manager, ret)
+            self.__get_sub_builders(groups, spec.groups, manager, ret, guessed_links)
+            self.__get_sub_builders(datasets, spec.datasets, manager, ret, guessed_links)
         elif isinstance(spec, DatasetSpec):
             if not isinstance(builder, DatasetBuilder):  # pragma: no cover
                 raise ValueError("__get_subspec_values - must pass DatasetBuilder with DatasetSpec")
@@ -1480,6 +1497,79 @@ class ObjectMapper(metaclass=ExtenderMeta):
             data_spec = builder.matched_spec or spec
             ret[spec] = self.__parse_if_datetime(self.__check_ref_resolver(builder.data), data_spec)
         return ret
+
+    def __get_link_values(self, spec, links, link_dt, manager, ret, guessed_links):
+        """Add the values of the link specs of ``spec`` to ``ret`` and return the names of the named links used."""
+        # a link may also be the child described by a group or dataset spec, so the names and types of those
+        # specs count too when deciding whether a link could belong to another spec
+        child_specs = list(spec.groups) + list(spec.datasets)
+        named_link_names = {s.name for s in list(spec.links) + child_specs if s.name is not None}
+        # target types of the named link specs that have no link of that name in the group, one per spec
+        absent_named_target_types = [s.target_type for s in spec.links
+                                     if s.name is not None and s.name not in links]
+        unnamed_target_types = {s.target_type for s in spec.links if s.name is None}
+        unnamed_target_types |= {s.data_type_def or s.data_type_inc for s in child_specs
+                                 if s.name is None and (s.data_type_def or s.data_type_inc) is not None}
+        consumed_link_names = set()
+        for subspec in spec.links:
+            if subspec.name is None:
+                sub_builder = link_dt.get(subspec.target_type)
+                if sub_builder is not None:
+                    ret[subspec] = self.__flatten(sub_builder, subspec, manager)
+            else:
+                link_builder = self.__get_named_link(links, subspec, named_link_names, unnamed_target_types,
+                                                     absent_named_target_types, manager)
+                if link_builder is not None:
+                    ret[subspec] = manager.construct(link_builder.builder)
+                    consumed_link_names.add(link_builder.name)
+                    if link_builder.name != subspec.name and guessed_links is not None:
+                        guessed_links[subspec] = link_builder.name
+        return consumed_link_names
+
+    def __get_named_link(self, links, subspec, named_link_names, unnamed_target_types, absent_named_target_types,
+                         manager):
+        """Get the link builder for a named link spec, or None if the group has no link for it.
+
+        Files written before a link spec was given a name may store the link under another name, e.g., the
+        name of its target (ndx-pose < 0.4.0, see #1626). If the group has no link with the name of the spec,
+        a link in the group is a candidate if its target matches the ``target_type`` of the spec, its name is
+        not the name of another link, group, or dataset spec, no unnamed link, group, or dataset spec matches its
+        target, and no other absent named link spec matches its target. The candidate is used only if it is the
+        only one and no link skipped because several absent named link specs could claim it also matches the spec.
+        Otherwise the named link is left unset, since filling it with the targets of several links, or filling
+        several named links with the same target, is ambiguous (#1595).
+
+        This fallback is a guess, so ``construct`` raises a ``FutureWarning`` when a value found this way is
+        passed to the constructor. TODO(HDMF 8.0): remove the fallback. Extensions that renamed a link should
+        read the old name in their own ``ObjectMapper``.
+        """
+        if subspec.name in links:
+            return links[subspec.name]
+        candidates = list()
+        ambiguous = False
+        for link_builder in links.values():
+            if link_builder.name in named_link_names:
+                continue
+            target = link_builder.builder
+            dt = manager.get_builder_dt(target)
+            ns = manager.get_builder_ns(target)
+            if dt is None or ns is None:
+                continue
+            target_types = set(manager.namespace_catalog.get_hierarchy(ns, dt))
+            if subspec.target_type not in target_types or target_types & unnamed_target_types:
+                continue
+            # skip a link that another absent named link spec could also claim, e.g., two named links with the
+            # same target type: the file does not say which of them the link is
+            if sum(t in target_types for t in absent_named_target_types) > 1:
+                # the skipped link could also be this named link, so no other link can be chosen for it either
+                ambiguous = True
+                continue
+            candidates.append(link_builder)
+        if len(candidates) == 1 and not ambiguous:
+            self.logger.debug("    Using link '%s' for named link '%s', which is absent from the group"
+                              % (candidates[0].name, subspec.name))
+            return candidates[0]
+        return None
 
     @staticmethod
     def __index_link_target(link_dt, target, manager):
@@ -1504,6 +1594,27 @@ class ObjectMapper(metaclass=ExtenderMeta):
         if isinstance(data, ReferenceResolver):
             return data.invert()
         return data
+
+    @classmethod
+    def __cast_scalar_to_spec_dtype(cls, value, spec):
+        """Cast a Python int, float, or bool read for a scalar numeric spec to the numpy type of the spec dtype.
+
+        h5py returns numeric attributes as numpy scalars, but backends that store attributes as JSON, such as Zarr,
+        return Python scalars, which carry no precision. Cast those to the type the spec declares, e.g., ``3`` to
+        ``np.int64(3)`` for an ``int64`` attribute, so that a value reads the same from every backend. A value that
+        the spec dtype cannot hold exactly is returned unchanged.
+        """
+        if type(value) not in (int, float, bool) or spec.shape is not None or not isinstance(spec.dtype, str):
+            return value
+        dtype = cls.__dtypes.get(spec.dtype)
+        if not (isinstance(dtype, type) and issubclass(dtype, np.generic)):
+            return value  # text, ascii, and isodatetime specs
+        try:
+            cast = dtype(value)
+        except (OverflowError, ValueError):
+            return value
+        # compare as Python scalars: numpy compares np.float32(0.1) == 0.1 in float32, which is True
+        return cast if cast.item() == value else value
 
     @staticmethod
     def __parse_if_datetime(value, spec):
@@ -1538,7 +1649,7 @@ class ObjectMapper(metaclass=ExtenderMeta):
             return _parse_isoformat(materialized)
         return value
 
-    def __get_sub_builders(self, sub_builders, subspecs, manager, ret):
+    def __get_sub_builders(self, sub_builders, subspecs, manager, ret, guessed_links=None):
         # index builders by data_type
         builder_dt = dict()
         for g in sub_builders.values():
@@ -1561,16 +1672,19 @@ class ObjectMapper(metaclass=ExtenderMeta):
                 matched = builder_dt.get(dt)
                 if matched is not None:
                     for b in matched:
-                        self.__set_matched_spec(b, subspec)
+                        # skip builders of a subtype of dt; see the matched_spec check in build
+                        if manager.get_builder_dt(b) == dt:
+                            self.__set_matched_spec(b, subspec)
                     ret[subspec] = self.__flatten(matched, subspec, manager)
             else:
                 sub_builder = sub_builders.get(subspec.name)
                 if sub_builder is None:
                     continue
-                self.__set_matched_spec(sub_builder, subspec)
+                if dt is None or manager.get_builder_dt(sub_builder) == dt:
+                    self.__set_matched_spec(sub_builder, subspec)
                 if dt is None:
                     # recurse
-                    ret.update(self.__get_subspec_values(sub_builder, subspec, manager))
+                    ret.update(self.__get_subspec_values(sub_builder, subspec, manager, guessed_links))
                 else:
                     ret[subspec] = manager.construct(sub_builder)
 
@@ -1601,7 +1715,10 @@ class ObjectMapper(metaclass=ExtenderMeta):
         builder, manager, parent = getargs('builder', 'manager', 'parent', kwargs)
         cls = manager.get_cls(builder)
         # gather all subspecs
-        subspecs = self.__get_subspec_values(builder, self.spec, manager)
+        guessed_links = dict()
+        subspecs = self.__get_subspec_values(builder, self.spec, manager, guessed_links)
+        # constructor arguments filled with a link found by type instead of by name (see __get_named_link)
+        guessed_args = dict()
         # get the constructor argument that each specification corresponds to
         const_args = dict()
         # For Data container classes, we need to populate the data constructor argument since
@@ -1623,6 +1740,8 @@ class ObjectMapper(metaclass=ExtenderMeta):
                     if isinstance(existing_value, list):
                         value = existing_value + value
                 const_args[const_arg] = value
+                if subspec in guessed_links:
+                    guessed_args[const_arg] = (subspec.name, guessed_links[subspec])
         # build kwargs for the constructor
         kwargs = dict()
         for const_arg in get_docval(cls.__init__):
@@ -1644,6 +1763,19 @@ class ObjectMapper(metaclass=ExtenderMeta):
                 val = override
             elif argname in const_args:
                 val = const_args[argname]
+                if argname in guessed_args:
+                    spec_name, link_name = guessed_args[argname]
+                    # TODO(HDMF 8.0): remove this warning together with the fallback in __get_named_link
+                    warnings.warn(
+                        "%s '%s' has no link named '%s', so the link '%s', the only unclaimed link whose target "
+                        "matches the type of '%s', was used for constructor argument '%s'. Reading a link under "
+                        "another name is deprecated and will be removed in HDMF 8.0. Upgrading the extension may "
+                        "resolve this. If the extension renamed this link, its ObjectMapper should read the old "
+                        "name." % (cls.__name__, builder.name, spec_name, link_name, spec_name, argname),
+                        # a FutureWarning, unlike a DeprecationWarning, is shown by default: the warning is
+                        # attributed to hdmf, not to the user's code, so a DeprecationWarning would be hidden
+                        FutureWarning, stacklevel=2,
+                    )
             else:
                 continue
             kwargs[argname] = val

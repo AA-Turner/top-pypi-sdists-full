@@ -53,7 +53,6 @@ Feed: v_m = Φ_m(s_f), Z_drive = 1 / (v^T c).
 import contextlib
 import functools
 import inspect
-import math
 import warnings
 from dataclasses import dataclass
 
@@ -84,6 +83,7 @@ from ._bspline_static_moments import MAX_D as _BSPLINE_MOMENTS_MAX_D
 from ._quadrature import leggauss
 
 from . import _aca
+from . import _below_geometry
 from . import _below_interface
 from . import _buried_quadrature
 from . import _bspline_close_pairs
@@ -125,13 +125,16 @@ from ._port_solution import (
 )
 from ._vec3 import norm3, dot3
 
-# Cross-edge quadrature defaults, resolved per deck by `BSplineSolver.n_qp_pair`.
-# Two constants because there are two fills; see that property for the
-# measurements and for why the buried order is not applied everywhere.
+# The cross-edge quadrature order, `BSplineSolver.n_qp_pair` when not given:
+# one constant for every deck, free space, over a ground and buried alike
+# since momwire#2374. The two fills differ only in their ladders
+# (`DEFAULT_PAIR_ORDER_LADDER`, `BURIED_PAIR_ORDER_LADDER`).
 DEFAULT_N_QP_PAIR = 8
-# The buried base order serves the pairs under the ladder's first rung
-# (`BURIED_PAIR_ORDER_LADDER`). From momwire#1752 S2 (Steve's option (b),
-# 10-29) to #2367 it was 128 under a tenth of a length: the NEAR-CONTACT
+# The buried fill had a base order of its own, `BURIED_N_QP_PAIR`, until
+# momwire#2374 folded it into the one above: it serves the pairs under the
+# ladder's first rung (`BURIED_PAIR_ORDER_LADDER`). From momwire#1752 S2
+# (Steve's option (b), 10-29) to #2367 it was 128 under a tenth of a length:
+# the NEAR-CONTACT
 # pairs, in practice a buried wire's own image where it climbs to a crossing
 # node at the surface. 32 (momwire#760) was not converged there:
 # fx_slant_base_source read 86.905-17.784j at 32, 86.653-18.783j at 64,
@@ -140,10 +143,11 @@ DEFAULT_N_QP_PAIR = 8
 # q = 384 limit (#2366). momwire#2367: those pairs are TOUCHING image pairs,
 # which #2296's graded rule now takes as well, so no order reaches them and
 # the base is 8: fx_slant_base_source reads its graded limit to 4.2e-9 ohm at
-# every base from 8 to 128. The values and their reason are declared in
-# `_buried_quadrature.BSPLINE`, beside SG's deliberately different entry;
-# these names are bspline's reading of that record.
-BURIED_N_QP_PAIR = _buried_quadrature.BSPLINE.base_order
+# every base from 8 to 128. At 8 it read DEFAULT_N_QP_PAIR, so #2374 dropped
+# the second name and the resolution's buried branch: no answer moved. The
+# record `_buried_quadrature.BSPLINE` still declares bspline's buried
+# quadrature beside SG's deliberately different entry; its base order is
+# held equal to DEFAULT_N_QP_PAIR (tests/test_buried_quadrature_policy.py).
 
 # The distance-adaptive pair-order LADDER (momwire#906), resolved per deck by
 # `BSplineSolver.pair_order_ladder` alongside `n_qp_pair`: a pair whose centre
@@ -252,14 +256,6 @@ _HAVE_BSPLINE_WINDOWED_CPLX_EPS_ACCEL = _acc is not None and hasattr(
 )
 _HAVE_BSPLINE_W_WINDOWED_CPLX_EPS_ACCEL = _acc is not None and hasattr(
     _acc, "assemble_Z_bspline_weighted_windowed_cplx_eps"
-)
-# momwire#914 unit 1: the below/below plan extents in C++. Gated on the #914
-# capability flag AND the symbol — the flag alone would be satisfied by a .so
-# whose binding moved, and the symbol alone by a build predating the contract.
-_HAVE_PLAN_EXTENTS_ACCEL = (
-    _acc is not None
-    and getattr(_acc, "plan_extents_914", False)
-    and hasattr(_acc, "pair_extents_below")
 )
 _HAVE_FIELD_GALERKIN_ACCEL = (
     _acc is not None
@@ -827,11 +823,6 @@ _REMAINDER_LOWER_RATIO = 800.0
 # arithmetic back exactly. False = the deck-wide order of momwire#631.
 _REMAINDER_PER_PAIR = True
 
-# ...and raises the pairs TOUCHING a raised pair with it (see
-# `_remainder_qp_pairs`). A switch only so the gate can show what the one-ring
-# is for; False is not a supported configuration.
-_REMAINDER_PAIR_DILATE = True
-
 # momwire#1201: the listed pairs are integrated on GRADED panels
 # (`_remainder_graded`) instead of one Gauss rule of their keyed order. The
 # keyed order still decides WHICH pairs are listed; it no longer decides how
@@ -914,60 +905,6 @@ def _solved_wires(inputs, dedup):
         return tuple(int(w) for w in inputs)
     named = {int(w) for w in inputs}
     return tuple(i for i, k in enumerate(dedup.kept) if k in named)
-
-
-# `_segment_touch_lists` is the shared remainder core's (momwire#2298).
-_segment_touch_lists = _remainder_graded.segment_touch_lists
-
-
-def _pair_max(I, J, Q, n):
-    """The distinct (I, J) pairs, sorted by I then J, each with its largest Q."""
-    uk, inv = np.unique(I * n + J, return_inverse=True)
-    qmax = np.zeros(uk.size, dtype=np.int64)
-    np.maximum.at(qmax, inv, Q)
-    return uk // n, uk % n, qmax
-
-
-def _csr_expand(ptr, idx, rows):
-    """For each entry of `rows`, every member of its CSR list: returns
-    `(k, members)` with `k` the position in `rows` each member came from."""
-    counts = np.diff(ptr)[rows]
-    k = np.repeat(np.arange(rows.size), counts)
-    off = np.arange(k.size) - np.repeat(np.cumsum(counts) - counts, counts)
-    return k, idx[ptr[rows][k] + off]
-
-
-def _dilate_pairs(ptr, idx, I, J, Q, n, rows=None):
-    """The one-ring of listed pairs: each (I, J, Q) spread to every (a, b)
-    with a touching I and b touching J (CSR touch lists `ptr`, `idx`), then
-    the distinct pairs, sorted by I then J, each at its largest Q. `rows`
-    (sorted local indices, None for all) keeps only those output rows.
-
-    Rows, then columns, reducing to the distinct pairs in between: the
-    product of both touch lists at once is |touch(i)|·|touch(j)| entries per
-    listed pair (momwire#1201). Even so, at a hub of N radials each side is
-    N^3 entries (37.6M at 256 for 861k distinct pairs, 4.6 s), so the
-    accelerator forms the same answer a row at a time
-    (`graded::dilate_pairs`, momwire#2337): touching is symmetric, so row a
-    is the pairs on the rows touching a, spread over their sources' touch
-    lists. The same integer max over the same set; this body is the
-    reference it is tested against.
-    """
-    if _remainder_graded._acc_has("remainder_dilate_pairs"):
-        # over the touch lists' own segments: `n` may count more (SG keys its
-        # pairs over the whole class list), which only the numpy body's
-        # `I * n + J` key reads
-        return _sommerfeld._acc.remainder_dilate_pairs(
-            ptr, idx, I, J, Q, ptr.size - 1, rows
-        )
-    k1, ii = _csr_expand(ptr, idx, I)
-    I, J, Q = _pair_max(ii, J[k1], Q[k1], n)
-    k2, jj = _csr_expand(ptr, idx, J)
-    I, J, Q = _pair_max(I[k2], jj, Q[k2], n)
-    if rows is not None:
-        on = np.isin(I, rows)
-        I, J, Q = I[on], J[on], Q[on]
-    return I, J, Q
 
 
 # Pairs per chunk when a per-pair correction is scattered into Q, bounding the
@@ -1220,178 +1157,16 @@ def below_reach_refusal(points, ground_z, ground_eps, freq_hz):
     omega = 2.0 * np.pi * float(freq_hz)
     eps_t = _ground_refl.eps_tilde(ground_eps, omega, eps0)
     k_p = omega * np.sqrt(eps0 * mu0)
-    r1_cap = _sommerfeld_below.below_r1_cap(_sommerfeld_below.k_medium(eps_t, k_p))
-    floor = math.radians(_sommerfeld_below._SOMM_BELOW_TH_MIN_DEG)
-    _r1_max, th_min = _pair_extents_below(
-        x, y, d_b, r1_cap=_below_interface.plan_r1_cap(r1_cap), floor=floor
+    _r1_max, th_min, _cap, floor = _below_interface.below_grazing(
+        x,
+        y,
+        d_b,
+        _sommerfeld_below.k_medium(eps_t, k_p),
+        _below_geometry.pair_extents_below,
     )
     if th_min < floor:
-        return _BURIED_GRAZING_REFUSAL.format(
-            th=math.degrees(th_min),
-            floor=_sommerfeld_below._SOMM_BELOW_TH_MIN_DEG,
-            depth=2.0 * float(np.min(d_b)),
-        )
+        return _below_interface.grazing_refusal(th_min, 2.0 * float(np.min(d_b)))
     return None
-
-
-def _pair_extents_below(x, y, d_b, rows=256, *, r1_cap=None, floor=None):
-    """`(r1_max, th_min)` over every node pair for the below/below plan —
-    the largest image distance hypot(rho, h_i + h_j) and the shallowest
-    angle atan2(h_i + h_j, rho) — without an (n, n) array ever being live.
-
-    `r1_cap` (momwire#1187): when given, th_min is the shallowest angle over
-    the pairs INSIDE the cap only (image distance <= r1_cap) — the pairs
-    whose below/below remainder the fill evaluates; past the cap it is served
-    as zero and reads no surface. r1_max still reads every pair. No capped
-    pair at all gives th_min = pi/2 (the minimum over an empty set, +inf
-    ratio). `None` is the pre-#1187 walk exactly, and so is a cap no pair
-    reaches.
-
-    `floor` (radians) is the question the caller asks of th_min, and lets the
-    capped walk run only where it can change the answer. The all-pairs
-    minimum is taken first, on the accelerated walk when there is one; if no
-    pair reaches past the cap, or that minimum is already at or above
-    `floor` (every capped pair is then at least as steep, so `th_min < floor`
-    answers the same), it is returned as it stands — the pre-#1187 value to
-    the bit. Only a deck the all-pairs minimum puts under the floor with a
-    pair past the cap, i.e. one refused before #1187, takes the capped walk,
-    and it takes the numpy one.
-
-    WHY THE C++ TWIN DOES NOT TAKE THE CAP. It did in a draft, and that cost
-    the bit identity of every served buried deck: any edit to
-    `_accel_mw568.cpp` moves GCC's translation-unit-wide inlining budget, and
-    the rebuild changed the code of nine functions, among them the below and
-    transmitted grid-fill integrands (`adaptive_segment<SixBelow>`,
-    `transmitted_integrand_six`). hub_deck(16)'s Z moved at 7e-20 of its
-    largest entry and its admittance at 2e-14 — a change that only removes
-    refusals, moving numbers it does not touch. The capped walk only ever
-    runs on decks that were refused, whose node counts are a rod's, so the
-    numpy form is cheap where it runs.
-
-    momwire#910: the all-pairs spelling built six (n, n) arrays over the
-    3,924 buried nodes of a 12-radial screen (123 MB each) and spent 0.6 s,
-    a third of it in arctan2, to find two scalars. Rows are walked in
-    chunks, the squared distance is accumulated in place, and the angle is
-    ONE atan at the end: on the closed quadrant hh, rho >= 0 the map
-    atan2(hh, rho) is monotone in hh / rho, so the minimum angle is the
-    minimum ratio. rho = 0 only where a node meets itself or a coincident one.
-    Below the plane hh > 0 there and the ratio is +inf, never the minimum; a
-    node ON the interface (a vertical's base, momwire#1036) makes it 0/0, and
-    that pair has no angle at all. Either way the pair is dropped, as the C++
-    twin drops it, never the whole chunk. Same two numbers to 1e-12 as the
-    all-pairs form over the pairs that have an angle (gated).
-    """
-    x = np.asarray(x, dtype=np.float64)
-    y = np.asarray(y, dtype=np.float64)
-    d_b = np.asarray(d_b, dtype=np.float64)
-    r1_max, th_min = _pair_extents_below_all(x, y, d_b, rows)
-    if r1_cap is None or r1_max <= r1_cap or (floor is not None and th_min >= floor):
-        return r1_max, th_min
-    return r1_max, _pair_extents_below_numpy(x, y, d_b, rows, r1_cap)[1]
-
-
-def _plan_pair_extents(x, y, d_b, **kw):
-    """`_pair_extents_below` looked up at call time, so a test that
-    monkeypatches it here reaches the buried plan's grazing probe too
-    (`_below_interface.grazing_certain`, momwire#2318) as it reaches the
-    serve plan."""
-    return _pair_extents_below(x, y, d_b, **kw)
-
-
-# The AVX2 lanes of the accelerated walk (perf item 9): bit-identical to its
-# scalar loop, which `False` selects (tests/test_pair_extents_lanes_1290.py).
-_PAIR_EXTENTS_LANES = True
-
-
-def _pair_extents_below_all(x, y, d_b, rows):
-    """`_pair_extents_below` over every pair: the accelerated walk when there
-    is one, else the numpy one."""
-    if _HAVE_PLAN_EXTENTS_ACCEL and x.size:
-        # momwire#914 unit 1. The C++ twin walks the upper triangle (the pair
-        # matrix is exactly symmetric) and minimises hh^2/rho^2, the same
-        # argmin on the non-negative quadrant, so the per-pair sqrt is gone:
-        # 2.31 s -> 0.062 s over the 246 M pairs of a 48-radial screen.
-        # The numpy form below stays the reference and the fallback, and is
-        # what G-914-1 gates against.
-        r1_max, th_min = _acc.pair_extents_below(x, y, d_b, lanes=_PAIR_EXTENTS_LANES)
-        return float(r1_max), float(th_min)
-    return _pair_extents_below_numpy(x, y, d_b, rows)
-
-
-def _pair_extents_below_numpy(x, y, d_b, rows, r1_cap=None):
-    """`_pair_extents_below`'s numpy walk, and its only capped one."""
-    cap2 = None if r1_cap is None else float(r1_cap) * float(r1_cap)
-    r1sq_max = 0.0
-    ratio_min = np.inf
-    for i0 in range(0, x.shape[0], rows):
-        i1 = min(i0 + rows, x.shape[0])
-        rho2 = (x[i0:i1, None] - x[None, :]) ** 2
-        rho2 += (y[i0:i1, None] - y[None, :]) ** 2
-        hh = d_b[i0:i1, None] + d_b[None, :]
-        r1sq = rho2 + hh * hh
-        r1sq_max = max(r1sq_max, float(np.max(r1sq)))
-        np.sqrt(rho2, out=rho2)
-        # rho = 0 pairs are dropped before the minimum (see the docstring): an
-        # interface node's 0/0 must not reach `np.min`, which would carry the
-        # NaN to the chunk and let the outer `min` discard every real pair in it.
-        keep = rho2 > 0.0
-        if cap2 is not None:
-            # momwire#1187: and every pair past the cap, whose remainder is
-            # served as zero.
-            keep &= r1sq <= cap2
-        with np.errstate(divide="ignore", invalid="ignore"):
-            ratio = np.where(keep, hh / rho2, np.inf)
-        ratio_min = min(ratio_min, float(np.min(ratio)))
-    return float(np.sqrt(r1sq_max)), float(np.arctan(ratio_min))
-
-
-def _pair_extents_below_rect(obs, src, d_obs, d_src, pairs=1 << 20, *, r1_cap=None):
-    """`(th_min, hh_at)` over every (observer, source) pair — the shallowest
-    angle atan2(h_o + h_s, rho) and the depth sum h_o + h_s of the pair that
-    attains it — without an (n_obs, n_src) array larger than `pairs` ever
-    being live. `_pair_extents_below`'s RECTANGULAR twin (momwire#1168 U3):
-    that one asks a cloud against itself, this one asks two different
-    clouds against each other, which is what razor's below remainder
-    evaluates (testing-path points against Gauss nodes,
-    `RazorSolver._below_remainder_th_min`).
-
-    `obs` and `src` are (n, 3) (only x, y are read); `d_obs` / `d_src` the
-    depths below the interface. Observers are walked in row chunks of at
-    most `pairs` pairs.
-
-    Deliberately NOT the square helper's pair rule: every pair is kept and
-    its angle is `np.arctan2(hh, np.hypot(dx, dy))` itself, rho = 0 pairs
-    included (atan2's own value there, pi/2 for a buried pair). The minimum
-    is the FIRST one in row-major order, as a single `np.argmin` over the
-    whole matrix would return, whatever the chunking — so the answer is
-    bit-identical to the one-shot spelling and to razor's earlier
-    hand-chunked one (gated, `tests/test_razor_grazing_shared_1168.py`).
-
-    `r1_cap` (momwire#1187): when given, only pairs with image distance
-    hypot(rho, h_o + h_s) <= r1_cap are kept — the pairs whose remainder is
-    evaluated; the rest read +inf and are never the minimum. `(inf, 0.0)`
-    when no pair is kept. `None` is the pre-#1187 walk exactly.
-    """
-    obs = np.asarray(obs, dtype=np.float64)
-    src = np.asarray(src, dtype=np.float64)
-    d_obs = np.asarray(d_obs, dtype=np.float64)
-    d_src = np.asarray(d_src, dtype=np.float64)
-    best, best_hh = np.inf, 0.0
-    step = max(1, int(pairs) // max(1, src.shape[0]))
-    for i0 in range(0, obs.shape[0], step):
-        o = obs[i0 : i0 + step]
-        rho = np.hypot(
-            o[:, 0][:, None] - src[:, 0][None, :],
-            o[:, 1][:, None] - src[:, 1][None, :],
-        )
-        hh = d_obs[i0 : i0 + step][:, None] + d_src[None, :]
-        th = np.arctan2(hh, rho)
-        if r1_cap is not None:
-            th[np.sqrt(rho * rho + hh * hh) > r1_cap] = np.inf
-        k = int(np.argmin(th))
-        if th.flat[k] < best:
-            best, best_hh = float(th.flat[k]), float(hh.flat[k])
-    return best, best_hh
 
 
 # `_schedule.runs`, under the name the buried fill's gates import.
@@ -2497,12 +2272,10 @@ class BSplineSolver(
         # ports (feeds=[] with junction_ports, issue #172).
         self.feed_wire_index = self.feeds[0][0] if self.feeds else None
         self.feed_arclength = self.feeds[0][1] if self.feeds else None
-        # `None` means "let the deck choose" — resolved lazily by the
-        # `n_qp_pair` property below, because whether this deck is buried is
-        # a GEOMETRY question and the wires are not walked yet here. An
-        # explicit value always wins and is never second-guessed.
+        # `None` means the default (`n_qp_pair` below, `DEFAULT_N_QP_PAIR` on
+        # every deck since momwire#2374). An explicit value always wins and
+        # is never second-guessed.
         self._n_qp_pair_arg = None if n_qp_pair is None else int(n_qp_pair)
-        self._n_qp_pair_resolved = None
         # momwire#2296: (geometry key, close off-edge pairs)
         self._close_pair_cache = None
         self._close_pair_image_cache = None
@@ -3272,14 +3045,16 @@ class BSplineSolver(
 
     @property
     def n_qp_pair(self):
-        """Cross-edge quadrature order, resolved from the deck when not given.
+        """Cross-edge quadrature order: the explicit one, else
+        `DEFAULT_N_QP_PAIR`, on every deck.
 
-        Two defaults because there are two FILLS, not because one knob means
-        two things. A deck with wires below the interface dispatches to
-        `_compute_Z_operator_buried`, which the comment there calls
-        "structurally a different fill, not a flag inside this one": three
-        pair classes, two wavenumbers, two permittivities. It gets its own
-        quadrature default for the same reason it gets its own code path.
+        Until momwire#2374 there were two defaults because there are two
+        FILLS: a deck with wires below the interface dispatches to
+        `_compute_Z_operator_buried` ("structurally a different fill, not a
+        flag inside this one"), and that fill had its own base order. The
+        history of that order follows; since #2367 it read 8, the free-space
+        value, and #2374 folded it in. The two fills still differ in their
+        ladders (`pair_order_ladder`).
 
         Why 32 there (momwire#760). The buried/crossing class carries a large
         quadrature CONSTANT — not, as #760 long recorded, a lost convergence
@@ -3303,21 +3078,12 @@ class BSplineSolver(
         the close pairs it measured (a radial leaving a node, a wire's own
         image at the crossing node) are re-integrated on a graded rule
         whatever the fill's order, and the buried base went 32 -> 128
-        (#1752) -> 8 (#2367). Both constants now read 8; the two fills still
-        differ in their ladders (`BURIED_PAIR_ORDER_LADDER`).
-
-        Resolution is lazy and cached: `_has_buried_wires()` walks the wires,
-        so it cannot be answered in `__init__`.
+        (#1752) -> 8 (#2367), the free-space order, which is why #2374 could
+        fold the two into one.
         """
         if self._n_qp_pair_arg is not None:
             return self._n_qp_pair_arg
-        if self._n_qp_pair_resolved is None:
-            self._n_qp_pair_resolved = (
-                BURIED_N_QP_PAIR
-                if self.ground_z is not None and self._has_buried_wires()
-                else DEFAULT_N_QP_PAIR
-            )
-        return self._n_qp_pair_resolved
+        return DEFAULT_N_QP_PAIR
 
     @property
     def pair_order_ladder(self):
@@ -4017,12 +3783,9 @@ class BSplineSolver(
         segment's own Gauss nodes at the BASE order, for the reasons given
         there) and the same rule, reduced over one (observer segment, source
         segment) pair at a time instead of over the deck. So its maximum is
-        `_remainder_qp` exactly.
-
-        Symmetrised: pair (i, j) and pair (j, i) are the same near-image ridge
-        read from either side (the remainder field is reciprocal), and the
-        dense fill's Q is symmetric because both are filled at one order.
-        Each takes the larger of the two readings, which keeps that true.
+        `_remainder_qp` exactly. Symmetrised and dilated to the touching
+        pairs by the shared `_remainder_graded.raised_pair_list` (the one-ring
+        is always on, as on SG's route), which says why.
 
         Returns `(I, J, Q)` int64 arrays, sorted by `I` then `J`, listing only
         the pairs above `n_qp_sommerfeld`; empty for a deck with nothing
@@ -4034,14 +3797,10 @@ class BSplineSolver(
         which pairs are listed.
 
         `obs` (momwire#2318, a restricted fill's observers: sorted local
-        indices, None for all) lists only the pairs observed there, and they
-        are the full list's pairs with those observers, orders and order
-        alike. A listed pair's observer is a segment touching the observer of
-        a symmetrised reading (the one-ring below moves the observer side
-        first, then only the source side), so the readings whose observer
-        touches `obs` carry every order those pairs take; the rest, the bulk
-        of a sector route's list, are dropped before the dilation's
-        `unique`, which was most of this call.
+        indices, None for all) lists only the pairs observed there, the full
+        list's pairs with those observers; the rest, the bulk of a sector
+        route's list, are dropped before the dilation's `unique`, which was
+        most of this call (`raised_pair_list` has the argument).
         """
         cap = _REMAINDER_QP_CAP if cap is None else cap
         if c is None:
@@ -4051,48 +3810,17 @@ class BSplineSolver(
         xg, _ = leggauss(base)
         tq = 0.5 * (xg + 1.0)
         nodes = seg_l[:, None, :] + tq[None, :, None] * (seg_r - seg_l)[:, None, :]
-        I, J, Q = _quadrature.remainder_qp_pairs(
-            nodes, seg_l, seg_r, gz, base, cap, c, edge_tol=edge_tol
+        return _remainder_graded.raised_pair_list(
+            nodes,
+            seg_l,
+            seg_r,
+            gz,
+            base,
+            cap,
+            c,
+            edge_tol=edge_tol,
+            obs=obs,
         )
-        if I.size == 0:
-            return I, J, Q
-        n = int(seg_l.shape[0])
-        I, J = np.concatenate([I, J]), np.concatenate([J, I])
-        Q = np.concatenate([Q, Q])
-        ptr = idx = None
-        if obs is not None:
-            obs = np.asarray(obs, dtype=np.int64)
-            reach = obs
-            if _REMAINDER_PAIR_DILATE:
-                ptr, idx = _segment_touch_lists(seg_l, seg_r)
-                reach = np.unique(_csr_expand(ptr, idx, obs)[1])
-            on = np.isin(I, reach)
-            I, J, Q = I[on], J[on], Q[on]
-        if _REMAINDER_PAIR_DILATE:
-            # A pair's ridge does not stop at a segment boundary: the
-            # near-image ridge of pair (i, j) runs on into the pairs whose
-            # segments TOUCH i and j, where it is a corner feature of the
-            # same width that the base-order nodes of neither segment can
-            # see. The deck-wide order resolved those corners by accident;
-            # a per-pair order has to raise them on purpose. Measured on
-            # #631's grazing wire (n = 16, h/lambda = 1.09e-4): the pairs
-            # alone land 6.6e-3 from a q = 192 reference where the deck-wide
-            # order lands 1.5e-3; with this one-ring they land 2.6e-7 from
-            # the deck-wide answer.
-            #
-            # One side at a time, reducing to the distinct pairs in between
-            # (momwire#1201): the product of both touch lists at once is
-            # |touch(i)|·|touch(j)| entries per listed pair, 49 x 49 at a
-            # 48-radial hub, and its unique() was seconds. The set and the
-            # per-pair maximum are the same either way.
-            if ptr is None:
-                ptr, idx = _segment_touch_lists(seg_l, seg_r)
-            return _dilate_pairs(ptr, idx, I, J, Q, n, obs)
-        I, J, Q = _pair_max(I, J, Q, n)
-        if obs is not None:
-            on = np.isin(I, obs)
-            I, J, Q = I[on], J[on], Q[on]
-        return I, J, Q
 
     def _below_remainder_pairs(self, seg_l, seg_r, gz, base):
         """The below/below segment pairs whose remainder needs more than the
@@ -4108,16 +3836,9 @@ class BSplineSolver(
         xg, _ = leggauss(base)
         tq = 0.5 * (xg + 1.0)
         nodes = seg_l[:, None, :] + tq[None, :, None] * (seg_r - seg_l)[:, None, :]
-        I, J, Q = _quadrature.remainder_qp_pairs(
+        return _remainder_graded.raised_pair_list(
             nodes, seg_l, seg_r, gz, base, _REMAINDER_QP_CAP, _REMAINDER_QP_C
         )
-        if I.size == 0:
-            return I, J, Q
-        n = int(seg_l.shape[0])
-        I, J = np.concatenate([I, J]), np.concatenate([J, I])
-        Q = np.concatenate([Q, Q])
-        ptr, idx = _segment_touch_lists(seg_l, seg_r)
-        return _dilate_pairs(ptr, idx, I, J, Q, n)
 
     def _remainder_runs_batched(self, geom, grid, requests):
         """`_remainder_pair_moments(geom, obs, [src], q, grid)[:, 0]` for each
@@ -7999,10 +7720,7 @@ class BSplineSolver(
         rhs[:, 1:] = kcl_A.T
         with self._mixed_scope():
             sol = _lu_solve(Z, rhs, overwrite_a=overwrite, overwrite_b=True)
-        w = sol[:, 0]
-        X = sol[:, 1:]
-        lam = _lapack.solve(kcl_A @ X, kcl_A @ w)
-        return w - X @ lam
+        return _kcl_nullspace.schur_step(sol[:, 0], sol[:, 1:], kcl_A)
 
     def _solve_with_kcl_ports(self, Z, V, kcl_A, overwrite=False):
         """Multi-port KCL-constrained Schur solve. V: (n_b, n_p), returns
@@ -8027,10 +7745,7 @@ class BSplineSolver(
         rhs[:, n_p:] = kcl_A.T
         with self._mixed_scope():
             sol = _lu_solve(Z, rhs, overwrite_a=overwrite, overwrite_b=True)
-        W = sol[:, :n_p]
-        X = sol[:, n_p:]
-        Lam = _lapack.solve(kcl_A @ X, kcl_A @ W)
-        return W - X @ Lam
+        return _kcl_nullspace.schur_step(sol[:, :n_p], sol[:, n_p:], kcl_A)
 
     def _solve_with_kcl_batch(self, Z, v, kcl_A):
         """k-batched KCL-constrained Schur solve. Z: (n_k, n_b, n_b),
@@ -8054,16 +7769,8 @@ class BSplineSolver(
         rhs[:, :, 0] = v[None, :]
         rhs[:, :, 1:] = kcl_A.T[None, :, :]
         sol = _lapack.solve_stacked(Z, rhs)  # (n_k, n_b, 1 + n_c)
-        w = sol[:, :, 0]
-        X = sol[:, :, 1:]
-        # The contractions are matmuls broadcast over k, as the single-k
-        # forms write them: plain `einsum` runs them as a one-thread C loop
-        # with no BLAS, O(n_c^2 n_b) per k, which was 51 of 60 s of a dense
-        # one-frequency sweep at n_b ~ 8,000, n_c ~ 2,000 (momwire#1900).
-        S = kcl_A @ X
-        Aw = (kcl_A @ w[:, :, None])[:, :, 0]
-        lam = _lapack.solve_stacked(S, Aw[:, :, None])[:, :, 0]
-        return w - (X @ lam[:, :, None])[:, :, 0]
+        x = _kcl_nullspace.schur_step(sol[:, :, :1], sol[:, :, 1:], kcl_A)
+        return x[:, :, 0]
 
     def _solve_with_kcl_swept_ports(self, Z, V, kcl_A):
         """k- and port-batched KCL-constrained Schur solve.
@@ -8084,13 +7791,7 @@ class BSplineSolver(
         rhs[:, :, :n_p] = V[None, :, :]
         rhs[:, :, n_p:] = kcl_A.T[None, :, :]
         sol = _lapack.solve_stacked(Z, rhs)
-        W = sol[:, :, :n_p]
-        X = sol[:, :, n_p:]
-        # matmuls broadcast over k, not `einsum` (see `_solve_with_kcl_batch`)
-        S = kcl_A @ X
-        AW = kcl_A @ W
-        Lam = _lapack.solve_stacked(S, AW)
-        return W - X @ Lam
+        return _kcl_nullspace.schur_step(sol[:, :, :n_p], sol[:, :, n_p:], kcl_A)
 
     # ------------------------------------------------------------------
     # Driver impedance
@@ -9624,8 +9325,8 @@ class BSplineSolver(
     ):
         """Grid extents for the three field-form blocks, or a named refusal —
         `_below_interface.serve_plan` over this fill's quadrature nodes, with
-        `_pair_extents_below` (this module's accelerated kernel, looked up at
-        call time so its tests can monkeypatch it here) as the extents."""
+        `_below_geometry.pair_extents_below` (looked up at call time so its
+        tests can monkeypatch it there) as the extents."""
         return _below_interface.serve_plan(
             self.ground_z,
             geom["seg_l"],
@@ -9636,7 +9337,7 @@ class BSplineSolver(
             k_p,
             k_m,
             crossing=crossing,
-            pair_extents=_pair_extents_below,
+            pair_extents=_below_geometry.pair_extents_below,
             clamp_grazing=clamp_grazing,
         )
 
@@ -9678,7 +9379,7 @@ class BSplineSolver(
                 below_pairs_fn=self._below_remainder_pairs,
                 ground_z=self.ground_z,
                 remainder_nodes=self._buried_remainder_nodes,
-                pair_extents=_plan_pair_extents,
+                pair_extents=_below_geometry.plan_pair_extents,
             )
         except (ValueError, NotImplementedError) as exc:
             return str(exc)
@@ -9768,7 +9469,7 @@ class BSplineSolver(
                 ),
                 compact_ok=_HAVE_WINDOWED_ROW_OF and _HAVE_FIELD_GALERKIN_ROW_OF,
                 below_remainder_pairs=self._below_remainder_pairs,
-                pair_extents=_plan_pair_extents,
+                pair_extents=_below_geometry.plan_pair_extents,
                 remainder_nodes=self._buried_remainder_nodes,
                 crossing_above_rule=(
                     self._crossing_above_remainder_rule
@@ -12075,13 +11776,7 @@ class BSplineSolver(
         # same-edge pairs (momwire#2063 step 3), so no fill reads the prep.
         if self._swept_reads_plan(self._build_geometry()):
             _refuse_complex_k(k_array, "the swept B-spline same-edge fill")
-            with self._k_restored():
-                for i, kk in enumerate(np.asarray(k_array, dtype=float)):
-                    self._checkpoint()  # top of each frequency iteration
-                    self._set_k(kk)
-                    z, _ = self.compute_impedance()
-                    z_out[i] = z
-            return z_out
+            return self._impedances_per_k(k_array, z_out)
         prep = self._same_edge_prep(self._build_geometry())
         with self._k_restored():
             for i, kk, same_edge_k in self._same_edge_prep_swept_chunks(prep, k_array):

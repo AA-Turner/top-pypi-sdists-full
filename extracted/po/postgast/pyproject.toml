@@ -2,7 +2,7 @@
 name = "postgast"
 description = "Python bindings to libpg_query: parse, deparse, normalize, fingerprint, split, and scan PostgreSQL SQL"
 authors = [
-    { name = "Edward Jones", email = "edwardrjones97@gmail.com" },
+    { name = "Edward Jones", email = "e@eddie.land" },
 ]
 readme = "README.md"
 license = "BSD-2-Clause"
@@ -40,7 +40,7 @@ dependencies = [
 Homepage = "https://github.com/eddieland/postgast"
 Repository = "https://github.com/eddieland/postgast"
 Issues = "https://github.com/eddieland/postgast/issues"
-Changelog = "https://github.com/eddieland/postgast/releases"
+Changelog = "https://github.com/eddieland/postgast/blob/main/CHANGELOG.md"
 Documentation = "https://postgast.readthedocs.io"
 
 [dependency-groups]
@@ -56,6 +56,9 @@ test = [
 dev = [
     { include-group = "test" },
     "basedpyright>=1.38.0",
+    # Codemods that hold the code to its conventions, such as Final on every module constant. `make fmt` applies them
+    # and CI checks them. brash needs Python 3.12 or later. The [tool.brash] table below configures it.
+    "brash>=0.3.0 ; python_full_version >= '3.12'",
     "codespell>=2.4.1",
     "grpcio-tools>=1.70",
     "mdformat-frontmatter>=2.0.0",
@@ -94,9 +97,26 @@ bump = true
 
 [tool.hatch.build.targets.sdist]
 include = ["src/postgast", "vendor/libpg_query", "hatch_build.py", "pg_query_exports.def", "THIRD-PARTY-LICENSES"]
+# Keep compiled artifacts out of the sdist. A source build on another architecture must compile from scratch.
+exclude = [
+    "*.o",
+    "*.obj",
+    "*.a",
+    "*.lib",
+    "*.so",
+    "*.dylib",
+    "*.dll",
+    "*.exp",
+]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/postgast"]
+
+[tool.brash]
+# The oldest Python that postgast supports. Codemods that write newer syntax (`type` statements) do not run.
+target-version = "py310"
+# The schema owns the namespace of pg_query_pb2.py, so its imports keep their underscore aliases.
+exclude = ["src/postgast/pg_query_pb2.py"]
 
 [tool.ruff]
 line-length = 120
@@ -206,26 +226,29 @@ reportUnknownVariableType = "error"
 # reportUnnecessaryIsInstance = false
 
 [tool.cibuildwheel]
-build = "cp310-* cp311-* cp312-* cp313-* cp314-*"
+# The build hook tags each wheel py3-none-<platform>. cibuildwheel builds that wheel once, with the first Python in this
+# list (cp310). For cp311 through cp315, cibuildwheel installs that same wheel and runs the tests.
+build = "cp310-* cp311-* cp312-* cp313-* cp314-* cp315-*"
+# Free-threaded Python is not tested yet. pip still installs the py3-none wheel on it.
 skip = ["cp3??t-*"]
 test-requires = ["pytest", "hypothesis", "ruamel.yaml"]
 test-command = 'pytest {project}/tests -x -m "not fuzz"'
 
 [tool.cibuildwheel.linux]
-archs = ["x86_64", "aarch64"]
+archs = ["x86_64", "aarch64", "armv7l"]
 
 [tool.cibuildwheel.macos]
-archs = ["arm64"]
+archs = ["arm64", "x86_64"]
 
 [tool.cibuildwheel.windows]
-archs = ["AMD64"]
+archs = ["AMD64", "ARM64"]
 
 [tool.mdformat]
 wrap = 120
 end_of_line = "lf"
 
 [tool.codespell]
-ignore-words-list = "fo,inout,larg"
+ignore-words-list = "fo,inh,inout,larg"
 skip = "src/postgast/pg_query_pb2.pyi,src/postgast/nodes"
 
 [tool.pytest.ini_options]

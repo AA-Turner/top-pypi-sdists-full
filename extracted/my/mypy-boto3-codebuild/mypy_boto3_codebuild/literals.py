@@ -145,6 +145,11 @@ ComputeTypeType = Literal[
     "BUILD_LAMBDA_2GB",
     "BUILD_LAMBDA_4GB",
     "BUILD_LAMBDA_8GB",
+    "BUILD_MICROVM_BASE_1GB",
+    "BUILD_MICROVM_BASE_2GB",
+    "BUILD_MICROVM_BASE_4GB",
+    "BUILD_MICROVM_BASE_512MB",
+    "BUILD_MICROVM_BASE_8GB",
     "CUSTOM_INSTANCE_TYPE",
 ]
 CredentialProviderTypeType = Literal["SECRETS_MANAGER"]
@@ -154,6 +159,7 @@ EnvironmentTypeType = Literal[
     "ARM_CONTAINER",
     "ARM_EC2",
     "ARM_LAMBDA_CONTAINER",
+    "ARM_LAMBDA_MICROVM",
     "LINUX_CONTAINER",
     "LINUX_EC2",
     "LINUX_GPU_CONTAINER",
@@ -206,7 +212,9 @@ ListSharedProjectsPaginatorName = Literal["list_shared_projects"]
 ListSharedReportGroupsPaginatorName = Literal["list_shared_report_groups"]
 LogsConfigStatusTypeType = Literal["DISABLED", "ENABLED"]
 MachineTypeType = Literal["GENERAL", "NVME"]
-PlatformTypeType = Literal["AMAZON_LINUX", "DEBIAN", "UBUNTU", "WINDOWS_SERVER"]
+PlatformTypeType = Literal[
+    "AMAZON_LINUX", "ARM_LAMBDA_MICROVM", "DEBIAN", "UBUNTU", "WINDOWS_SERVER"
+]
 ProjectSortByTypeType = Literal["CREATED_TIME", "LAST_MODIFIED_TIME", "NAME"]
 ProjectVisibilityTypeType = Literal["PRIVATE", "PUBLIC_READ"]
 PullRequestBuildApproverRoleType = Literal[
@@ -371,6 +379,8 @@ ServiceName = Literal[
     "cloudtrail-data",
     "cloudwatch",
     "cloudwatchomni",
+    "coda",
+    "coda-access",
     "codeartifact",
     "codebuild",
     "codecatalyst",

@@ -5,13 +5,13 @@ from __future__ import annotations
 import http.server
 import json
 import threading
-from typing import Iterator
+from typing import Any, Iterator
 
 import pytest
 
 
 class _FixtureHandler(http.server.BaseHTTPRequestHandler):
-    def log_message(self, *args) -> None:
+    def log_message(self, format: str, *args: Any) -> None:
         return
 
     def do_GET(self) -> None:
@@ -140,6 +140,7 @@ class _FixtureHandler(http.server.BaseHTTPRequestHandler):
 @pytest.fixture(scope="session")
 def server_url() -> Iterator[str]:
     srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _FixtureHandler)
+    srv.daemon_threads = True
     port = srv.server_address[1]
     thread = threading.Thread(target=srv.serve_forever, daemon=True)
     thread.start()

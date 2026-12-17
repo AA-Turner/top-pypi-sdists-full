@@ -23,6 +23,10 @@ PROJECT_PREVIEWS_FEATURE = "project_previews"
 PROJECT_PREVIEWS_OFF = "project_previews_off"
 #: What a server without previews is told: an older one would save a `preview` push as a plain pane.
 _PREDATES_PREVIEWS = "this Probe server has no project previews yet; upgrade the server"
+#: Declared by a server whose pane push takes `width` and `shows_on` (0628); an older one drops both and answers 2xx.
+PANE_LAYOUT_FEATURE = "pane_layout"
+_PREDATES_PANE_LAYOUT = ("this Probe server has no pane width or each-run panes yet; push without --width and "
+                         "--shows-on, or upgrade the server. Nothing was sent")
 #: What a team without the switch is told, before anything is sent.
 PREVIEWS_OFF_MESSAGE = "project previews are not on for this team: skip the preview; nothing was sent"
 #: What a failed read of the team's switches is told: not "off", so the preview is tried again later.
@@ -54,13 +58,18 @@ class PanesMixin:
         *,
         title: str | None = None,
         position: int | None = None,
+        width: str | None = None,
+        shows_on: str | None = None,
         is_preview: bool = False,
         can_queue: bool = False,
     ) -> dict | None:
         """``PUT .../panes/{slug}``: save a pane, its whole HTML and recipe. Upserts by slug and the
         last write wins, so saving the same pane again (each run of a sweep) is harmless.
         ``title`` left out is the slug for a new pane, and a re-push keeps the current title;
-        ``position`` 0 is first (left out: a new pane goes last, a saved one keeps its place). ``ValidationError`` (422 ``pane_refused``) names the page rule
+        ``position`` 0 is first (left out: a new pane goes last, a saved one keeps its place). ``width`` is
+        ``half`` (two per row) or ``full``; ``shows_on`` ``each_run`` lists a project's or experiment's pane on each of
+        its runs' pages, read over that run (left out: a new pane is half and on its own page, a saved one keeps
+        both). ``ValidationError`` (422 ``pane_refused``) names the page rule
         the HTML broke (a newer server's ``detail["violations"]`` lists every one, with its line); ``ConflictError`` (409 ``too_many_panes``) at 8 panes. A newer server's answer
         also says ``replaced`` (with ``previous_updated_at``) when the slug was saved before.
         ``is_preview=True`` also makes it the project's canvas preview, in one step and only if nobody
@@ -68,7 +77,9 @@ class PanesMixin:
         ``preview_chosen``, ``pane_taken``) saves nothing. It needs a server and team with previews,
         checked before anything is sent. ``can_queue``: a save Probe does not answer is queued
         (`Client.write`) and None returned (outbox T9.14)."""
-        body = _build_pane_body(html, recipe, title, position, is_preview)
+        body = _build_pane_body(html, recipe, title, position, is_preview, width=width, shows_on=shows_on)
+        if width is not None or shows_on is not None:
+            self._require_pane_layout()
         if is_preview:
             self.require_project_previews()
         scope_id = self._resolve_pane_scope(scope)
@@ -89,13 +100,17 @@ class PanesMixin:
         *,
         title: str | None = None,
         position: int | None = None,
+        width: str | None = None,
+        shows_on: str | None = None,
         is_preview: bool = False,
     ) -> dict:
         """``POST .../panes/{slug}/check``: the checks a save runs, with nothing saved; every problem at
         once, ``{violations: [{line, rule, text}], ...}``. A server without the route (404 or 405)
         raises ``CapabilityUnavailable``, never a PUT in its place: that would save the pane.
         ``is_preview=True`` checks the preview rules too, as ``save_pane(is_preview=True)`` would."""
-        body = _build_pane_body(html, recipe, title, position, is_preview)
+        body = _build_pane_body(html, recipe, title, position, is_preview, width=width, shows_on=shows_on)
+        if width is not None or shows_on is not None:
+            self._require_pane_layout()
         if is_preview:
             self.require_project_previews()
         scope_id = self._resolve_pane_scope(scope)
@@ -155,6 +170,14 @@ class PanesMixin:
                 with as_command_writes():  # a command's own write: a 403 when sent is a dead letter, not a login
                     return self.write("PUT", f"/v1/projects/{project_id}/preview", {"slug": slug})
             return self.transport.put(f"/v1/projects/{project_id}/preview", {"slug": slug})
+
+    def _require_pane_layout(self) -> None:
+        """Refuse a named width or page before anything is sent to a server that would drop it with a 2xx (an
+        each-run pane left on its project's page, reported saved). The server is asked even for a save that may
+        queue: one that cannot be asked fails with nothing sent or queued, as a queued save could reach an older
+        server and lose its layout unseen."""
+        if not self.supports_feature(PANE_LAYOUT_FEATURE):
+            raise CapabilityUnavailable("pane layout", _PREDATES_PANE_LAYOUT)
 
     def require_project_previews(self) -> None:
         """Refuse a preview write before anything is sent: a server without previews (it would save a
@@ -249,15 +272,26 @@ class PanesMixin:
 
 
 def _build_pane_body(
-    html: str, recipe: Mapping[str, Any], title: str | None, position: int | None, is_preview: bool = False
+    html: str,
+    recipe: Mapping[str, Any],
+    title: str | None,
+    position: int | None,
+    is_preview: bool = False,
+    *,
+    width: str | None = None,
+    shows_on: str | None = None,
 ) -> dict[str, Any]:
-    """What a save and a check send: the HTML and recipe, the title and place when named, and
+    """What a save and a check send: the HTML and recipe, the title, place, width and page when named, and
     ``preview: "auto"`` when the pane should also be its project's preview."""
     body: dict[str, Any] = {"html": html, "recipe": dict(recipe)}
     if title is not None:
         body["title"] = title
     if position is not None:
         body["position"] = int(position)
+    if width is not None:
+        body["width"] = width
+    if shows_on is not None:
+        body["shows_on"] = shows_on
     if is_preview:
         body["preview"] = _PREVIEW_AUTO
     return body

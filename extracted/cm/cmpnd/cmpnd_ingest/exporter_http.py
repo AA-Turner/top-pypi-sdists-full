@@ -323,14 +323,8 @@ def _is_retryable_export_error(exc: BaseException) -> bool:
     boundary) fail fast, while a transient condition the server signals on a
     status this client has no opinion about is honoured.
 
-    **429 is the one status that outranks the flag**, which is why it is checked
-    before the contract rather than left to it. It is backpressure — the server's
-    buffer is full and it wants the record shed, which the caller records as
-    *dropped* rather than errored — so re-sending would amplify the very overload
-    the status exists to relieve. A general classifier cannot make that call: it
-    is a property of this path, where a drop is a legitimate outcome. The
-    contract stays free of the exemption so a poll, which has no drop to fall
-    back on, is not forced into it.
+    Only a retryable ``trace_rate_limit`` makes a 429 temporary. Other 429s,
+    including a spent run key budget, stay final even with a retryable flag.
 
     An httpx transport/timeout error (connect/read/pool timeout, connection
     refused/reset) is transient too — there is no answer to read, and the send
@@ -341,7 +335,7 @@ def _is_retryable_export_error(exc: BaseException) -> bool:
     exceptions are not retried (a bug in our own build path shouldn't loop)."""
     if isinstance(exc, httpx.HTTPStatusError):
         if exc.response.status_code == _SHED_STATUS:
-            return False
+            return retry.is_trace_throttle(exc.response)
         return retry.is_retryable(exc.response)
     if retry.proxy_refusal(exc) is not None:
         return False
@@ -2368,10 +2362,8 @@ class BatchExporter:
         `_is_retryable_export_error`) on `cmpnd.retry`'s budget: jittered
         exponential backoff, floored by any `Retry-After` the server sent and
         capped so no hop can park the exporter, spanning a window sized on the
-        longest transient outage we've measured. A non-retryable failure (4xx,
-        429, a plain 500, or a 2xx that somehow raised) propagates on the first
-        attempt, so the caller's except blocks record it (429 → dropped,
-        everything else → error) with no budget burned.
+        longest transient outage we've measured. A final refusal propagates
+        on the first attempt so the caller can account for it immediately.
 
         An exhausted budget raises ExportRetriesExhausted naming the count and
         the window, so a run that could not be saved says what it endured.
@@ -2425,7 +2417,8 @@ class BatchExporter:
                     sample=str(e),
                 )
                 now = time.monotonic()
-                if tally.exhausted(now) or not self._wait_before_retry(retry.delay_for(tally.count - 1, resp)):
+                delay = tally.export_delay(now, resp)
+                if delay is None or not self._wait_before_retry(delay):
                     self._note_ridden_through(tally.count - ridden_before)
                     raise ExportRetriesExhausted(f"{method} {path} gave up after {tally.describe(now)}: {e}") from e
 
@@ -2961,9 +2954,8 @@ class BatchExporter:
                     sample=str(e),
                 )
                 now = time.monotonic()
-                if tally.exhausted(now) or not await self._wait_before_retry_async(
-                    retry.delay_for(tally.count - 1, resp)
-                ):
+                delay = tally.export_delay(now, resp)
+                if delay is None or not await self._wait_before_retry_async(delay):
                     self._note_ridden_through(tally.count - ridden_before)
                     raise ExportRetriesExhausted(f"{method} {path} gave up after {tally.describe(now)}: {e}") from e
 
@@ -3274,12 +3266,7 @@ class BatchExporter:
             self._spans_failed(trace_id, count, e)
 
     def _shed_by_server(self, error: BaseException, drops: dict[str, int]) -> bool:
-        """Count a 429 as the server shedding the records, whatever the route. False otherwise.
-
-        Serve answers 429 when it sheds load, on every trace route alike, so the records
-        count as ``server_shed`` drops, never as errors: the two call for different
-        responses. The drop summary reports them, at most once per window.
-        """
+        """Count final 429s as drops. Exhausted retries raise ExportRetriesExhausted instead."""
         if not (isinstance(error, httpx.HTTPStatusError) and error.response.status_code == _SHED_STATUS):
             return False
         for kind, count in drops.items():

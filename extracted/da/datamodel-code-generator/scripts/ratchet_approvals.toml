@@ -8,3 +8,10 @@
 # `--enforce` fails on a malformed entry and on a stale one: an entry whose key the tree already counts at `head`
 # accepts no rise, so the pull request that reaches the count removes its entry and the table holds only pending
 # approvals.
+
+[[approved]]
+key = "allowlist:heki-baseline"
+head = 431
+pr = 8080
+decision = ["#8080"]
+reason = "owner approved 2026-12-15: heki 0.30 rule enable set, 17 entries"

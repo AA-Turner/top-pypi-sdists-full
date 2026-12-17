@@ -60,6 +60,7 @@ class ModelContainerSpec(_message.Message):
         "chalk_workload_identity",
         "compute_class",
         "execution_target",
+        "runtime",
     )
     class TagsEntry(_message.Message):
         __slots__ = ("key", "value")
@@ -89,6 +90,7 @@ class ModelContainerSpec(_message.Message):
     CHALK_WORKLOAD_IDENTITY_FIELD_NUMBER: _ClassVar[int]
     COMPUTE_CLASS_FIELD_NUMBER: _ClassVar[int]
     EXECUTION_TARGET_FIELD_NUMBER: _ClassVar[int]
+    RUNTIME_FIELD_NUMBER: _ClassVar[int]
     tags: _containers.ScalarMap[str, str]
     resources: _service_pb2.ResourceLimits
     env_vars: _containers.ScalarMap[str, str]
@@ -101,6 +103,7 @@ class ModelContainerSpec(_message.Message):
     chalk_workload_identity: _service_pb2.ChalkWorkloadIdentity
     compute_class: _service_pb2.ComputeClass
     execution_target: _service_pb2.ExecutionTarget
+    runtime: _service_pb2.Runtime
     def __init__(
         self,
         tags: _Optional[_Mapping[str, str]] = ...,
@@ -115,6 +118,7 @@ class ModelContainerSpec(_message.Message):
         chalk_workload_identity: _Optional[_Union[_service_pb2.ChalkWorkloadIdentity, _Mapping]] = ...,
         compute_class: _Optional[_Union[_service_pb2.ComputeClass, str]] = ...,
         execution_target: _Optional[_Union[_service_pb2.ExecutionTarget, _Mapping]] = ...,
+        runtime: _Optional[_Union[_service_pb2.Runtime, str]] = ...,
     ) -> None: ...
 
 class CreateModelScalingGroupRequest(_message.Message):

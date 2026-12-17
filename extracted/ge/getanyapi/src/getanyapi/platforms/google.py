@@ -336,7 +336,7 @@ class GoogleSearchInput(TypedDict, total=False):
     ignoreSources: NotRequired[list[str]]
     """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
     limit: NotRequired[int]
-    """Page size to ask for. Google returns about 10 organic results per page and stopped honoring larger counts in September 2025, so a limit above 10 still returns about 10. Some sources return their whole page of about 10 whatever limit says: a page is never trimmed after the call, so nextCursor always continues exactly where this response ended. To go deeper, send page (about 10 results per page, each billed as a request) or use google.search_100, which returns up to 100 ranked results in a single call for one flat charge and is cheaper past roughly 20 results. Price is flat per request. Range: 1 to 100. Default: 10."""
+    """Page size to ask for. Google returns about 10 organic results per page and stopped honoring larger counts in September 2025, so a limit above 10 still returns about 10. Some sources return their whole page of about 10 whatever limit says: a page is never trimmed after the call, so nextCursor always continues exactly where this response ended. To go deeper, send page (about 10 results per page, each billed as a request) or use google.search_100, which returns up to about 30 ranked results (Google's first three pages) in a single call for one charge. Price is flat per request. Range: 1 to 100. Default: 10."""
     location: NotRequired[str]
     """Fine-grained location to localize results to, more specific than the country-level gl. Send it as an Active Canonical Name from Google's geo-target list: place, then each parent region, then country, with no space after each comma, e.g. 'New York,New York,United States', 'Austin,Texas,United States', 'London,England,United Kingdom'. Common variations are translated to that name when they point to exactly one place: spaces after commas, missing accents, a US state abbreviation ('Orlando, FL, United States'), or a skipped region ('Sydney, Australia'). A value that names no place, or more than one, is rejected rather than quietly searched from somewhere else."""
     page: NotRequired[int]
@@ -375,7 +375,7 @@ class GoogleSearchInput(TypedDict, total=False):
 
 
 class GoogleSearch100Input(TypedDict, total=False):
-    """Input for Google Search Top 100."""
+    """Input for Google Search Top 30."""
 
     allowFallbacks: NotRequired[bool]
     """Optional, default true. We recommend leaving it out. Setting it to false is experimental (its behavior may change) and ties the request to the sources listed in `source`: only they may serve, the request is refused with no charge if none of them can, and no other source rescues it when they fail. To control cost, set `max_cost_usd` instead: the REST query parameter or MCP `run_api` argument, on requests paid from your AnyAPI wallet. When true, the listed sources are tried first and any other source may serve after them, at the normal price. Default: true."""
@@ -1664,15 +1664,15 @@ class GoogleNamespace:
         options: RequestOptions | None = None,
         **input: Unpack[GoogleSearch100Input],
     ) -> RunResult[GoogleSearch100Data]:
-        """Google Search Top 100
+        """Google Search Top 30
 
-        Run a Google web search and get up to 100 ranked organic results in one
-        call, with true absolute positions rather than per-page numbering. One
-        charge per call whatever the depth, which normally makes it cheaper than
-        paging google.search past roughly 20 results; when the backup source has to
-        answer, the call costs more. It reads ten pages of Google to build the list,
-        so a call can take up to about five minutes - use google.search when you
-        want the first page back in a second.
+        Run a Google web search and get up to about 30 ranked organic results in one
+        call, with true absolute positions rather than per-page numbering. Google
+        now requires sign-in from page 4 of its results, so this reads its first
+        three pages and results stop around position 30. One charge per call; when
+        the backup source has to answer, the call costs more. It is slower than
+        google.search, so use google.search when you want the first page back in a
+        second.
 
         Example:
             res = client.google.search_100(gl="us", hl="en", query="best crm software")
@@ -2104,15 +2104,15 @@ class AsyncGoogleNamespace:
         options: RequestOptions | None = None,
         **input: Unpack[GoogleSearch100Input],
     ) -> RunResult[GoogleSearch100Data]:
-        """Google Search Top 100
+        """Google Search Top 30
 
-        Run a Google web search and get up to 100 ranked organic results in one
-        call, with true absolute positions rather than per-page numbering. One
-        charge per call whatever the depth, which normally makes it cheaper than
-        paging google.search past roughly 20 results; when the backup source has to
-        answer, the call costs more. It reads ten pages of Google to build the list,
-        so a call can take up to about five minutes - use google.search when you
-        want the first page back in a second.
+        Run a Google web search and get up to about 30 ranked organic results in one
+        call, with true absolute positions rather than per-page numbering. Google
+        now requires sign-in from page 4 of its results, so this reads its first
+        three pages and results stop around position 30. One charge per call; when
+        the backup source has to answer, the call costs more. It is slower than
+        google.search, so use google.search when you want the first page back in a
+        second.
 
         Example:
             res = client.google.search_100(gl="us", hl="en", query="best crm software")

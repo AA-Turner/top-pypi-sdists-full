@@ -14,7 +14,6 @@ class SessionAgeRuleMixin:
         A value of 30 mins or less is considered safe
 
         Flask represents this value as either a timedelta or as an integer in seconds.
-        Falcon represents this value as a datetime (e.g. cookie "expires").
         """
         if self.count_threshold_reached():
             return False

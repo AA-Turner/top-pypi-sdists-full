@@ -15,10 +15,15 @@ idiomatic_version_file_enable_tools = ["python"]
 [tools]
 buf = "1.72.0"
 uv = "0.10.12"
+# The E2E gateway runs on kind (scripts/e2e/start-gateway.sh), with the versions core's own
+# Kubernetes E2E uses.
+kind = { version = "0.31.0", os = ["linux", "macos"], version_prefix = "v" }
+kubectl = { version = "1.36.1", version_prefix = "v" }
+helm = { version = "4.2.0", version_prefix = "v" }
 
 [env]
 # The single core pin: a release tag. scripts/core-sync/ requires a tag.
-OPENSHELL_CORE_REF = "v0.1.12"
+OPENSHELL_CORE_REF = "v0.1.13"
 # The package version for builds. CI and local builds use 0.0.0; the release
 # workflow sets OPENSHELL_SDK_VERSION to the release's version.
 SETUPTOOLS_SCM_PRETEND_VERSION_FOR_OPENSHELL = "{{ get_env(name='OPENSHELL_SDK_VERSION', default='0.0.0') }}"

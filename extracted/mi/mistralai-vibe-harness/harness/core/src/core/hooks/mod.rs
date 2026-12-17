@@ -10,6 +10,8 @@ pub(crate) use invalid_arguments::{
     INVALID_PRE_TOOL_CALL_ARGUMENTS_CODE, invalid_pre_tool_call_arguments,
     invalid_pre_tool_call_arguments_message,
 };
+#[cfg(feature = "python-binding")]
+pub(crate) use result_consistency::post_tool_call_result_inconsistency;
 pub(crate) use result_consistency::post_tool_call_warning;
 pub(crate) use tool_identity::{HookToolKey, HookToolTarget};
 

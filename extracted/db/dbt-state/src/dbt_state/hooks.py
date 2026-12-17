@@ -280,7 +280,12 @@ class Hooks:
             None,
         ] = None,
     ) -> None:
-        """Remember an execution confirmed or reused this run, for on-run-end refresh."""
+        """Remember an execution confirmed or reused this run, for on-run-end refresh.
+
+        Non-relational nodes (e.g. tests that don't store failures) have no table to refresh.
+        """
+        if not node.is_relational:
+            return
         skip_update, warn_on_skip = (
             self.resolve_no_op_post_hook_policy(node, query_cache_response)
             if query_cache_response is not None
@@ -310,7 +315,6 @@ class Hooks:
                 continue
             if parts:
                 self._on_run_end_targets.append((parts, tracked_execution.unique_id))
-        self._baseline_on_run_end_targets()
 
     def _table_changed(self, before: int, after: int) -> bool:
         """Heuristic baselines are a "now" estimate, so only a later epoch is a change. Real epochs can
@@ -331,14 +335,6 @@ class Hooks:
             return {node.unique_id: now for node in nodes}
         return self._freshness.get_target_actual_last_modified_epochs(nodes)
 
-    def _baseline_on_run_end_targets(self) -> None:
-        unique_ids = [uid for _, uid in self._on_run_end_targets]
-        if not unique_ids:
-            return
-        nodes = [self._tracked_executions[uid].node for uid in unique_ids]
-        epochs = self._baseline_last_modified_epochs(nodes)
-        self._on_run_end_baseline = {uid: epochs.get(uid) for uid in unique_ids}
-
     def _match_tracked_node(self, parts: t.List[str]) -> t.Optional[str]:
         """Return the unique_id of the single tracked table `parts` names, else None."""
         matches = {
@@ -349,18 +345,29 @@ class Hooks:
         return next(iter(matches)) if len(matches) == 1 else None
 
     def _matched_unique_ids(self, sql: str) -> t.Set[str]:
+        """Return the unique_ids of tracked tables `sql` references. Empty if it can't be analysed."""
         if not self._on_run_end_targets:
             return set()
         refs = self._extract_table_references([sql])
         if refs.has_unparsed:
-            # Can't tell what the statement writes; assume it may write any tracked table
-            return {uid for _, uid in self._on_run_end_targets}
+            events.fire_warn_event(
+                "Could not analyse an on-run-end statement, so stored last_modified timestamps "
+                "will not be refreshed for it"
+            )
+            return set()
         matched = (self._match_tracked_node(parts) for parts in refs.parts)
         return {uid for uid in matched if uid is not None}
 
     def before_on_run_end_statement(self, sql: str) -> t.Set[str]:
-        """Return the unique_ids of the tracked tables a statement writes. Best-effort."""
-        return self._matched_unique_ids(sql)
+        """Return the unique_ids of the tracked tables a statement writes, and baseline their
+        last_modified timestamps (once per table) before the statement runs. Best-effort."""
+        matched = self._matched_unique_ids(sql)
+        if new_uids := [uid for uid in matched if uid not in self._on_run_end_baseline]:
+            epochs = self._baseline_last_modified_epochs(
+                [self._tracked_executions[uid].node for uid in new_uids]
+            )
+            self._on_run_end_baseline.update({uid: epochs.get(uid) for uid in new_uids})
+        return matched
 
     def after_on_run_end_statement(self, unique_ids: t.Iterable[str]) -> None:
         """Mark tracked tables as written by a successfully executed on-run-end statement."""
@@ -429,8 +436,6 @@ class Hooks:
             events.fire_debug_event("Could not extract table references from hooks: {}", str(e))
             return TableReferences(parts=[], has_unparsed=True)
         has_unparsed = not all(result.parsed for result in response.results)
-        if has_unparsed:
-            events.fire_warn_event("Some hook SQL could not be parsed; assuming it may write.")
         return TableReferences(
             parts=[
                 ref.parts
@@ -484,4 +489,6 @@ class Hooks:
             # Rendering may have executed writes itself (run_query, statement blocks)
             return True
         refs = self._extract_table_references(rendered_sqls)
+        if refs.has_unparsed:
+            events.fire_warn_event("Some hook SQL could not be parsed; assuming it may write.")
         return self._refs_match_node(node, refs.parts) or refs.has_unparsed

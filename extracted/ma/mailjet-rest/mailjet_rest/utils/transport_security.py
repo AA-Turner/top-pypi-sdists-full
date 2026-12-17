@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import base64
+import contextlib
 import hmac
 import os
 import re
 import socket
 import ssl
 import sys
+from contextvars import ContextVar
 from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, NoReturn
@@ -17,6 +19,7 @@ from requests.adapters import HTTPAdapter
 from requests.auth import AuthBase
 from requests.utils import DEFAULT_CA_BUNDLE_PATH
 from urllib3.connection import HTTPConnection
+from urllib3.util.retry import Retry
 
 
 if TYPE_CHECKING:
@@ -32,6 +35,8 @@ else:
 
 
 _CONTROL_CHAR_RE: Final = re.compile(r"[\x00-\x08\x0a-\x1f\x7f]")
+_DISABLE_ADAPTER_RETRIES: ContextVar[bool] = ContextVar("_DISABLE_ADAPTER_RETRIES", default=False)
+_ZERO_RETRY: Final[Retry] = Retry(total=0, read=False, connect=False, redirect=False, status=0)
 
 _KEEPALIVE_OPTION: Final[tuple[int, int, int]] = (socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
 _HTTP_CONNECTION_CLS: Any = HTTPConnection
@@ -41,6 +46,103 @@ _KEEPALIVE_SOCKET_OPTIONS: Final[tuple[Any, ...]] = (
     if _KEEPALIVE_OPTION in _DEFAULT_SOCKET_OPTIONS
     else (*_DEFAULT_SOCKET_OPTIONS, _KEEPALIVE_OPTION)
 )
+
+PREFERRED_TLS_GROUPS_DEFAULT: Final[tuple[str, ...]] = (
+    "SecP384r1MLKEM1024",
+    "X25519MLKEM768",
+    "X448MLKEM1024",
+    "SecP256r1MLKEM768",
+    "secp384r1",
+    "secp521r1",
+    "X448",
+    "X25519",
+    "prime256v1",
+)
+PREFERRED_TLS_GROUPS_STRICT: Final[tuple[str, ...]] = (
+    "SecP384r1MLKEM1024",
+    "X25519MLKEM768",
+    "X448MLKEM1024",
+    "secp384r1",
+    "secp521r1",
+    "X448",
+)
+
+
+def _configure_tls_groups(
+    context: ssl.SSLContext,
+    *,
+    allow_256bit_ecc: bool = True,
+) -> tuple[str, ...]:
+    """Configure post-quantum hybrid and P-384+ TLS key-exchange groups when supported.
+
+    Prioritizes ML-KEM hybrids and higher-bit-security classical curves over
+    standalone 256-bit ECC. Gracefully no-ops on Python/OpenSSL builds lacking
+    ``set_groups``.
+
+    Returns:
+        tuple[str, ...]: The ordered group names applied to *context*, or ``()``.
+    """
+    set_groups = getattr(context, "set_groups", None)
+    if not callable(set_groups):
+        return ()
+
+    candidates = PREFERRED_TLS_GROUPS_DEFAULT if allow_256bit_ecc else PREFERRED_TLS_GROUPS_STRICT
+    get_groups = getattr(context, "get_groups", None)
+    available: set[str] = set()
+    if callable(get_groups):
+        with contextlib.suppress(ssl.SSLError, OSError, AttributeError, TypeError):
+            raw_groups = get_groups()
+            if isinstance(raw_groups, (list, tuple, set, frozenset)):
+                available = {str(g) for g in raw_groups}
+
+    if available:
+        selected = tuple(g for g in candidates if g in available)
+        if not selected:
+            return ()
+        try:
+            set_groups(":".join(selected))
+        except (ssl.SSLError, ValueError, OSError):
+            return ()
+        return selected
+
+    try:
+        set_groups(":".join(candidates))
+    except (ssl.SSLError, ValueError, OSError):
+        return ()
+    return candidates
+
+
+def _resolve_allow_256bit_ecc(*, allow_256bit_ecc: bool | None) -> bool:
+    if allow_256bit_ecc is not None:
+        return bool(allow_256bit_ecc)
+    return os.environ.get("MAILJET_TLS_STRICT_PQC") != "1"
+
+
+_INSECURE_TLS_VERSIONS: Final[frozenset[ssl.TLSVersion]] = frozenset(
+    {ssl.TLSVersion.SSLv3, ssl.TLSVersion.TLSv1, ssl.TLSVersion.TLSv1_1}
+)
+
+
+def validate_ssl_context(ssl_context: ssl.SSLContext) -> ssl.SSLContext:
+    """Reject non-SSLContext or insecure custom SSLContext configurations (CWE-295).
+
+    Returns:
+        ssl.SSLContext: The validated ``ssl.SSLContext`` instance.
+
+    Raises:
+        TypeError: If *ssl_context* is not an ``ssl.SSLContext``.
+        ValueError: If certificate verification, hostname checking, or TLS version is insecure.
+    """
+    if not isinstance(ssl_context, ssl.SSLContext):
+        msg = f"ssl_context must be an ssl.SSLContext or None, got {type(ssl_context).__name__}."  # type: ignore[unreachable]
+        raise TypeError(msg)
+    if ssl_context.verify_mode == ssl.CERT_NONE or not ssl_context.check_hostname:
+        msg = "Security Alert (CWE-295): Custom ssl_context must enforce CERT_REQUIRED/CERT_OPTIONAL and check_hostname=True."
+        raise ValueError(msg)
+    if ssl_context.minimum_version in _INSECURE_TLS_VERSIONS or ssl_context.maximum_version in _INSECURE_TLS_VERSIONS:
+        msg = "Security Alert (CWE-326): Custom ssl_context must enforce TLS 1.2 or higher."
+        raise ValueError(msg)
+    return ssl_context
 
 
 def resolve_tls_verify(verify: Any) -> bool | str:
@@ -81,7 +183,11 @@ def resolve_tls_verify(verify: Any) -> bool | str:
     raise TypeError(msg)
 
 
-def _new_secure_ssl_context(ca_bundle: str | None = None) -> ssl.SSLContext:
+def _new_secure_ssl_context(
+    ca_bundle: str | None = None,
+    *,
+    allow_256bit_ecc: bool | None = None,
+) -> ssl.SSLContext:
     """Create a fresh hardened TLS 1.2+ SSLContext with isolated CA trust store.
 
     Returns:
@@ -97,18 +203,60 @@ def _new_secure_ssl_context(ca_bundle: str | None = None) -> ssl.SSLContext:
     context.check_hostname = True
     context.verify_mode = ssl.CERT_REQUIRED
     context.options |= getattr(ssl, "OP_NO_COMPRESSION", 0)
+    _configure_tls_groups(
+        context,
+        allow_256bit_ecc=_resolve_allow_256bit_ecc(allow_256bit_ecc=allow_256bit_ecc),
+    )
     return context
 
 
 @lru_cache(maxsize=8)
-def _cached_ssl_context(ca_bundle: str | None, mtime_ns: int, size: int) -> ssl.SSLContext:
+def _cached_ssl_context(
+    ca_bundle: str | None,
+    mtime_ns: int,
+    size: int,
+) -> ssl.SSLContext:
     """Build and cache an isolated TLS 1.2+ SSLContext keyed on CA bundle identity and mtime/size.
 
     Returns:
         ssl.SSLContext: Configured SSL context with isolated CA trust store.
     """
     _ = (mtime_ns, size)
-    return _new_secure_ssl_context(ca_bundle)
+    return _new_secure_ssl_context(ca_bundle, allow_256bit_ecc=True)
+
+
+@lru_cache(maxsize=8)
+def _cached_ssl_context_strict(
+    ca_bundle: str | None,
+    mtime_ns: int,
+    size: int,
+) -> ssl.SSLContext:
+    """Build and cache a strict PQC/P-384+ TLS 1.2+ SSLContext keyed on CA bundle identity.
+
+    Returns:
+        ssl.SSLContext: Configured SSL context with strict PQC/P-384+ groups.
+    """
+    _ = (mtime_ns, size)
+    return _new_secure_ssl_context(ca_bundle, allow_256bit_ecc=False)
+
+
+def create_tls_context(
+    ca_bundle: str | os.PathLike[str] | None = None,
+    *,
+    allow_256bit_ecc: bool | None = None,
+) -> ssl.SSLContext:
+    """Create and cache a hardened SSLContext enforcing TLS 1.2+ and PQC/P-384 groups.
+
+    Returns:
+        ssl.SSLContext: Cached hardened SSL context.
+    """
+    resolved_ca = os.fspath(ca_bundle) if ca_bundle is not None else None
+    allow_256 = _resolve_allow_256bit_ecc(allow_256bit_ecc=allow_256bit_ecc)
+    cache_fn = _cached_ssl_context if allow_256 else _cached_ssl_context_strict
+    if resolved_ca is not None:
+        st = Path(resolved_ca).stat()
+        return cache_fn(resolved_ca, st.st_mtime_ns, st.st_size)
+    return cache_fn(None, 0, 0)
 
 
 def get_secure_ssl_context(ca_bundle: str | None = None) -> ssl.SSLContext:
@@ -117,10 +265,7 @@ def get_secure_ssl_context(ca_bundle: str | None = None) -> ssl.SSLContext:
     Returns:
         ssl.SSLContext: Configured SSL context.
     """
-    if ca_bundle is not None:
-        st = Path(ca_bundle).stat()
-        return _cached_ssl_context(ca_bundle, st.st_mtime_ns, st.st_size)
-    return _cached_ssl_context(None, 0, 0)
+    return create_tls_context(ca_bundle)
 
 
 def build_ssl_context_with_cert(ca_bundle: str | None = None, cert: CertConfig = None) -> ssl.SSLContext:
@@ -176,6 +321,7 @@ def build_httpx2_transport(
     pool_maxsize: int,
     proxy: Any = None,
     cert: CertConfig = None,
+    ssl_context: ssl.SSLContext | None = None,
 ) -> httpx2.AsyncHTTPTransport:
     """Construct a hardened TLS 1.2+ ``httpx2.AsyncHTTPTransport`` with TCP keep-alive options.
 
@@ -183,7 +329,12 @@ def build_httpx2_transport(
         httpx2.AsyncHTTPTransport: Configured async HTTP transport instance.
     """
     ca_bundle = resolved_verify if isinstance(resolved_verify, str) else None
-    ssl_ctx = build_ssl_context_with_cert(ca_bundle, cert) if cert is not None else get_secure_ssl_context(ca_bundle)
+    if ssl_context is not None and cert is None and ca_bundle is None:
+        ssl_ctx = validate_ssl_context(ssl_context)
+    elif cert is not None:
+        ssl_ctx = build_ssl_context_with_cert(ca_bundle, cert)
+    else:
+        ssl_ctx = get_secure_ssl_context(ca_bundle)
     limits = httpx2_mod.Limits(
         max_connections=pool_maxsize,
         max_keepalive_connections=pool_connections,
@@ -201,11 +352,35 @@ def build_httpx2_transport(
 class SecureHTTPAdapter(HTTPAdapter):
     """Custom HTTP Adapter enforcing TLS 1.2+, isolated CA trust stores, and TCP keep-alive."""
 
-    def __init__(self, ca_bundle: str | None = None, **kwargs: Any) -> None:
-        """Initialize the TLS adapter with an optional custom CA bundle path."""
+    def __init__(
+        self,
+        ca_bundle: str | None = None,
+        *,
+        ssl_context: ssl.SSLContext | None = None,
+        **kwargs: Any,
+    ) -> None:
+        """Initialize the TLS adapter with an optional custom CA bundle path or SSLContext."""
         self._ca_bundle = ca_bundle
-        self._ssl_context = _build_tls_context(ca_bundle)
+        self._has_custom_ssl_context = ssl_context is not None
+        self._ssl_context = (
+            validate_ssl_context(ssl_context) if ssl_context is not None else _build_tls_context(ca_bundle)
+        )
         super().__init__(**kwargs)
+
+    @property
+    def max_retries(self) -> Retry:  # pyright: ignore[reportIncompatibleVariableOverride]
+        """Effective urllib3 retry policy for outbound adapter requests.
+
+        Returns:
+            Retry: ``_ZERO_RETRY`` when adapter retries are disabled, else ``self._max_retries``.
+        """
+        if _DISABLE_ADAPTER_RETRIES.get():
+            return _ZERO_RETRY
+        return self._max_retries  # type: ignore[no-any-return]
+
+    @max_retries.setter
+    def max_retries(self, value: Any) -> None:  # pyright: ignore[reportIncompatibleVariableOverride]
+        self._max_retries = value
 
     @staticmethod
     def _get_secure_ssl_context(ca_bundle: str | None = None) -> ssl.SSLContext:
@@ -245,11 +420,13 @@ class SecureHTTPAdapter(HTTPAdapter):
             needs_isolated_ctx = (
                 cert is not None
                 or (isinstance(resolved, str) and resolved != self._ca_bundle)
-                or (resolved is True and self._ca_bundle is not None)
+                or (resolved is True and self._ca_bundle is not None and not self._has_custom_ssl_context)
             )
             if needs_isolated_ctx:
                 target_ca = resolved if isinstance(resolved, str) else None
-                conn.ssl_context = _build_tls_context(target_ca)
+                conn.ssl_context = (
+                    _new_secure_ssl_context(target_ca) if cert is not None else _build_tls_context(target_ca)
+                )
             else:
                 conn.ssl_context = self._ssl_context
             # Clear ca_certs/ca_cert_dir because conn.ssl_context already holds the exact trust store;

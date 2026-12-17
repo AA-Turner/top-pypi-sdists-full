@@ -132,6 +132,8 @@ export interface AgentFields {
   model: string | null;
   /** The ordered list of models, when the profile writes `models`; absent otherwise. */
   models?: ModelEntry[];
+  /** Omitted when empty; unrecognized categories are kept and have no effect. */
+  "cross-family"?: string[];
   mode: "primary" | "subagent" | null;
   "model-invocable": boolean;
   "user-invocable": boolean;
@@ -161,6 +163,37 @@ export interface SkillFields {
   "model-invocable": boolean;
   "user-invocable": boolean;
 }
+
+/** The frontmatter keys Mars reads, in catalog order. Throws `input.invalid` for other kinds. */
+export function fieldCatalog(kind: "agent" | "skill"): FieldDef[];
+
+export interface FieldDef {
+  key: string;
+  shape: FieldShape;
+  /** The default reported by read; null means unset or omitted. */
+  default: JsonValue | null;
+  status: "current" | { deprecated: { use: string } };
+  /** One line for authors, in English. */
+  summary: string;
+}
+
+export interface EnumValue {
+  value: string;
+  /** One line of author help. */
+  summary: string | null;
+}
+
+/** Authored effort choices for this host, before model constraints. Throws `input.invalid` for unknown hosts. */
+export function effortOptions(host: Host): { value: Effort | "auto"; summary: string }[];
+
+export type FieldShape =
+  | { type: "string"; nonEmpty: boolean; multiline: boolean }
+  | { type: "bool" }
+  | { type: "enum"; values: EnumValue[] }
+  | { type: "list"; of: FieldShape }
+  | { type: "map"; value: FieldShape }
+  | { type: "object"; fields: FieldDef[] }
+  | { type: "any" };
 
 /** `[package]` of `mars.toml`. Absent optional keys are omitted, not `null`. */
 export interface ManifestFields {
@@ -271,9 +304,10 @@ export interface Settings {
   harness_order?: string[];
   provider_order?: string[];
   catalog_providers?: string[];
+  native_agents?: { harnesses?: string[]; every_agent?: boolean };
   agent_emission?: "auto" | "always" | "never";
   meridian?: {
-    agent_copy?: { harnesses: string[]; include_fanout: boolean };
+    agent_copy?: { harnesses: string[] };
     fanout?: { agents: string[] };
   };
   "model-policies"?: ModelPolicyRule[];
@@ -379,6 +413,33 @@ export interface Vocabulary {
 }
 
 export function vocabulary(): Vocabulary;
+
+/** Known authored tool keys and how Mars can lower them. Throws `input.invalid` for unknown hosts. */
+export function toolCatalog(host: Host): ToolCatalog;
+
+export interface ToolCatalog {
+  capabilities: {
+    name: string;
+    aliases: string[];
+    /** Null means Mars has no row. A row of kind "absent" has no native tool to write. */
+    native: NativeEntry | null;
+    /** Whether Mars can lower a scoped rule for this capability, not a guarantee of enforcement. */
+    takesPattern: boolean;
+  }[];
+  /** Human-readable syntax for a scoped capability. */
+  patternSyntax: string;
+  /** The key for the default action on tools not otherwise named; it takes no pattern. */
+  wildcard: "*";
+  mcp: {
+    /** Human-readable syntax for the authored MCP reference. */
+    syntax: string;
+    support:
+      | { kind: "per-reference"; singleToolAcrossServers: boolean }
+      | { kind: "connection-tools"; tools: string[] }
+      | { kind: "no-name"; note: string }
+      | { kind: "ungated" };
+  };
+}
 
 // ---------------------------------------------------------------------------------------
 // project

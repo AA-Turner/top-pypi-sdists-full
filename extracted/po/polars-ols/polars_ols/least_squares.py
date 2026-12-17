@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from math import isfinite
 from dataclasses import asdict, dataclass
 from functools import partial
 from pathlib import Path
@@ -41,6 +42,7 @@ __all__ = [
     # types controlling general modelling behaviour
     "NullPolicy",
     "OutputMode",
+    "RollingOutputMode",
     "SolveMethod",
 ]
 
@@ -55,11 +57,12 @@ NullPolicy = Literal[
     # with nulls to be omitted and only valid observations within the fixed window are used.
 ]
 OutputMode = Literal["predictions", "residuals", "coefficients", "statistics"]
+RollingOutputMode = Literal["predictions", "residuals", "coefficients", "window_residuals"]
 SolveMethod = Literal["qr", "svd", "chol", "lu", "cd", "cd_active_set"]
 
 _VALID_NULL_POLICIES: Set[NullPolicy] = set(get_args(NullPolicy))
 _VALID_OUTPUT_MODES: Set[OutputMode] = set(get_args(OutputMode))
-_VALID_SOLVE_METHODS: Set[SolveMethod] = set(get_args(SolveMethod)).union({None})
+_VALID_ROLLING_OUTPUT_MODES: Set[RollingOutputMode] = set(get_args(RollingOutputMode))
 _EPSILON: float = 1.0e-12
 
 
@@ -72,9 +75,9 @@ class Kwargs:
 
     def __post_init__(self):
         # rust code does validate all options, but prefer to fail, on some, early
-        assert (
-            self.null_policy in _VALID_NULL_POLICIES
-        ), f"'null_policy' must be one of {_VALID_NULL_POLICIES}. You passed: {self.null_policy}"
+        assert self.null_policy in _VALID_NULL_POLICIES, (
+            f"'null_policy' must be one of {_VALID_NULL_POLICIES}. You passed: {self.null_policy}"
+        )
 
 
 @dataclass
@@ -93,6 +96,7 @@ class OLSKwargs(Kwargs):
         solve_method: Algorithm used for computing least squares solution.
             Defaults to None, where a recommended default method is chosen based on problem
             specifics.
+        penalize_intercept: Apply the Ridge penalty to an automatically added intercept.
         rcond: Optional float specifying cut-off ratio for small singular values. Only relevant for
                "SVD" solve methods. Defaults to None, where it is chosen as per
                 numpy lstsq convention.
@@ -105,17 +109,27 @@ class OLSKwargs(Kwargs):
     positive: Optional[bool] = False  # if True, imposes non-negativity constraint on coefficients
     solve_method: Optional[SolveMethod] = None
     rcond: Optional[float] = None
+    penalize_intercept: bool = False
 
     def __post_init__(self):
-        # rust code does validate all options, but prefer to fail, on some, early
+        if self.alpha is not None and (not isfinite(self.alpha) or self.alpha < 0):
+            raise ValueError("alpha must be finite and non-negative")
+        if self.l1_ratio is not None and not 0 <= self.l1_ratio <= 1:
+            raise ValueError("l1_ratio must be between 0 and 1")
+        if self.solve_method is not None:
+            if self.positive or (self.alpha and self.l1_ratio):
+                supported = {"cd", "cd_active_set"}
+            elif self.alpha:
+                supported = {"svd", "chol", "lu"}
+            else:
+                supported = {"svd", "chol", "lu", "qr"}
+            if self.solve_method not in supported:
+                raise ValueError(f"solve_method must be one of {sorted(supported)} for this model")
         valid_ols_policies = _VALID_NULL_POLICIES - {"drop_window"}
         # 'drop_window' is specific to rolling window models.
-        assert (
-            self.null_policy in valid_ols_policies
-        ), f"'null_policy' must be one of {valid_ols_policies}. You passed: {self.null_policy}"
-        assert (
-            self.solve_method in _VALID_SOLVE_METHODS
-        ), f"'solve_method' must be one of {_VALID_SOLVE_METHODS}. You passed: {self.solve_method}"
+        assert self.null_policy in valid_ols_policies, (
+            f"'null_policy' must be one of {valid_ols_policies}. You passed: {self.null_policy}"
+        )
 
 
 @dataclass
@@ -139,6 +153,13 @@ class RLSKwargs(Kwargs):
     initial_state_mean: Union[Optional[List[float], float]] = None
     null_policy: NullPolicy = "drop"
 
+    def __post_init__(self):
+        super().__post_init__()
+        if self.half_life is not None and not self.half_life > 0:
+            raise ValueError("half_life must be positive")
+        if self.initial_state_covariance is not None and not self.initial_state_covariance >= 0:
+            raise ValueError("initial_state_covariance must be non-negative")
+
 
 @dataclass
 class RollingKwargs(Kwargs):
@@ -150,6 +171,7 @@ class RollingKwargs(Kwargs):
         use_woodbury: Whether to use Woodbury matrix identity for faster computation.
                       Defaults to True if num_features > 10.
         alpha: L2 Regularization strength. Default is 0.0.
+        penalize_intercept: Apply the Ridge penalty to an automatically added intercept.
         null_policy: Strategy for handling missing data. Defaults to "drop_window".
     """
 
@@ -158,6 +180,26 @@ class RollingKwargs(Kwargs):
     use_woodbury: Optional[bool] = None
     alpha: Optional[float] = None  # optional ridge alpha
     null_policy: NullPolicy = "drop_window"
+    penalize_intercept: bool = False
+
+    def __post_init__(self):
+        super().__post_init__()
+        if self.window_size <= 0:
+            raise ValueError("window_size must be positive")
+        if self.min_periods is not None and not 1 <= self.min_periods <= self.window_size:
+            raise ValueError("min_periods must be between 1 and window_size")
+        if self.alpha is not None and (not isfinite(self.alpha) or self.alpha < 0):
+            raise ValueError("alpha must be finite and non-negative")
+
+
+def _plugin_kwargs(options: Kwargs, added_intercept: bool) -> Dict[str, Any]:
+    params = options.to_dict()
+    if "penalize_intercept" in params:
+        penalize = params.pop("penalize_intercept")
+        params["free_intercept"] = added_intercept and not penalize
+    if isinstance(params.get("initial_state_mean"), (int, float)):
+        params["initial_state_scalar"] = float(params.pop("initial_state_mean"))
+    return params
 
 
 def _pre_process_data(
@@ -176,30 +218,34 @@ def _pre_process_data(
         add_intercept: Whether to add an intercept column.
 
     Returns:
-        Tuple containing the pre-processed target, features, and sample weights.
+        Processed target, features, weight scales, and whether an intercept was appended.
     """
     target = parse_into_expr(target)
     features = [parse_into_expr(f) for f in features]
-    # handle intercept
-    if add_intercept:
-        if any(f.meta.output_name == "const" for f in features):
-            logger.info("feature named 'const' already detected, assuming it is an intercept")
-        else:
-            features.append(target.fill_null(0.0).mul(0.0).add(1.0).alias("const"))
+    added_intercept = add_intercept and not any(
+        f.meta.output_name(raise_if_undetermined=False) == "const" for f in features
+    )
+    if added_intercept:
+        features.append(pl.repeat(1.0, pl.len()).alias("const"))
     # handle sample weights
     sqrt_w: Optional[pl.Expr] = None
     if sample_weights is not None:
         # missing sample weights are assumed to be minimal 'epsilon' weight
-        sqrt_w = parse_into_expr(sample_weights).sqrt().fill_null(_EPSILON)
+        weights = parse_into_expr(sample_weights).cast(pl.Float64).fill_null(_EPSILON**2)
+        sqrt_w = register_plugin_function(
+            plugin_path=Path(__file__).parent,
+            function_name="weight_scales",
+            args=[weights],
+            is_elementwise=True,
+        )
         target *= sqrt_w
-        features = [(expr * sqrt_w) for expr in features]
-    return target, features, sqrt_w
+    return target, features, sqrt_w, added_intercept
 
 
 def _register_least_squares_plugin(
     target: ExprOrStr,
     *features: ExprOrStr,
-    mode: OutputMode,
+    mode: Union[OutputMode, RollingOutputMode],
     function_name: str,
     ols_kwargs: Kwargs,
     returns_scalar_coefficients: bool = False,
@@ -207,15 +253,24 @@ def _register_least_squares_plugin(
 ):
     # pre-process features and targets prior to fitting
     target = parse_into_expr(target)
-    target_fit, features_fit, sqrt_w = _pre_process_data(target, *features, **kwargs)
+    target_fit, features_fit, sqrt_w, added = _pre_process_data(target, *features, **kwargs)
+    plugin_kwargs = _plugin_kwargs(ols_kwargs, added)
 
     # register either coefficient or prediction plugin functions
     if mode in {"coefficients", "statistics"}:
+        if sqrt_w is not None:
+            features_fit = [expr * sqrt_w for expr in features_fit]
+        args = [target_fit, *features_fit]
+        if mode == "statistics" and sqrt_w is not None:
+            # r2 needs sqrt(sample weights) to compute the weighted total sum of squares;
+            # broadcast it to the length of the target (sample weights may be a scalar)
+            args.append(target.fill_null(0.0).mul(0.0).add(sqrt_w))
+            plugin_kwargs["has_sample_weights"] = True
         return register_plugin_function(
             plugin_path=Path(__file__).parent,
             function_name=f"{function_name}_{mode}",
-            args=[target_fit, *features_fit],
-            kwargs=ols_kwargs.to_dict(),
+            args=args,
+            kwargs=plugin_kwargs,
             is_elementwise=False,
             changes_length=returns_scalar_coefficients,
             returns_scalar=returns_scalar_coefficients,
@@ -223,16 +278,19 @@ def _register_least_squares_plugin(
             pass_name_to_apply=True,
         ).alias(mode)
     else:
+        # Keep original features for prediction, including rows with zero weight.
+        args = [target_fit, *features_fit]
+        if sqrt_w is not None:
+            args.append(sqrt_w)
+            plugin_kwargs["has_sample_weights"] = True
         predictions = register_plugin_function(
             plugin_path=Path(__file__).parent,
             function_name=function_name,
-            args=[target_fit, *features_fit],
-            kwargs=ols_kwargs.to_dict(),
+            args=args,
+            kwargs=plugin_kwargs,
             is_elementwise=False,
             input_wildcard_expansion=True,
         )
-        if sqrt_w is not None:
-            predictions *= 1.0 / sqrt_w  # undo the scaling implicit in WLS weighting
         if mode == "predictions":
             return predictions
         else:
@@ -306,14 +364,15 @@ def compute_multi_target_least_squares(
     )
     msg = "Consider running multiple independent regressions on a multi-expression target!"
     assert multi_target_conditions, (
-        "Multi-target regression is only supported " "for unconstrained OLS & Ridge problems." + msg
+        "Multi-target regression is only supported for unconstrained OLS & Ridge problems." + msg
     )
-    assert ols_kwargs.solve_method in {"svd", None}, (
-        "only solve_method='svd' is supported for " "multi-target regressions"
-    )
-    if mode == "coefficients":
+    assert ols_kwargs.solve_method in {
+        "svd",
+        None,
+    }, "only solve_method='svd' is supported for multi-target regressions"
+    if mode not in {"predictions", "residuals"}:
         raise NotImplementedError(
-            "Only mode={'predictions', 'residuals'} " "is currently supported. " + msg
+            "Only mode={'predictions', 'residuals'} is currently supported. " + msg
         )
 
     return _register_least_squares_plugin(
@@ -373,7 +432,7 @@ def compute_rolling_least_squares(
     *features: ExprOrStr,
     sample_weights: Optional[ExprOrStr] = None,
     add_intercept: bool = False,
-    mode: OutputMode = "predictions",
+    mode: RollingOutputMode = "predictions",
     rolling_kwargs: Optional[RollingKwargs] = None,
 ) -> pl.Expr:
     """Performs least squares regression in a rolling window fashion.
@@ -383,16 +442,47 @@ def compute_rolling_least_squares(
         *features: Variable number of feature expressions.
         sample_weights: Optional expression representing sample weights.
         add_intercept: Whether to add an intercept column.
-        mode: Mode of operation ("predictions", "residuals", "coefficients").
+        mode: Mode of operation ("predictions", "residuals", "coefficients",
+              "window_residuals").
         rolling_kwargs: Additional keyword arguments for the rolling least squares model.
                         See RollingKwargs.
 
     Returns:
         Resulting expression based on the chosen mode.
     """
-    valid_output_modes = _VALID_OUTPUT_MODES - {"statistics"}
+    valid_output_modes = _VALID_ROLLING_OUTPUT_MODES
     assert mode in valid_output_modes, f"'mode' must be one of {valid_output_modes}"
     rolling_kwargs: RollingKwargs = rolling_kwargs or RollingKwargs()
+
+    if mode == "window_residuals":
+        if sample_weights is not None:
+            raise NotImplementedError(
+                "mode='window_residuals' currently supports only sample_weights=None."
+            )
+        if rolling_kwargs.null_policy not in {"ignore", "drop_window"}:
+            raise NotImplementedError(
+                "mode='window_residuals' currently supports only null_policy='ignore' "
+                "or null_policy='drop_window'."
+            )
+        if rolling_kwargs.min_periods != rolling_kwargs.window_size:
+            raise NotImplementedError(
+                "mode='window_residuals' currently requires min_periods to equal window_size."
+            )
+        target_fit, features_fit, _, added = _pre_process_data(
+            target,
+            *features,
+            sample_weights=None,
+            add_intercept=add_intercept,
+        )
+        return register_plugin_function(
+            plugin_path=Path(__file__).parent,
+            function_name="rolling_least_squares_window_residuals",
+            args=[target_fit, *features_fit],
+            kwargs=_plugin_kwargs(rolling_kwargs, added),
+            is_elementwise=False,
+            input_wildcard_expansion=True,
+        )
+
     # register either coefficient or prediction plugin functions
     expr = _register_least_squares_plugin(
         target,
@@ -432,10 +522,14 @@ def compute_least_squares_from_formula(
         formula, include_dependent_variable=True
     )
     # resolve additional kwargs and relevant ols compute function
-    if kwargs.get("half_life"):
+    if (
+        "half_life" in kwargs
+        or "initial_state_mean" in kwargs
+        or "initial_state_covariance" in kwargs
+    ):
         rls_kwargs: RLSKwargs = RLSKwargs(**kwargs)
         func = partial(compute_recursive_least_squares, rls_kwargs=rls_kwargs)
-    elif kwargs.get("window_size"):
+    elif "window_size" in kwargs:
         rolling_kwargs: RollingKwargs = RollingKwargs(**kwargs)
         func = partial(compute_rolling_least_squares, rolling_kwargs=rolling_kwargs)
     else:
@@ -476,10 +570,10 @@ def predict(
     features: List[pl.Expr] = [parse_into_expr(f) for f in features]
 
     if add_intercept:
-        if any(f.meta.output_name == "const" for f in features):
+        if any(f.meta.output_name(raise_if_undetermined=False) == "const" for f in features):
             logger.warning("feature named 'const' already detected, assuming it is the intercept")
         else:
-            features += (pl.lit(1.0).alias("const"),)
+            features += (pl.repeat(1.0, pl.len()).alias("const"),)
     return register_plugin_function(
         plugin_path=Path(__file__).parent,
         function_name="predict",

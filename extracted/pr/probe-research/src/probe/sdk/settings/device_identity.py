@@ -33,6 +33,7 @@ import time
 from pathlib import Path
 
 from ...foundation.durable import homedir
+from .settings import get_default_config_path
 
 #: 128 bits: collision-proof, log-readable. Must satisfy the server's
 #: `^[A-Za-z0-9_-]{16,128}$` and the same CHECK in both databases.
@@ -74,17 +75,46 @@ def device_file() -> Path:
 
     `PROBE_DEVICE_ID_PATH` wins outright; else an overridden `PROBE_CONFIG_PATH` pulls
     the device file alongside it, so an isolated test/dev config does not share the real
-    machine's identity (the divergence `config_path()` documents).
+    machine's identity (the divergence `config_path()` documents). The DEFAULT config, named
+    by the variable or not, is one machine with one file (`_get_default_config_device_file`):
+    a rule that differed by the variable split it in two.
     """
     override = os.environ.get("PROBE_DEVICE_ID_PATH")
     if override:
         return Path(override)
     config_override = os.environ.get("PROBE_CONFIG_PATH")
-    if config_override:
-        return Path(config_override).parent / FILENAME
+    if not config_override:
+        return _get_default_config_device_file(get_default_config_path().parent / FILENAME)
+    if _is_same_path(Path(config_override).expanduser(), get_default_config_path()):
+        # Beside the override as spelled: where its runs kept the id before (a symlink
+        # to the default config kept it in the link's folder, not the target's).
+        return _get_default_config_device_file(Path(config_override).expanduser().parent / FILENAME)
+    return Path(config_override).parent / FILENAME
+
+
+def _get_state_device_file() -> Path:
     xdg = os.environ.get("XDG_STATE_HOME")
     base = Path(xdg) if xdg else homedir.home() / ".local" / "state"
     return base / "probe" / FILENAME
+
+
+def _is_same_path(left: Path, right: Path) -> bool:
+    try:
+        return os.path.realpath(left) == os.path.realpath(right)
+    except (OSError, ValueError):
+        return False
+
+
+def _get_default_config_device_file(beside_config: Path) -> Path:
+    """The default config's device file, with or without `PROBE_CONFIG_PATH` naming it: the
+    state-dir file if it exists, else the one beside the config if it exists (a machine that ran
+    with the variable keeps the id its keys were paired under, and a later run without it adopts
+    that id instead of minting a second), else the state-dir file. A split made the server refuse
+    the machine's own capture off (capture-revoke-device-check D6)."""
+    state = _get_state_device_file()
+    if not state.exists() and beside_config.exists():
+        return beside_config
+    return state
 
 
 def _home_fingerprint() -> str:

@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Annotated, assert_never
 from uuid import NAMESPACE_URL, uuid5
 
@@ -76,6 +77,7 @@ from ..observability import (
     ObservabilitySink,
     guarded_sink,
 )
+from ..tools.sandbox import OUTSIDE_DEFAULT_SCOPE_FILE_TOOL_PATH_ARGUMENTS
 from .events.publisher import SessionEventPublisher
 from .events.state import SessionEventBatch
 
@@ -113,6 +115,9 @@ _ABANDONED_OUTCOME = FailedCallbackOutcome(
 _CANCELLED_OUTCOME = CancelledCallbackOutcome()
 # The applied approval answers, in the shape a client sends them.
 _ALLOWED_ONCE_OUTCOME = AnsweredCallbackOutcome(output={"decision": "allow", "scope": "once"})
+_ALLOWED_ONCE_OUTSIDE_SCOPE_OUTCOME = AnsweredCallbackOutcome(
+    output={"decision": "allow", "scope": "once", "allowOutsideDefaultScope": True}
+)
 _ALLOWED_FOR_SESSION_OUTCOME = AnsweredCallbackOutcome(
     output={"decision": "allow", "scope": "session"}
 )
@@ -132,7 +137,11 @@ def closed_without_answer(outcome: CallbackOutcome | None) -> bool:
     )
 
 
-def _answer_outcome(result: CapabilityCallbackResult) -> CallbackOutcome:
+def _answer_outcome(
+    result: CapabilityCallbackResult,
+    *,
+    allow_outside_default_scope: bool = False,
+) -> CallbackOutcome:
     """Read the outcome off an answer that arrived.
 
     A client declining answers the callback, it does not fail it, so the refusal comes
@@ -151,6 +160,8 @@ def _answer_outcome(result: CapabilityCallbackResult) -> CallbackOutcome:
             )
         )
     match answer:
+        case ApprovalDecision.ALLOW_ONCE if allow_outside_default_scope:
+            return _ALLOWED_ONCE_OUTSIDE_SCOPE_OUTCOME
         case ApprovalDecision.ALLOW_ONCE | PreToolCallHookContinue():
             return _ALLOWED_ONCE_OUTCOME
         case ApprovalDecision.ALLOW_SESSION:
@@ -161,6 +172,17 @@ def _answer_outcome(result: CapabilityCallbackResult) -> CallbackOutcome:
             return _DENIED_OUTCOME
         case _:
             return AnsweredCallbackOutcome()
+
+
+@dataclass(frozen=True, slots=True)
+class ApprovalFileTarget:
+    """Host-resolved file target attached to a local approval callback."""
+
+    resolved_path: str
+    outside_default_scope: bool
+
+
+type ApprovalTargetResolver = Callable[[str, ApprovalCallbackInvocation], ApprovalFileTarget | None]
 
 
 def callback_kind(invocation: CallbackInvocation) -> CallbackKind:
@@ -216,6 +238,8 @@ class SessionEventCapabilityCallbackPort(CapabilityCallbackPort):
         event_publisher: SessionEventPublisher,
         time_unix_ms: Callable[[], int],
         public_callback_id: PublicCallbackIdMapper | None = None,
+        resolve_approval_target: ApprovalTargetResolver | None = None,
+        is_outside_default_scope_approval: Callable[[str], bool] | None = None,
         sink: ObservabilitySink | None = None,
     ) -> None:
         self._delegate = delegate
@@ -227,6 +251,8 @@ class SessionEventCapabilityCallbackPort(CapabilityCallbackPort):
         # function of the Runtime id: the opening and the resolution are published from
         # different call sites. Defaults to identity, for a Host answering in process.
         self._public_callback_id = public_callback_id or (lambda callback_id: callback_id)
+        self._resolve_approval_target = resolve_approval_target
+        self._is_outside_default_scope_approval = is_outside_default_scope_approval
         self._opened_callback_ids: set[str] = set()
         self._resolved_callback_ids: set[str] = set()
         self._callback_turns: dict[str, str] = {}
@@ -270,13 +296,21 @@ class SessionEventCapabilityCallbackPort(CapabilityCallbackPort):
         opened = await self._delegate.open(request, timeout_ms=timeout_ms)
         self._callback_turns[opened.callback_id] = opened.invocation.turn_id
         if opened.callback_id not in self._opened_callback_ids:
+            public_id = self._public_callback_id(opened.callback_id)
+            approval_target = (
+                self._resolve_approval_target(public_id, opened.invocation)
+                if self._resolve_approval_target is not None
+                and isinstance(opened.invocation, ApprovalCallbackInvocation)
+                else None
+            )
             await self._publish(
                 f"{opened.callback_id}:opened",
                 CallbackOpenedEvent(
                     callback=build_session_callback(
                         opened,
-                        callback_id=self._public_callback_id(opened.callback_id),
+                        callback_id=public_id,
                         tool=tool,
+                        approval_target=approval_target,
                     )
                 ),
             )
@@ -306,7 +340,18 @@ class SessionEventCapabilityCallbackPort(CapabilityCallbackPort):
         except CapabilityCallbackClosedError:
             await self._close(callback_id, outcome=_ABANDONED_OUTCOME, turn_id=turn_id)
             raise
-        await self._publish_resolved(callback_id, outcome=_answer_outcome(result), turn_id=turn_id)
+        allow_outside_default_scope = (
+            self._is_outside_default_scope_approval(self._public_callback_id(callback_id))
+            if self._is_outside_default_scope_approval is not None
+            else False
+        )
+        await self._publish_resolved(
+            callback_id,
+            outcome=_answer_outcome(
+                result, allow_outside_default_scope=allow_outside_default_scope
+            ),
+            turn_id=turn_id,
+        )
         return result
 
     async def _wait_reported(
@@ -411,6 +456,7 @@ def build_session_callback(
     *,
     callback_id: str | None = None,
     tool: CallbackTool | None = None,
+    approval_target: ApprovalFileTarget | None = None,
 ) -> SessionCallback:
     """Map a portable capability invocation to the public callback family.
 
@@ -443,6 +489,10 @@ def build_session_callback(
             tool_annotations=tool.annotations,
             tool_definition=tool.definition,
             tool_source=tool.source,
+            resolved_path=(approval_target.resolved_path if approval_target is not None else None),
+            outside_default_scope=(
+                approval_target.outside_default_scope if approval_target is not None else None
+            ),
         )
     if isinstance(invocation, SignInCallbackInvocation):
         return AuthCallback(
@@ -506,21 +556,32 @@ def _approval_tool(tool: CallbackTool | None, callback_id: str) -> CallbackTool:
 def build_capability_callback_result(
     request: CapabilityCallbackRequest,
     result: CallbackResult,
+    *,
+    allow_outside_default_scope_supported: bool = False,
 ) -> CapabilityCallbackResult:
     """Map one Session Protocol callback answer to a Runtime capability result.
 
     Raises:
         ValueError: The answer does not fit the callback: a hook's approval allowed for the
-            session, or a sign-in answer that leaves out a source the sign-in asks for.
-            The host refuses the answer and the callback stays open.
+            session, an unsupported outside-default-scope opt-in, or a sign-in answer that
+            leaves out a source the sign-in asks for. The host refuses the answer and the
+            callback stays open.
     """
 
     invocation = request.invocation
     if isinstance(invocation, ApprovalCallbackInvocation):
-        capability_result = _read_approval_answer(result)
+        capability_result = _read_approval_answer(
+            result,
+            invocation=invocation,
+            allow_outside_default_scope_supported=allow_outside_default_scope_supported,
+        )
     elif isinstance(invocation, PreToolCallHookInvocation) and result.error is None:
         # A hook approval answer with an error fails its call below.
-        decision = _read_approval_answer(result, hook=True)
+        decision = _read_approval_answer(
+            result,
+            hook=True,
+            allow_outside_default_scope_supported=allow_outside_default_scope_supported,
+        )
         if decision is ApprovalDecision.ALLOW_ONCE:
             capability_result = PreToolCallHookContinue(
                 effective_arguments=dict(invocation.tool_call.call.arguments)
@@ -668,7 +729,11 @@ _UNREADABLE_HOOK_APPROVAL_ANSWER = (
 
 
 def _read_approval_answer(
-    result: CallbackResult, *, hook: bool = False
+    result: CallbackResult,
+    *,
+    hook: bool = False,
+    invocation: ApprovalCallbackInvocation | None = None,
+    allow_outside_default_scope_supported: bool = False,
 ) -> ApprovalDecision | ApprovalDenial:
     """Read an answer to an approval; raise ``ValueError`` for an answer the approval refuses.
 
@@ -698,12 +763,48 @@ def _read_approval_answer(
         if answer.reason is not None:
             return ApprovalDenial(reason=answer.reason)
         return ApprovalDecision.DENY
+    if answer.allow_outside_default_scope:
+        if hook:
+            raise ValueError(
+                "Hook approvals cannot allow calls outside default scope; "
+                "allow this call within the default scope or deny it"
+            )
+        if not allow_outside_default_scope_supported:
+            raise ValueError("This host does not support allowing calls outside default scope")
+        if answer.scope != "once":
+            raise ValueError("Allowing a call outside default scope requires scope 'once'")
+        if (
+            invocation is None
+            or invocation.tool_id not in OUTSIDE_DEFAULT_SCOPE_FILE_TOOL_PATH_ARGUMENTS
+        ):
+            raise ValueError(
+                "Allowing a call outside default scope is only supported for local file tools"
+            )
+        if invocation.tool_id == "file_system.edit":
+            file_path = invocation.input.get("file_path")
+            if isinstance(file_path, str) and file_path != file_path.strip():
+                raise ValueError(
+                    "Allowing edit outside default scope is refused when file_path has leading "
+                    "or trailing whitespace because edit normalizes the path; allow within the "
+                    "default scope or deny it"
+                )
     if hook and answer.scope == "session":
         # A session scope on a hook approval would silently mean once.
         raise ValueError("Hook approvals cannot be allowed for the session; allow this call once")
     if answer.scope == "session":
         return ApprovalDecision.ALLOW_SESSION
     return ApprovalDecision.ALLOW_ONCE
+
+
+def approval_requests_outside_default_scope(result: CallbackResult) -> bool:
+    """Whether a validated approval answer opts in to one outside-default-scope file call."""
+    if result.error is not None:
+        return False
+    try:
+        answer = _APPROVAL_ANSWER.validate_python(result.output)
+    except ValidationError:
+        return False
+    return isinstance(answer, AllowApproval) and answer.allow_outside_default_scope
 
 
 def _hook_tool_call_name(call: core_protocol.HookToolCall) -> str | None:
@@ -715,8 +816,11 @@ def _hook_tool_call_name(call: core_protocol.HookToolCall) -> str | None:
 
 
 __all__ = [
+    "ApprovalFileTarget",
+    "ApprovalTargetResolver",
     "CALLBACK_BATCH_MARKER",
     "SessionEventCapabilityCallbackPort",
+    "approval_requests_outside_default_scope",
     "build_capability_callback_result",
     "build_session_callback",
     "callback_kind",

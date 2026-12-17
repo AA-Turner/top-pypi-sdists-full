@@ -9,7 +9,6 @@ from time import perf_counter
 import grpc
 from dbt.contracts.graph.nodes import (
     GenericTestNode,
-    ModelNode,
     SeedNode,
     SingularTestNode,
     SnapshotNode,
@@ -143,11 +142,7 @@ class StateRequestSubmitter:
             view_traversal_duration_ms: t.Optional[int] = None
             if resolved_execution_type != shared_models.ModelExecutionType.VIEW:
                 view_traversal_start = perf_counter()
-                terminal_fqns = (
-                    set(self._freshness.resolve_dbt_source_freshness_overrides(node))
-                    if isinstance(node, ModelNode)
-                    else set()
-                )
+                terminal_fqns = set(self._freshness.source_freshness_overrides)
                 # a freshness override (loaded_at_field / loaded_at_query) determines this relation's
                 # last_modified, so record it as a dependency but don't expand it into its underlying tables
                 traversal_result = self._adapter_ext.traverse_view_definitions(

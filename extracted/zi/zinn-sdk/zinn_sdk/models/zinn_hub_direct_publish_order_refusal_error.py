@@ -7,6 +7,9 @@ from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
 from ..models.zinn_hub_direct_publish_order_refusal_error_code import ZinnHubDirectPublishOrderRefusalErrorCode
+from ..models.zinn_hub_direct_publish_order_refusal_error_refused_niches_item import (
+    ZinnHubDirectPublishOrderRefusalErrorRefusedNichesItem,
+)
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
@@ -22,11 +25,14 @@ class ZinnHubDirectPublishOrderRefusalError:
     Attributes:
         code (ZinnHubDirectPublishOrderRefusalErrorCode):
         message (str):
+        refused_niches (list[ZinnHubDirectPublishOrderRefusalErrorRefusedNichesItem] | Unset): With `niche_refused`: the
+            order's niches the vendor refuses.
         price (ZinnHubDirectPublishOrderRefusalErrorPrice | Unset):
     """
 
     code: ZinnHubDirectPublishOrderRefusalErrorCode
     message: str
+    refused_niches: list[ZinnHubDirectPublishOrderRefusalErrorRefusedNichesItem] | Unset = UNSET
     price: ZinnHubDirectPublishOrderRefusalErrorPrice | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -34,6 +40,13 @@ class ZinnHubDirectPublishOrderRefusalError:
         code = self.code.value
 
         message = self.message
+
+        refused_niches: list[str] | Unset = UNSET
+        if not isinstance(self.refused_niches, Unset):
+            refused_niches = []
+            for refused_niches_item_data in self.refused_niches:
+                refused_niches_item = refused_niches_item_data.value
+                refused_niches.append(refused_niches_item)
 
         price: dict[str, Any] | Unset = UNSET
         if not isinstance(self.price, Unset):
@@ -47,6 +60,8 @@ class ZinnHubDirectPublishOrderRefusalError:
                 "message": message,
             }
         )
+        if refused_niches is not UNSET:
+            field_dict["refused_niches"] = refused_niches
         if price is not UNSET:
             field_dict["price"] = price
 
@@ -63,6 +78,15 @@ class ZinnHubDirectPublishOrderRefusalError:
 
         message = d.pop("message")
 
+        _refused_niches = d.pop("refused_niches", UNSET)
+        refused_niches: list[ZinnHubDirectPublishOrderRefusalErrorRefusedNichesItem] | Unset = UNSET
+        if _refused_niches is not UNSET:
+            refused_niches = []
+            for refused_niches_item_data in _refused_niches:
+                refused_niches_item = ZinnHubDirectPublishOrderRefusalErrorRefusedNichesItem(refused_niches_item_data)
+
+                refused_niches.append(refused_niches_item)
+
         _price = d.pop("price", UNSET)
         price: ZinnHubDirectPublishOrderRefusalErrorPrice | Unset
         if isinstance(_price, Unset):
@@ -73,6 +97,7 @@ class ZinnHubDirectPublishOrderRefusalError:
         zinn_hub_direct_publish_order_refusal_error = cls(
             code=code,
             message=message,
+            refused_niches=refused_niches,
             price=price,
         )
 

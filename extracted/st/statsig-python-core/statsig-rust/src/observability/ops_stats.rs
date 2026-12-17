@@ -144,31 +144,39 @@ impl OpsStatsForInstance {
         ));
     }
 
-    pub fn add_marker(&self, marker: Marker, context: Option<ContextType>) {
+    pub fn add_marker(&self, marker: Marker, context: ContextType) {
         self.log(OpsStatsEvent::Diagnostics(DiagnosticsEvent {
             marker: Some(marker),
             context,
             key: None,
             should_enqueue: false,
+            api_call_markers_sent: None,
         }));
     }
 
-    pub fn set_diagnostics_context(&self, context: ContextType) {
-        self.log(OpsStatsEvent::Diagnostics(DiagnosticsEvent {
-            marker: None,
-            context: Some(context),
-            key: None,
-            should_enqueue: false,
-        }));
-    }
-
-    pub fn enqueue_diagnostics_event(&self, key: Option<KeyType>, context: Option<ContextType>) {
+    pub fn enqueue_diagnostics_event(&self, key: Option<KeyType>, context: ContextType) {
         self.log(OpsStatsEvent::Diagnostics(DiagnosticsEvent {
             marker: None,
             context,
             key,
             should_enqueue: true,
+            api_call_markers_sent: None,
         }));
+    }
+
+    /// Asks diagnostics to send the open api_call window once every marker
+    /// queued before this request has been added. The returned Notify fires
+    /// when that is done.
+    pub fn request_api_call_markers_send(&self) -> Arc<Notify> {
+        let sent = Arc::new(Notify::new());
+        self.log(OpsStatsEvent::Diagnostics(DiagnosticsEvent {
+            marker: None,
+            context: ContextType::ApiCall,
+            key: None,
+            should_enqueue: false,
+            api_call_markers_sent: Some(sent.clone()),
+        }));
+        sent
     }
 
     pub fn enqueue_console_capture_event(

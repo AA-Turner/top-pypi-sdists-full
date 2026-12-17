@@ -1025,7 +1025,7 @@ class WorkflowSessionHost:
             agent_config.compaction_completion,
             self._catalogue_snapshot,
         )
-        replaced = await runtime._refresh_from_host(
+        refresh = await runtime._refresh_from_host(
             build_capability_configuration_from_agent_config(agent_config),
             base_config=build_harness_config_from_agent_config(
                 agent_config,
@@ -1055,7 +1055,7 @@ class WorkflowSessionHost:
             compaction_route=compaction_route,
             start_new_actions=start_new_actions,
         )
-        await runtime._stop_stdio_mcp_sources(replaced)
+        await runtime._stop_stdio_mcp_sources(refresh.replaced_stdio_sources)
 
     def _take_completion_warnings(self) -> tuple[CompletionWarning, ...]:
         """Take the warnings emitted since the last call; the Session shows them as notices."""

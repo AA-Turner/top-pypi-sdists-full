@@ -4,12 +4,16 @@ import os
 from functools import cached_property
 from io import BytesIO
 
+from contrast.agent import scope
 from contrast.agent.assess.policy.source_policy import (
     build_source_node,
     cs__apply_source,
 )
 from contrast.utils.decorators import fail_quietly
+from contrast_vendor import structlog as logging
 from contrast_vendor.webob.headers import ResponseHeaders
+
+logger = logging.getLogger("contrast")
 
 # Only enable strict ASGI sanity checks during tests.
 # Any non-empty value will be treated as enabled.
@@ -24,7 +28,7 @@ SCOPE_SOURCES = {
     "query_string": "QUERYSTRING",
     "root_path": "OTHER",
     "server": "OTHER",
-    # NOTE: We may choose to stop tracking "client" in the future. It's unlkely that
+    # NOTE: We may choose to stop tracking "client" in the future. It's unlikely that
     # users can control this value in a way that would enable an attack.
     "client": "URI",
     "headers": "HEADER",
@@ -110,27 +114,39 @@ class ASGIResponse:
     """
     A Response class for ASGI applications. This class handles everything related to the
     `send` coroutine, which is how ASGI applications send response data.
+
+    The response body is never buffered. If a `ResponseAnalyzer` factory is provided,
+    an analyzer is created when the response starts and each body chunk is analyzed as
+    it is sent.
     """
 
     HTTP_RESPONSE_START = "http.response.start"
     HTTP_RESPONSE_BODY = "http.response.body"
 
-    def __init__(self, original_send):
+    def __init__(self, original_send, analyzer_factory=None):
+        """
+        :param original_send: the server's `send` coroutine
+        :param analyzer_factory: optional callable taking (status_code, headers) and
+            returning a ResponseAnalyzer (or None)
+        """
         self._original_send = original_send
+        self._analyzer_factory = analyzer_factory
         self._response_started = False
         self._more_body = True
         self._status_code = None
         self._asgi_headers = []
-        self._body_parts = []
+        self.analyzer = None
+        # Number of response body bytes sent so far
+        self.body_size = 0
 
     async def contrast__send(self, event):
         """
         This is a heavily simplified version of the `send` implementation from Uvicorn.
 
         `send` is the function that the application uses to send data back to the client
-        - by replacing it, we can analyze and control the response. Instead of actually
-        sending data anywhere, this method simply stores the response content on our
-        ASGIResponse object.
+        - by replacing it, we can observe the response. Every event is forwarded to the
+        original `send` unchanged. We record the status code and headers, and analyze
+        body chunks after they have been forwarded.
         """
         event_type = event["type"]
         if not self._response_started and self._more_body:
@@ -146,6 +162,8 @@ class ASGIResponse:
             self._response_started = True
             self._status_code = event["status"]
             self._asgi_headers = event.get("headers", [])
+            await self._original_send(event)
+            self._start_analysis()
         elif self._more_body:
             if event_type != self.HTTP_RESPONSE_BODY:
                 if CONTRAST_TESTING:
@@ -155,21 +173,41 @@ class ASGIResponse:
                     )
                 await self._original_send(event)
                 return
-            self._body_parts.append(event.get("body", b""))
             self._more_body = event.get("more_body", False)
+            await self._original_send(event)
+            chunk = event.get("body", b"")
+            self.body_size += len(chunk)
+            self._analyze_chunk(chunk)
         else:
             if CONTRAST_TESTING:
                 raise RuntimeError(
                     f"Unexpected ASGI event '{event_type}' after response already completed"
                 )
             await self._original_send(event)
-            return
-        await self._original_send(event)
 
-    @cached_property
-    def body(self):
-        self._check_no_more_response_body()
-        return b"".join(self._body_parts)
+    @fail_quietly("Failed to start ASGI response analysis")
+    def _start_analysis(self):
+        if self._analyzer_factory is None:
+            return
+        with scope.contrast_scope():
+            self.analyzer = self._analyzer_factory(
+                self._status_code, self._build_headers()
+            )
+
+    def _analyze_chunk(self, chunk):
+        if self.analyzer is None or not chunk:
+            return
+        try:
+            with scope.contrast_scope():
+                self.analyzer.feed(chunk)
+        except Exception:
+            if CONTRAST_TESTING:
+                raise
+            logger.debug(
+                "WARNING: Failed to analyze ASGI response body chunk", exc_info=True
+            )
+            # Analysis results would be incomplete, so stop analyzing this response.
+            self.analyzer = None
 
     @cached_property
     def headers(self):
@@ -178,6 +216,9 @@ class ASGIResponse:
         not bytes
         """
         self._check_no_more_response_body()
+        return self._build_headers()
+
+    def _build_headers(self):
         return ResponseHeaders(
             [(key.decode(), value.decode()) for key, value in self._asgi_headers]
         )

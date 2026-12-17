@@ -11,6 +11,7 @@ class TranscriptionMode(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     TRANSCRIPTION_MODE_UNSPECIFIED: _ClassVar[TranscriptionMode]
     TRANSCRIPTION_MODE_WRITTEN: _ClassVar[TranscriptionMode]
     TRANSCRIPTION_MODE_VERBATIM: _ClassVar[TranscriptionMode]
+    TRANSCRIPTION_MODE_TAGGED: _ClassVar[TranscriptionMode]
 
 class LanguageSource(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     __slots__ = ()
@@ -26,6 +27,7 @@ class StreamingOutputContract(int, metaclass=_enum_type_wrapper.EnumTypeWrapper)
 TRANSCRIPTION_MODE_UNSPECIFIED: TranscriptionMode
 TRANSCRIPTION_MODE_WRITTEN: TranscriptionMode
 TRANSCRIPTION_MODE_VERBATIM: TranscriptionMode
+TRANSCRIPTION_MODE_TAGGED: TranscriptionMode
 LANGUAGE_SOURCE_UNSPECIFIED: LanguageSource
 LANGUAGE_SOURCE_SELECTED: LanguageSource
 LANGUAGE_SOURCE_DETECTED: LanguageSource

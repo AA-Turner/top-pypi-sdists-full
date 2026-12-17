@@ -31,7 +31,6 @@ from .databases import (
 from .frameworks import (
     bottle_patches,
     django_patches,
-    falcon_patches,
     flask_and_quart_patches,
     pyramid_patch,
     starlette_patches,
@@ -69,7 +68,6 @@ ASSESS_PATCH_MODULES = (
     django_patches,
     bottle_patches,
     flask_and_quart_patches,
-    falcon_patches,
     sys_patch,
     cgi_patch,
     starlette_patches,
@@ -103,22 +101,6 @@ MIDDLEWARE_PATCH_MODULES = (
         app_interface=AppInterfaceType.ASGI,
     ),
     aiohttp,
-    CommonMiddlewarePatch(
-        "falcon",
-        application_class_name="App",
-        framework_name="falcon",
-        app_interface=AppInterfaceType.AUTO_DETECT,
-    ),
-    # NOTE: falcon.asgi.App is a subclass of falcon.App. Because of this, registering
-    # this patch can cause multiple middleware initializations - for this case, it
-    # doesn't cause any issues. We still need this patch, since the two classes do not
-    # share any code for `__call__` (only for `__init__`)
-    CommonMiddlewarePatch(
-        "falcon.asgi",
-        application_class_name="App",
-        framework_name="falcon",
-        app_interface=AppInterfaceType.ASGI,
-    ),
     CommonMiddlewarePatch("quart", app_interface=AppInterfaceType.ASGI),
     strands,
 )

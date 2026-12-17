@@ -43,6 +43,7 @@ from . import errors
 # metric batches to disk; it should not import the network stack to do that. Naming
 # one of these attributes resolves it through .sdk (itself lazy) on first access.
 _LAZY = {
+    "Audio",
     "Authorship",
     "ChartView",
     "DeliveryIncomplete",
@@ -53,6 +54,7 @@ _LAZY = {
     "Edit",
     "CommandKind",
     "FROM_ENV",
+    "Image",
     "KeyMetricsView",
     "PaneView",
     "ParallelView",
@@ -120,6 +122,7 @@ if TYPE_CHECKING:  # eager names for type checkers / IDEs; never executed at run
     from . import expr
     from .sdk import events
     from .sdk import (
+        Audio,
         Authorship,
         ChartView,
         DeliveryIncomplete,
@@ -130,6 +133,7 @@ if TYPE_CHECKING:  # eager names for type checkers / IDEs; never executed at run
         Edit,
         CommandKind,
         FROM_ENV,
+        Image,
         KeyMetricsView,
         PaneView,
         ParallelView,
@@ -161,6 +165,7 @@ if TYPE_CHECKING:  # eager names for type checkers / IDEs; never executed at run
     )
 
 __all__ = [
+    "Audio",
     "Authorship",
     "ChartView",
     "DeliveryIncomplete",
@@ -171,6 +176,7 @@ __all__ = [
     "Edit",
     "CommandKind",
     "FROM_ENV",
+    "Image",
     "KeyMetricsView",
     "PaneView",
     "ParallelView",

@@ -10,8 +10,6 @@ from abc import (
 from chalk._gen.chalk.server.v1.environment_secrets_pb2 import (
     DeleteSecretRequest,
     DeleteSecretResponse,
-    GetAllSecretValuesRequest,
-    GetAllSecretValuesResponse,
     GetSecretValueRequest,
     GetSecretValueResponse,
     ListSecretsRequest,
@@ -36,10 +34,6 @@ class EnvironmentSecretsServiceStub:
         GetSecretValueRequest,
         GetSecretValueResponse,
     ]
-    GetAllSecretValues: UnaryUnaryMultiCallable[
-        GetAllSecretValuesRequest,
-        GetAllSecretValuesResponse,
-    ]
     UpsertSecret: UnaryUnaryMultiCallable[
         UpsertSecretRequest,
         UpsertSecretResponse,
@@ -62,12 +56,6 @@ class EnvironmentSecretsServiceServicer(metaclass=ABCMeta):
         request: GetSecretValueRequest,
         context: ServicerContext,
     ) -> GetSecretValueResponse: ...
-    @abstractmethod
-    def GetAllSecretValues(
-        self,
-        request: GetAllSecretValuesRequest,
-        context: ServicerContext,
-    ) -> GetAllSecretValuesResponse: ...
     @abstractmethod
     def UpsertSecret(
         self,

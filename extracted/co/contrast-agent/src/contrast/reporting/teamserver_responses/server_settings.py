@@ -77,6 +77,8 @@ class ServerSettings:
                 "security_logger.syslog.severity_suspicious"
             ),
             "observe.enable": self.server_settings_json.get("observe.enable"),
+            # TeamServer controls profile mode with the `telemetry` option
+            "profile.enable": self.server_settings_json.get("telemetry.enable"),
             "protect.enable": self.server_settings_json.get("protect.enable"),
             "shield.enable": self.server_settings_json.get("shield.enable"),
         }

@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use crate::core::capabilities::HookBindingIndex;
@@ -144,6 +145,7 @@ impl HarnessState {
             self.context.message_count(),
             self.config().settings.tools.permissions.as_ref(),
             self.program_limit(active),
+            &active.connector_guidance_shown,
         ))
     }
 
@@ -691,6 +693,12 @@ pub(crate) struct ActiveTurn {
     pub input_reduced: bool,
     /// Failing calls of this turn's programs that the identical-failure count still reads.
     pub program_calls: Vec<ProgramCalls>,
+    /// The connectors whose guidance a tool search of this turn printed; later searches of the
+    /// turn leave it out. At most one entry per connector, saved in the checkpoint, and cleared
+    /// when a compaction rebuilds the history. Entries are connector names, so when a capability
+    /// refresh changes a printed connector's guidance during the turn, the model keeps the earlier
+    /// text until the turn ends.
+    pub connector_guidance_shown: BTreeSet<String>,
 }
 
 /// What the Runtime is currently waiting on for the active turn.

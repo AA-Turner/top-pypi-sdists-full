@@ -6,6 +6,7 @@ import os
 import secrets
 import socket
 import subprocess
+import sys
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -436,7 +437,11 @@ class ProcessClient:
             "from mistralai.vibe.harness.sandbox_helpers.processes import server\n"
             "raise SystemExit(server.main())"
         )
-        command = helper_python_command("-c", bootstrap, *server_arguments)
+        command = (
+            [sys.executable, *server_arguments]
+            if getattr(sys, "frozen", False)
+            else helper_python_command("-c", bootstrap, *server_arguments)
+        )
         environment = os.environ.copy()
         environment[PROCESS_SERVER_TOKEN_ENV] = token
         # The worker named here is this command's: the server's processes must not inherit it.

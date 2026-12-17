@@ -22,6 +22,7 @@ from pyvista.plotting import Renderer
 from pyvista.plotting.utilities.gl_checks import check_depth_peeling
 from qtpy import API_NAME
 from qtpy import QtCore
+from qtpy.QtCore import QEvent
 from qtpy.QtCore import QMimeData
 from qtpy.QtCore import QPoint
 from qtpy.QtCore import QPointF
@@ -29,6 +30,7 @@ from qtpy.QtCore import Qt
 from qtpy.QtCore import QUrl
 from qtpy.QtGui import QDragEnterEvent
 from qtpy.QtGui import QDropEvent
+from qtpy.QtGui import QKeyEvent
 from qtpy.QtGui import QOpenGLContext
 from qtpy.QtWidgets import QAction
 from qtpy.QtWidgets import QCheckBox
@@ -303,6 +305,52 @@ def test_report_capabilities_unrealized(qtbot) -> None:
     plotter.close()
 
 
+def _delete_qt_object(obj) -> None:
+    """Delete the C++ object behind a Python-owned wrapper, as the binding can."""
+    if API_NAME.startswith("PySide"):
+        shiboken = pytest.importorskip(API_NAME.replace("PySide", "shiboken"))
+        shiboken.delete(obj)
+    else:
+        sip = pytest.importorskip(f"{API_NAME}.sip")
+        sip.delete(obj)
+
+
+@pytest.mark.parametrize("which", ["context", "surface"])
+def test_close_after_fallback_deleted(qtbot, qapp, capsys, which) -> None:
+    """
+    Closing must not use a fallback context the binding already deleted (gh-881).
+
+    Re-adding axes on a never-shown interactor makes VTK call MakeCurrent,
+    which creates the offscreen fallback context. Both it and its surface are
+    parentless Python-owned objects, and PySide deletes those at interpreter
+    exit, in no particular order relative to the parent window whose
+    deletion then closes the interactor.
+    """
+    if _no_gl():
+        pytest.skip("Qt did not provide a GL context (macOS software GL)")
+    window = QMainWindow()
+    qtbot.addWidget(window)
+    plotter = QtInteractor(window)
+    plotter.add_axes()
+    plotter.add_axes()
+    fallback = plotter.interactor._fallback  # noqa: SLF001
+    assert fallback is not None, "add_axes no longer creates the fallback context"
+    if QOpenGLContext.currentContext() is fallback[0]:
+        fallback[0].doneCurrent()
+    _delete_qt_object(fallback[0 if which == "context" else 1])
+    del fallback
+    capsys.readouterr()  # drop anything printed during setup
+
+    window.close()
+    plotter.close()
+    qapp.processEvents()
+
+    err = capsys.readouterr().err
+    assert "already deleted" not in err, err
+    assert "Traceback" not in err, err
+    assert plotter.interactor._fallback is None  # noqa: SLF001
+
+
 def test_screenshot_unrealized(qtbot) -> None:
     """
     ``image`` must render at the requested size on a never-shown plotter.
@@ -332,14 +380,54 @@ def test_screenshot_unrealized(qtbot) -> None:
 
 
 def test_window_size(qtbot, plotting) -> None:  # noqa: ARG001
-    """``window_size`` accepts a list and follows the actual window size."""
+    """``window_size`` is the render area, accepts a list, and follows resizes."""
     plotter = BackgroundPlotter(show=False, off_screen=False, window_size=[500, 400])
     qtbot.addWidget(plotter.app_window)
     assert plotter.window_size == (500, 400)
-    plotter.app_window.resize(600, 450)
+    # the window is larger than the render area: menu bar, toolbars, margins
+    window = plotter.app_window
+    extra_w, extra_h = window.width() - 500, window.height() - 400
+    assert extra_w > 0
+    assert extra_h > 0
+    # resizing the (hidden) window changes the render area by the same amount
+    window.resize(600 + extra_w, 450 + extra_h)
     assert plotter.window_size == (600, 450)
     plotter.window_size = [550, 420]
     assert plotter.window_size == (550, 420)
+    assert (window.width(), window.height()) == (550 + extra_w, 420 + extra_h)
+    plotter.close()
+
+
+@pytest.mark.parametrize("chrome", [True, False])
+def test_window_size_matches_screenshot(qtbot, plotting, chrome) -> None:  # noqa: ARG001
+    """The rendered image has the requested ``window_size`` (see #64)."""
+    # Wide enough for the window's minimum width, which the toolbars and menu bar
+    # set and which varies with platform fonts, and short enough to fit on a small
+    # screen: macOS limits windows to it, and CI's scale factor of 2 halves it.
+    plotter = BackgroundPlotter(show=False, off_screen=False, window_size=(400, 200), toolbar=chrome, menu_bar=chrome, update_app_icon=False)
+    qtbot.addWidget(plotter.app_window)
+    plotter.add_mesh(pyvista.Sphere())
+
+    def shape(width: int, height: int) -> tuple[int, int]:
+        # screenshots are in device pixels
+        dpr = plotter.devicePixelRatioF()
+        return round(height * dpr), round(width * dpr)
+
+    assert plotter.window_size == (400, 200)
+    assert plotter.screenshot(return_img=True).shape[:2] == shape(400, 200)
+    with wait_exposed(qtbot, plotter.app_window):
+        plotter.app_window.show()
+    assert plotter.window_size == (400, 200)
+    assert (plotter.width(), plotter.height()) == (400, 200)
+    assert plotter.screenshot(return_img=True).shape[:2] == shape(400, 200)
+    assert (plotter.renderer.width, plotter.renderer.height) == (400, 200)
+    # changing the size while shown, and screenshot(window_size=...)
+    plotter.window_size = (360, 180)
+    assert plotter.window_size == (360, 180)
+    assert plotter.screenshot(return_img=True).shape[:2] == shape(360, 180)
+    img = plotter.screenshot(return_img=True, window_size=(320, 160))
+    assert img.shape[:2] == shape(320, 160)
+    assert plotter.window_size == (360, 180)
     plotter.close()
 
 
@@ -397,6 +485,68 @@ def test_close_removes_vtk_observers(qtbot) -> None:
     plotter.close()
     for event in ("WindowMakeCurrentEvent", "WindowIsCurrentEvent", "WindowFrameEvent"):
         assert not render_window.HasObserver(event), event
+
+
+@pytest.mark.parametrize(
+    ("vtk_cursor", "shape"),
+    [
+        (0, "ArrowCursor"),  # VTK_CURSOR_DEFAULT
+        (1, "ArrowCursor"),  # VTK_CURSOR_ARROW
+        (2, "SizeBDiagCursor"),  # VTK_CURSOR_SIZENE
+        (3, "SizeFDiagCursor"),  # VTK_CURSOR_SIZENWSE
+        (4, "SizeBDiagCursor"),  # VTK_CURSOR_SIZESW
+        (5, "SizeFDiagCursor"),  # VTK_CURSOR_SIZESE
+        (6, "SizeVerCursor"),  # VTK_CURSOR_SIZENS
+        (7, "SizeHorCursor"),  # VTK_CURSOR_SIZEWE
+        (8, "SizeAllCursor"),  # VTK_CURSOR_SIZEALL
+        (9, "PointingHandCursor"),  # VTK_CURSOR_HAND
+        (10, "CrossCursor"),  # VTK_CURSOR_CROSSHAIR
+        (11, "ArrowCursor"),  # VTK_CURSOR_CUSTOM (not mapped)
+        # added in VTK 0d041db6 (VTK_CURSOR_* 12-15); older VTKs store the int all the same
+        (12, "IBeamCursor"),  # VTK_CURSOR_IBEAM
+        (13, "WaitCursor"),  # VTK_CURSOR_WAIT
+        (14, "BusyCursor"),  # VTK_CURSOR_PROGRESS
+        (15, "ForbiddenCursor"),  # VTK_CURSOR_NOTALLOWED
+    ],
+)
+def test_cursor_map(qtbot, vtk_cursor, shape) -> None:
+    """VTK cursors set on the render window become the matching Qt cursor."""
+    plotter = QtInteractor(off_screen=True)
+    qtbot.addWidget(plotter)
+    expected = getattr(Qt.CursorShape, shape)
+    # VTK fires CursorChangedEvent only on a change, so first move away from vtk_cursor.
+    other = 10 if vtk_cursor == 9 else 9
+    plotter.render_window.SetCurrentCursor(other)
+    qtbot.waitUntil(lambda: plotter.cursor().shape() == plotter._CURSOR_MAP[other])  # noqa: SLF001
+    # Start from a Qt cursor that differs, so the CursorChangedEvent path is seen to act.
+    plotter.setCursor(Qt.CursorShape.BlankCursor)
+    plotter.render_window.SetCurrentCursor(vtk_cursor)
+    qtbot.waitUntil(lambda: plotter.cursor().shape() == expected)
+    plotter.close()
+
+
+@pytest.mark.parametrize(
+    ("key", "key_sym"),
+    [
+        ("Key_PageUp", "Prior"),
+        ("Key_PageDown", "Next"),
+        ("Key_Clear", "Clear"),
+        ("Key_Select", "Select"),
+        ("Key_Execute", "Execute"),
+        ("Key_Bar", "bar"),
+        ("Key_Home", "Home"),
+        ("Key_F1", "F1"),
+    ],
+)
+def test_key_sym(qtbot, key, key_sym) -> None:
+    """Qt keys without text map to VTK keysyms."""
+    plotter = QtInteractor(off_screen=True)
+    qtbot.addWidget(plotter)
+    event = QKeyEvent(QEvent.Type.KeyPress, getattr(Qt.Key, key), Qt.KeyboardModifier.NoModifier)
+    assert event.text() == ""
+    plotter.keyPressEvent(event)
+    assert plotter._Iren.GetKeySym() == key_sym  # noqa: SLF001
+    plotter.close()
 
 
 def test_lazy_plotter_component(qtbot, monkeypatch) -> None:
@@ -714,6 +864,32 @@ def test_grab_after_render_renders(qtbot, qtlog, plotting) -> None:  # noqa: ARG
     assert len(renders) == 2
     if _composited(qtlog):
         assert _center_rgb(image) == (0, 255, 0)
+    plotter.close()
+
+
+def test_render_fills_widget_at_fractional_scale(qtbot, plotting) -> None:  # noqa: ARG001
+    """
+    The render covers the whole widget, up to its top row and right column.
+
+    At a fractional scale factor some widget sizes are a half device pixel,
+    which Qt rounds up for the widget's framebuffer. The render was rounded
+    half to even instead, one pixel short, leaving a black edge (#462). Only a
+    fractional scale (``QT_SCALE_FACTOR=1.5``) reaches the half pixels.
+    """
+    plotter = _shown_plotter(qtbot)
+    plotter.set_background("white")
+    white = (255, 255, 255)
+    for size in range(300, 308):  # covers a half pixel rounded down at x1.25 and x1.5
+        plotter.window_size = (size, size)
+        # The window took the size, or the half pixels would go untested.
+        assert plotter.window_size == (size, size)
+        image = QOpenGLWidget.grabFramebuffer(plotter)
+        # The cause, which the pixels below only show for a visible background.
+        assert tuple(plotter.render_window.GetSize()) == (image.width(), image.height())
+        top = image.pixelColor(image.width() // 2, 0)
+        right = image.pixelColor(image.width() - 1, image.height() // 2)
+        assert (top.red(), top.green(), top.blue()) == white, f"black top row at {size} px"
+        assert (right.red(), right.green(), right.blue()) == white, f"black right column at {size} px"
     plotter.close()
 
 
@@ -1238,9 +1414,8 @@ def test_qt_interactor(qtbot, plotting, ensure_closed) -> None:  # noqa: ARG001,
     render_timer = vtk_widget.render_timer  # QTimer
     renderer = vtk_widget.renderer  # vtkRenderer
 
-    # ensure that self.render is called by the timer
-    render_blocker = qtbot.wait_signals([render_timer.timeout], timeout=500)
-    render_blocker.wait()
+    # QtInteractor does not re-render on a timer by default (see #574)
+    assert not render_timer.isActive()
 
     window.add_sphere()
     assert np.any(window.vtk_widget.mesh.points)
@@ -1252,7 +1427,7 @@ def test_qt_interactor(qtbot, plotting, ensure_closed) -> None:  # noqa: ARG001,
 
     assert window.isVisible()
     assert interactor.isVisible()
-    assert render_timer.isActive()
+    assert not render_timer.isActive()
     assert not vtk_widget._closed  # noqa: SLF001
 
     # test enable/disable interactivity
@@ -1269,6 +1444,35 @@ def test_qt_interactor(qtbot, plotting, ensure_closed) -> None:  # noqa: ARG001,
 
     # check that BasePlotter.close() is called
     assert vtk_widget._closed  # noqa: SLF001
+
+
+@pytest.mark.parametrize(
+    ("auto_update", "interval"),
+    [(None, None), (False, None), (0, None), (True, 1000), (5.0, 200)],
+)
+def test_qt_interactor_auto_update(qtbot, plotting, ensure_closed, auto_update, interval) -> None:  # noqa: ARG001
+    """QtInteractor's render timer is off by default and opt-in (see #574)."""
+    kwargs = {} if auto_update is None else {"auto_update": auto_update}
+    plotter = QtInteractor(off_screen=True, **kwargs)
+    qtbot.addWidget(plotter)
+    assert plotter.render_timer.isActive() is (interval is not None)
+    if interval is not None:
+        assert plotter.render_timer.interval() == interval
+        qtbot.wait_signals([plotter.render_timer.timeout], timeout=interval + 500).wait()
+    plotter.close()
+    assert not plotter.render_timer.isActive()
+
+
+@pytest.mark.parametrize(("auto_update", "interval"), [(None, 200), (False, None)])
+def test_background_plotter_auto_update(qtbot, plotting, ensure_closed, auto_update, interval) -> None:  # noqa: ARG001
+    """BackgroundPlotter keeps its 5 Hz render timer by default."""
+    kwargs = {} if auto_update is None else {"auto_update": auto_update}
+    plotter = BackgroundPlotter(show=False, off_screen=True, update_app_icon=False, **kwargs)
+    qtbot.addWidget(plotter.app_window)
+    assert plotter.render_timer.isActive() is (interval is not None)
+    if interval is not None:
+        assert plotter.render_timer.interval() == interval
+    plotter.close()
 
 
 def test_auto_render_skips_hidden_window(qtbot, plotting, ensure_closed) -> None:  # noqa: ARG001

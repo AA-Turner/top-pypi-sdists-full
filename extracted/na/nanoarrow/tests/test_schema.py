@@ -18,6 +18,7 @@
 import pytest
 
 import nanoarrow as na
+from nanoarrow._schema import CSchemaBuilder
 
 
 def test_type_schema_protocol():
@@ -55,7 +56,10 @@ def test_schema_create_c_schema():
     assert schema_metad.metadata[b"some key"] == b"some value"
     assert dict(schema_metad.metadata.items()) == {b"some key": b"some value"}
 
-    with pytest.raises(ValueError):
+    with pytest.raises(
+        ValueError,
+        match="params are only supported for obj of class Type",
+    ):
         na.Schema(schema_obj._c_schema, some_parameter="some_value")
 
 
@@ -154,6 +158,16 @@ def test_schema_decimal():
     assert schema_obj.precision == 10
     assert schema_obj.scale == 3
 
+    schema_obj = na.decimal32(5, 2)
+    assert schema_obj.type == na.Type.DECIMAL32
+    assert schema_obj.precision == 5
+    assert schema_obj.scale == 2
+
+    schema_obj = na.decimal64(15, 3)
+    assert schema_obj.type == na.Type.DECIMAL64
+    assert schema_obj.precision == 15
+    assert schema_obj.scale == 3
+
 
 def test_schema_struct():
     # Make sure we can use just a list
@@ -196,6 +210,23 @@ def test_schema_fixed_size_list():
     assert schema_obj.type == na.Type.FIXED_SIZE_LIST
     assert schema_obj.value_type.type == na.Type.NULL
     assert schema_obj.list_size == 123
+
+
+@pytest.mark.parametrize(
+    "format,type_name",
+    [("+vl", "LIST_VIEW"), ("+vL", "LARGE_LIST_VIEW")],
+)
+def test_schema_list_view(format, type_name):
+    c_schema = (
+        CSchemaBuilder.allocate()
+        .set_format(format)
+        .allocate_children(1)
+        .set_child(0, "item", na.c_schema(na.int32()))
+        .finish()
+    )
+    schema_obj = na.Schema(c_schema)
+    assert schema_obj.type == na.Type[type_name]
+    assert schema_obj.value_type.type == na.Type.INT32
 
 
 def test_schema_map():

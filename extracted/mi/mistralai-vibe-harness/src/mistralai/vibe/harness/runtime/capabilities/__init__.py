@@ -1,5 +1,8 @@
 """Prepare portable capability definitions and bind Host execution handlers."""
 
+from typing import TYPE_CHECKING
+
+from .._lazy_exports import submodules_on_first_access as _submodules_on_first_access
 from .binding import (
     DEFAULT_CALLBACK_TIMEOUT,
     CapabilityCallableAdapterFactory,
@@ -295,3 +298,8 @@ __all__ = [
     "emit_hook_notice",
     "validate_capability_result",
 ]
+
+# A module `__getattr__` makes type checkers accept any imported name, so they do not see it.
+if not TYPE_CHECKING:
+    __getattr__ = _submodules_on_first_access(__name__)
+    del TYPE_CHECKING, _submodules_on_first_access

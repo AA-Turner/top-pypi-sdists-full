@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# CI dependency: .github/workflows/release-staging.yml and release-prod.yml.
+# CI dependency: .github/workflows/release-staging.yml and release-prod-real-models.yml.
 #
 # The real-model suite: tests that call real providers against a released stack.
 # It blocks no merge. The release gate (release-gate.sh) runs test_trace_search.py,

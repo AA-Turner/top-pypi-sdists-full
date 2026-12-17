@@ -131,6 +131,11 @@ def _set_workflow_code_probe(probe: Callable[[], bool]) -> None:
     _workflow_code_probe = probe
 
 
+def workflow_code_runs() -> bool:
+    """Whether the caller runs in Workflow code, as the Workflow code probe says."""
+    return _workflow_code_probe()
+
+
 def replaying() -> bool:
     """Whether the caller runs in Session code that is replaying, as the replay probe says.
 

@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use chalk_remote_call_proto::chalk::common::v1::{ChalkError, ChalkException};
-use chalk_remote_call_proto::chalk::runtime::v1::CallFunctionResponse;
+use chalk_remote_call_proto::chalk::runtime::v1::{CallFunctionResponse, RemoteFunctionFailure};
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict, PyList};
 use tokio::sync::{mpsc, Notify};
@@ -419,12 +419,12 @@ fn invoke_process_fn(
 
     let result_list: &Bound<'_, PyList> = result
         .bind(py)
-        .cast::<PyList>()
+        .downcast::<PyList>()
         .map_err(|e| PythonError::new(format!("bridge must return a list, got: {e}")))?;
 
     let mut out = Vec::with_capacity(result_list.len());
     for item in result_list.iter() {
-        let bytes_ref: &Bound<'_, PyBytes> = item.cast::<PyBytes>().map_err(|e| {
+        let bytes_ref: &Bound<'_, PyBytes> = item.downcast::<PyBytes>().map_err(|e| {
             PythonError::new(format!("bridge must return list[bytes], got item: {e}"))
         })?;
         out.push(bytes_ref.as_bytes().to_vec());
@@ -492,26 +492,49 @@ impl PythonError {
                 ..Default::default()
             };
         }
-        let exception = serde_json::from_str::<serde_json::Value>(&self.wire_message)
-            .ok()
-            .and_then(|payload| {
-                let exception = payload.get("exception")?;
-                Some(ChalkException {
-                    kind: exception.get("kind")?.as_str()?.to_string(),
-                    message: exception.get("message")?.as_str()?.to_string(),
-                    stacktrace: exception.get("stacktrace")?.as_str()?.to_string(),
-                    internal_stacktrace: exception
-                        .get("internal_stacktrace")?
-                        .as_str()?
-                        .to_string(),
-                })
-            });
         ChalkError {
             message: self.wire_message.clone(),
-            exception,
+            exception: envelope_failure(&self.wire_message).and_then(|failure| failure.exception),
             ..Default::default()
         }
     }
+
+    /// The handler's failure, read from its error envelope; None for failures around the
+    /// handler, which have no envelope.
+    pub fn handler_failure(&self) -> Option<RemoteFunctionFailure> {
+        if self.admission_rejected {
+            return None;
+        }
+        handler_failure_from_envelope(&self.wire_message)
+    }
+}
+
+/// The handler's failure, when `message` is the worker's versioned error envelope
+/// (`chalk_remote_call.errors.serialize_exception`). Any other text, JSON included, is not one.
+pub(crate) fn handler_failure_from_envelope(message: &str) -> Option<RemoteFunctionFailure> {
+    let payload = serde_json::from_str::<serde_json::Value>(message).ok()?;
+    if payload.get("chalk_remote_error")?.as_i64()? != 1 {
+        return None;
+    }
+    envelope_failure(message)
+}
+
+/// Reads an error envelope's exception fields.
+fn envelope_failure(wire_message: &str) -> Option<RemoteFunctionFailure> {
+    let payload = serde_json::from_str::<serde_json::Value>(wire_message).ok()?;
+    let exception = payload.get("exception")?;
+    Some(RemoteFunctionFailure {
+        exception: Some(ChalkException {
+            kind: exception.get("kind")?.as_str()?.to_string(),
+            message: exception.get("message")?.as_str()?.to_string(),
+            stacktrace: exception.get("stacktrace")?.as_str()?.to_string(),
+            internal_stacktrace: exception.get("internal_stacktrace")?.as_str()?.to_string(),
+        }),
+        http_status_code: exception
+            .get("http_status_code")
+            .and_then(serde_json::Value::as_i64)
+            .and_then(|status| i32::try_from(status).ok()),
+    })
 }
 
 impl std::fmt::Display for PythonError {
@@ -546,7 +569,46 @@ fn format_python_traceback(py: Python<'_>, err: &PyErr) -> PyResult<String> {
 }
 
 #[cfg(test)]
+mod envelope_tests {
+    use super::handler_failure_from_envelope;
+
+    #[test]
+    fn reads_the_versioned_envelope() {
+        let failure = handler_failure_from_envelope(
+            r#"{"chalk_remote_error":1,"exception":{"kind":"HTTPError","message":"HTTP Error 429","stacktrace":"user","internal_stacktrace":"all","http_status_code":429}}"#,
+        )
+        .expect("the worker's envelope is a handler failure");
+        assert_eq!(failure.exception.unwrap().kind, "HTTPError");
+        assert_eq!(failure.http_status_code, Some(429));
+    }
+
+    #[test]
+    fn rejects_other_messages_even_when_they_look_like_one() {
+        let exception = r#"{"kind":"HTTPError","message":"m","stacktrace":"","internal_stacktrace":"","http_status_code":401}"#;
+        for message in [
+            "connection reset".to_owned(),
+            format!(r#"{{"exception":{exception}}}"#),
+            format!(r#"{{"chalk_remote_error":2,"exception":{exception}}}"#),
+            format!(r#"{{"chalk_remote_error":true,"exception":{exception}}}"#),
+        ] {
+            assert!(
+                handler_failure_from_envelope(&message).is_none(),
+                "{message}"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
+    // PyO3 omits these CPython APIs; thread-state lifetime tests need their IDs.
+    unsafe extern "C" {
+        fn PyThreadState_GetInterpreter(
+            state: *mut pyo3::ffi::PyThreadState,
+        ) -> *mut pyo3::ffi::PyInterpreterState;
+        fn PyThreadState_GetID(state: *mut pyo3::ffi::PyThreadState) -> u64;
+    }
+
     use super::*;
     use std::future::{poll_fn, Future};
     use std::task::Poll;
@@ -645,14 +707,13 @@ mod tests {
     fn coalesced_dispatch_yields_under_gil_contention() {
         dispatch_yields_while_gil_is_held(Dispatch::Coalesced);
     }
-    fn contains_thread_state(_py: Python<'_>, id: i64) -> bool {
+    fn contains_thread_state(_py: Python<'_>, id: u64) -> bool {
         // SAFETY: interpreter state iteration and ID access occur under the GIL.
         unsafe {
-            let interpreter =
-                pyo3::ffi::PyThreadState_GetInterpreter(pyo3::ffi::PyThreadState_Get());
+            let interpreter = PyThreadState_GetInterpreter(pyo3::ffi::PyThreadState_Get());
             let mut state = pyo3::ffi::PyInterpreterState_ThreadHead(interpreter);
             while !state.is_null() {
-                if pyo3::ffi::PyThreadState_GetID(state) == id {
+                if PyThreadState_GetID(state) == id {
                     return true;
                 }
                 state = pyo3::ffi::PyThreadState_Next(state);
@@ -661,12 +722,12 @@ mod tests {
         false
     }
 
-    async fn blocking_thread_state_id() -> i64 {
+    async fn blocking_thread_state_id() -> u64 {
         tokio::task::spawn_blocking(|| {
             Python::attach(|py| {
                 retain_thread_state(py);
                 // SAFETY: this call runs under the live attachment above.
-                unsafe { pyo3::ffi::PyThreadState_GetID(pyo3::ffi::PyThreadState_Get()) }
+                unsafe { PyThreadState_GetID(pyo3::ffi::PyThreadState_Get()) }
             })
         })
         .await

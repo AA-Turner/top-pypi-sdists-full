@@ -35,7 +35,9 @@
 use base64::Engine;
 use chalk_remote_call_proto::chalk::common::v1::ChalkException;
 use chalk_remote_call_proto::chalk::runtime::v1::report_results_request::Result as ResultEvent;
-use chalk_remote_call_proto::chalk::runtime::v1::{AcquireWorkRequest, ReportResultsRequest};
+use chalk_remote_call_proto::chalk::runtime::v1::{
+    AcquireWorkRequest, RemoteFunctionFailure, ReportResultsRequest,
+};
 use std::collections::HashMap;
 use std::future::Future;
 use std::panic::AssertUnwindSafe;
@@ -45,7 +47,7 @@ use std::time::{Duration, Instant};
 
 use chalk_queue::semaphore::{release_many, renew_many};
 use chalk_queue::stream_writer;
-use chalk_queue::types::{DeliveryAttempt, QueuedCall};
+use chalk_queue::types::{DeliveryAttempt, QueuedCall, RemoteException, RemoteExceptionDetails};
 use chalk_queue::{
     BoundFunctionQueue, DequeuedCall, FunctionQueue, QueueProtocol, QueueReceipt, SemaphoreLease,
 };
@@ -62,7 +64,9 @@ use crate::metrics::CallMetrics;
 use crate::metrics::Mode;
 
 use crate::coalesce::{BufferedCall, CoalescingQueue};
-use crate::python_bridge::{CallerInput, ChunkBuffer, PythonHandler};
+use crate::python_bridge::{
+    handler_failure_from_envelope, CallerInput, ChunkBuffer, PythonHandler,
+};
 
 const ENV_REDIS_URL: &str = "CHALK_FNQ_REDIS_URL";
 const ENV_TENANT: &str = "CHALK_FNQ_TENANT";
@@ -206,25 +210,16 @@ impl ResultDestination {
         &self,
         conn: &mut ConnectionManager,
         seq: u64,
-        exc_type: &str,
-        message: &str,
-        traceback: Option<&str>,
+        error: &ReportedError<'_>,
     ) -> Result<(), redis::RedisError> {
+        let remote = error.remote_exception();
         match self {
             Self::PerCall {
                 stream_key,
                 result_ttl,
             } => {
-                stream_writer::write_error_with_ttl(
-                    conn,
-                    stream_key,
-                    seq,
-                    exc_type,
-                    message,
-                    traceback,
-                    *result_ttl,
-                )
-                .await
+                stream_writer::write_exception_with_ttl(conn, stream_key, seq, &remote, *result_ttl)
+                    .await
             }
             Self::Batch {
                 stream_key,
@@ -232,7 +227,7 @@ impl ResultDestination {
                 row_index,
             } => {
                 stream_writer::BatchStreamWriter::new(stream_key, call_id, *row_index)
-                    .write_error(conn, seq, exc_type, message, traceback)
+                    .write_exception(conn, seq, &remote)
                     .await
             }
         }
@@ -307,6 +302,15 @@ impl CallOutput {
     }
 
     async fn report(&self, sequence: u64, result: ResultEvent) -> Result<(), OutputError> {
+        self.report_with(sequence, result, None).await
+    }
+
+    async fn report_with(
+        &self,
+        sequence: u64,
+        result: ResultEvent,
+        handler_failure: Option<RemoteFunctionFailure>,
+    ) -> Result<(), OutputError> {
         if let Self::Fnq {
             client,
             handle,
@@ -329,6 +333,7 @@ impl CallOutput {
                         None
                     },
                     result: Some(result),
+                    handler_failure,
                 })
                 .await?;
         }
@@ -359,25 +364,29 @@ impl CallOutput {
     async fn write_error(
         &mut self,
         seq: u64,
-        exc_type: &str,
-        message: &str,
-        traceback: Option<&str>,
+        error: &ReportedError<'_>,
     ) -> Result<(), OutputError> {
         match self {
             Self::Redis {
                 conn, destination, ..
-            } => Ok(destination
-                .write_error(conn, seq, exc_type, message, traceback)
-                .await?),
+            } => Ok(destination.write_error(conn, seq, error).await?),
             Self::Fnq { .. } => {
-                self.report(
+                // `error` keeps the legacy encoding, which queues that predate
+                // `handler_failure` store as is; the handler's failure rides beside it.
+                let legacy = error.remote_exception();
+                let handler_failure = match *error {
+                    ReportedError::Handler { failure, .. } => Some(failure.clone()),
+                    ReportedError::Worker { .. } => None,
+                };
+                self.report_with(
                     seq,
                     ResultEvent::Error(ChalkException {
-                        kind: exc_type.to_owned(),
-                        message: message.to_owned(),
-                        stacktrace: traceback.unwrap_or_default().to_owned(),
+                        kind: legacy.exc_type,
+                        message: legacy.message,
+                        stacktrace: legacy.traceback.unwrap_or_default(),
                         ..Default::default()
                     }),
+                    handler_failure,
                 )
                 .await
             }
@@ -688,9 +697,11 @@ async fn run_fnq(
                         return output
                             .write_error(
                                 1,
-                                "RetryAttemptsExhausted",
-                                "Fnq retry attempts exhausted",
-                                None,
+                                &ReportedError::Worker {
+                                    kind: "RetryAttemptsExhausted",
+                                    message: "Fnq retry attempts exhausted",
+                                    traceback: None,
+                                },
                             )
                             .await;
                     }
@@ -1394,20 +1405,28 @@ async fn coalesced_execute_and_write(
                 warn!(call_id = %work.call_id, error = %status, "coalesced queued call failed; leaving delivery pending for retry");
                 return Ok(false);
             }
-            // Parity with the enqueue/poll path: only a message string is
-            // available, so exc_type is a fixed placeholder.
-            output
-                .write_error(
-                    1,
-                    if is_target_admission_rejection(coalescing_queue.requires_target(), &status) {
+            // A handler's failure arrives as its error envelope, the Status message.
+            let failure = handler_failure_from_envelope(status.message());
+            let error = match &failure {
+                Some(failure) => ReportedError::Handler {
+                    failure,
+                    envelope: status.message(),
+                    details: None,
+                },
+                None => ReportedError::Worker {
+                    kind: if is_target_admission_rejection(
+                        coalescing_queue.requires_target(),
+                        &status,
+                    ) {
                         "ModelWeightTargetUnavailable"
                     } else {
                         "RemoteFunctionError"
                     },
-                    status.message(),
-                    None,
-                )
-                .await?;
+                    message: status.message(),
+                    traceback: None,
+                },
+            };
+            output.write_error(1, &error).await?;
             let summary: String = status.message().chars().take(200).collect();
             output
                 .complete("failed", &summary, Some(processing_trace_id))
@@ -1424,7 +1443,14 @@ async fn coalesced_execute_and_write(
                 return Ok(false);
             }
             output
-                .write_error(1, "RemoteFunctionError", msg, None)
+                .write_error(
+                    1,
+                    &ReportedError::Worker {
+                        kind: "RemoteFunctionError",
+                        message: msg,
+                        traceback: None,
+                    },
+                )
                 .await?;
             output
                 .complete("failed", msg, Some(processing_trace_id))
@@ -1566,18 +1592,25 @@ async fn execute_and_write(
             debug!(call_id = %work.call_id, chunks = flushed, "queued call completed");
         }
         Err(e) => {
-            output
-                .write_error(
-                    seq,
-                    if handler.requires_target() && e.is_admission_rejected() {
+            let message = e.to_string();
+            let failure = e.handler_failure();
+            let error = match &failure {
+                Some(failure) => ReportedError::Handler {
+                    failure,
+                    envelope: &message,
+                    details: Some(e.details()),
+                },
+                None => ReportedError::Worker {
+                    kind: if handler.requires_target() && e.is_admission_rejected() {
                         "ModelWeightTargetUnavailable"
                     } else {
                         "RemoteFunctionError"
                     },
-                    &e.to_string(),
-                    Some(e.details()),
-                )
-                .await?;
+                    message: &message,
+                    traceback: Some(e.details()),
+                },
+            };
+            output.write_error(seq, &error).await?;
             let summary: String = e.to_string().chars().take(200).collect();
             output
                 .complete("failed", &summary, Some(processing_trace_id))
@@ -1593,6 +1626,60 @@ async fn execute_and_write(
     Ok(true)
 }
 
+/// A terminal error for a queued call.
+enum ReportedError<'a> {
+    /// The handler raised; `envelope` is its serialized form, which readers that predate
+    /// `failure` parse.
+    Handler {
+        failure: &'a RemoteFunctionFailure,
+        envelope: &'a str,
+        details: Option<&'a str>,
+    },
+    /// The worker failed around the handler, so there is no exception of the handler's own.
+    Worker {
+        kind: &'a str,
+        message: &'a str,
+        traceback: Option<&'a str>,
+    },
+}
+
+impl ReportedError<'_> {
+    /// The result-stream entry: legacy fields as before, plus the handler's exception.
+    fn remote_exception(&self) -> RemoteException {
+        match *self {
+            Self::Handler {
+                failure,
+                envelope,
+                details,
+            } => RemoteException {
+                exc_type: "RemoteFunctionError".to_owned(),
+                message: envelope.to_owned(),
+                traceback: details.map(str::to_owned),
+                exception: failure
+                    .exception
+                    .as_ref()
+                    .map(|exception| RemoteExceptionDetails {
+                        kind: exception.kind.clone(),
+                        message: exception.message.clone(),
+                        stacktrace: exception.stacktrace.clone(),
+                        internal_stacktrace: exception.internal_stacktrace.clone(),
+                        http_status_code: failure.http_status_code,
+                    }),
+            },
+            Self::Worker {
+                kind,
+                message,
+                traceback,
+            } => RemoteException {
+                exc_type: kind.to_owned(),
+                message: message.to_owned(),
+                traceback: traceback.map(str::to_owned),
+                exception: None,
+            },
+        }
+    }
+}
+
 async fn write_terminal_error(
     queue: &FunctionQueue,
     conn: &mut ConnectionManager,
@@ -1604,7 +1691,15 @@ async fn write_terminal_error(
     let call_uuid = Uuid::parse_str(&work.call_id)?;
     let result_destination = ResultDestination::for_call(queue, work, call_uuid);
     result_destination
-        .write_error(conn, 1, exc_type, message, traceback)
+        .write_error(
+            conn,
+            1,
+            &ReportedError::Worker {
+                kind: exc_type,
+                message,
+                traceback,
+            },
+        )
         .await?;
     let summary: String = message.chars().take(200).collect();
     let processing_trace_id = work

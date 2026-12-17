@@ -4,8 +4,12 @@ from __future__ import annotations
 
 import importlib
 import json
+import sys
 import traceback
+import urllib.error
+from collections.abc import Callable
 from types import TracebackType
+from typing import Any
 
 
 def _user_stack(tb: TracebackType | None) -> traceback.StackSummary:
@@ -67,19 +71,61 @@ def _filter_traceback(summary: traceback.TracebackException, error: BaseExceptio
         _filter_traceback(child_summary, child)
 
 
-def serialize_exception(error: BaseException) -> str:
-    """Keep chains and groups, without pickling exceptions or their locals."""
+# HTTP client exceptions whose HTTP status the worker reports: (module, class, status reader).
+# Each class is looked up in `sys.modules`, never imported: an exception of its type exists only
+# if the handler already loaded its library, so the worker depends on none of them.
+_HTTP_STATUS_EXCEPTIONS: tuple[tuple[str, str, Callable[[Any], object]], ...] = (
+    ("requests.exceptions", "HTTPError", lambda error: getattr(error.response, "status_code", None)),
+    ("httpx", "HTTPStatusError", lambda error: error.response.status_code),
+    ("aiohttp", "ClientResponseError", lambda error: error.status),
+    ("openai", "APIStatusError", lambda error: error.status_code),
+    ("anthropic", "APIStatusError", lambda error: error.status_code),
+)
+
+
+def _valid_status(value: object) -> int | None:
+    return value if type(value) is int and 100 <= value <= 599 else None
+
+
+def _exception_http_status_code(error: Exception) -> int | None:
+    """The HTTP status of the response a supported HTTP client exception reports."""
+    if isinstance(error, urllib.error.HTTPError):
+        return _valid_status(error.code)
+    for module, name, read_status in _HTTP_STATUS_EXCEPTIONS:
+        # A failure here must not cost the error report it belongs to: module `__getattr__`,
+        # `__instancecheck__` and the reader are all library code.
+        try:
+            exception_type = getattr(sys.modules.get(module), name, None)
+            if isinstance(exception_type, type) and isinstance(error, exception_type):
+                return _valid_status(read_status(error))
+        except Exception:
+            return None
+    return None
+
+
+def exception_fields(error: BaseException) -> dict[str, object]:
+    """The envelope's exception fields for an error; chains and groups are kept, locals are not."""
     summary = traceback.TracebackException.from_exception(error, capture_locals=False)
     internal = "".join(summary.format())
     _filter_traceback(summary, error)
+    fields: dict[str, object] = {
+        "kind": type(error).__name__[:256],
+        "message": _safe_message(error),
+        "stacktrace": "".join(summary.format()),
+        "internal_stacktrace": internal,
+    }
+    status = _exception_http_status_code(error) if isinstance(error, Exception) else None
+    if status is not None:
+        fields["http_status_code"] = status
+    return fields
+
+
+def serialize_exception(error: BaseException) -> str:
+    """Keep chains and groups, without pickling exceptions or their locals."""
+    exception = exception_fields(error)
     payload: dict[str, object] = {
         "chalk_remote_error": 1,
-        "exception": {
-            "kind": type(error).__name__[:256],
-            "message": _safe_message(error),
-            "stacktrace": "".join(summary.format()),
-            "internal_stacktrace": internal,
-        },
+        "exception": exception,
     }
     # Include a trace ID when serialization runs with an active trace context.
     try:
@@ -92,11 +138,10 @@ def serialize_exception(error: BaseException) -> str:
     # gRPC status messages live in headers. Keep the complete diagnostic in
     # server logs, and bound the wire payload below common 8 KiB header limits.
     encoded = json.dumps(payload, ensure_ascii=True)
-    exception = payload["exception"]
-    assert isinstance(exception, dict)
     while _status_header_size(encoded) > 6000:
-        field = max(exception, key=lambda key: _status_header_size(json.dumps(exception[key], ensure_ascii=True)))
-        text = exception[field]
+        text_fields = {key: value for key, value in exception.items() if isinstance(value, str)}
+        field = max(text_fields, key=lambda key: _status_header_size(json.dumps(text_fields[key], ensure_ascii=True)))
+        text = text_fields[field]
         keep = len(text) // 4
         if keep < 20:
             break

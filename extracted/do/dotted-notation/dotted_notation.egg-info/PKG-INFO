@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: dotted_notation
-Version: 0.58.3
+Version: 0.58.4
 Summary: Dotted notation for safe nested data traversal with optional chaining, pattern matching, and transforms
 Author-email: Frey Waid <logophage1@gmail.com>
 License-Expression: MIT
@@ -29,7 +29,7 @@ Description-Content-Type: text/markdown
 License-File: LICENSE
 Requires-Dist: pyparsing>=3.0
 Provides-Extra: copium
-Requires-Dist: copium>=0.1.0; extra == "copium"
+Requires-Dist: copium>=0.1.2; extra == "copium"
 Provides-Extra: yaml
 Requires-Dist: PyYAML>=5.0; extra == "yaml"
 Provides-Extra: toml
@@ -40,7 +40,7 @@ Requires-Dist: PyYAML>=5.0; extra == "formats"
 Requires-Dist: tomli>=1.0; extra == "formats"
 Requires-Dist: tomli_w>=1.0; extra == "formats"
 Provides-Extra: all
-Requires-Dist: copium>=0.1.0; extra == "all"
+Requires-Dist: copium>=0.1.2; extra == "all"
 Requires-Dist: PyYAML>=5.0; extra == "all"
 Requires-Dist: tomli>=1.0; extra == "all"
 Requires-Dist: tomli_w>=1.0; extra == "all"
@@ -87,12 +87,6 @@ For faster `mutable=False` updates and removes, install the
 `copy.deepcopy` otherwise:
 
     pip install dotted-notation[copium]
-
-> **Caveat (copium 0.1.0):** after copium copies a large object, its copies of
-> small objects in the same process become slower than `copy.deepcopy` and stay
-> that way. Copying whole documents is 3-9x faster, but a long-running process
-> that mixes one large copy with many small ones can come out slower overall.
-> Tracked upstream in [copium#54](https://github.com/percolab/copium/issues/54).
 
 ## Table of Contents
 

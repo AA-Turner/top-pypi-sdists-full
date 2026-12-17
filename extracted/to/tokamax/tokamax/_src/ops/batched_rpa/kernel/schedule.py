@@ -15,13 +15,13 @@
 """Self-contained RpaSchedule tape schema and SMEM/HBM chunk DMA helpers."""
 
 import dataclasses
-from typing import Any, ClassVar
+import math
+from typing import Any, ClassVar, NamedTuple, Self
 
 import jax
 from jax.experimental import pallas as pl
 from jax.experimental.pallas import tpu as pltpu
 import jax.numpy as jnp
-import numpy as np
 from tokamax._src.ops.batched_rpa.kernel import configs
 from tokamax._src.ops.batched_rpa.kernel import utils
 
@@ -86,23 +86,36 @@ class TileMeta(StructView):
 
   NUM_WORDS = 6
   EMPTY_SEQ_IDX: ClassVar[int] = -1
+  FLAG_WRITEBACK: ClassVar[int] = 1 << 0
+  FLAG_INTERIOR: ClassVar[int] = 1 << 1
 
   s_idx = FieldOffset(0)  # EMPTY_SEQ_IDX (-1) = empty lane; else seq index
   is_last_k = FieldOffset(1)  # 0 = partial K, 1 = final K (commit O / LSE)
-  do_writeback = FieldOffset(2)  # 0 / 1: scatter new KV tokens into kv_cache
+  flags = FieldOffset(2)  # bit 0: writeback new KV; bit 1: interior tile
   causal_offset = FieldOffset(3)  # k_global - q_global (mask: q - k >= offset)
   k_min = FieldOffset(4)  # lower KV tile token bound (NEW_TOKENS_ONLY)
-  k_max = FieldOffset(5)  # upper KV tile token bound (CACHE_ONLY)
+  k_max = FieldOffset(5)  # upper KV tile token bound (CACHE_ONLY, non-causal)
 
   @property
   def has_writeback(self) -> Any:
     """Whether this tile scatters new KV tokens back into `kv_cache`."""
-    return self.do_writeback == 1
+    return (self.flags & self.FLAG_WRITEBACK) != 0
+
+  @property
+  def is_interior(self) -> Any:
+    """Whether this tile needs no mask, KV stitch/writeback, or O/LSE commit."""
+    return (self.flags & self.FLAG_INTERIOR) != 0
 
   @property
   def is_final_k(self) -> Any:
     """Whether this is the final KV tile of the Q block (commits O / LSE)."""
     return self.is_last_k == 1
+
+  def set_flags(self, do_writeback: Any, is_interior: Any) -> None:
+    """Packs writeback and interior-tile booleans into `flags`."""
+    self.flags = ((do_writeback != 0) * self.FLAG_WRITEBACK) | (
+        (is_interior != 0) * self.FLAG_INTERIOR
+    )
 
 
 class SeqAlongLaneTileMeta(TileMeta):
@@ -114,6 +127,30 @@ class SeqAlongLaneTileMeta(TileMeta):
   stitch_len = FieldOffset(8)  # valid new-KV token count to stitch
 
 
+class PageBitmaskTileMeta(TileMeta):
+  """`TileMeta` extended with logical KV tile index `k_idx`."""
+
+  NUM_WORDS = 7
+  k_idx = FieldOffset(6)  # logical KV tile index within the sequence
+
+
+class SeqAlongLanePageBitmaskTileMeta(SeqAlongLaneTileMeta):
+  """`SeqAlongLaneTileMeta` extended with `k_idx` (10 words)."""
+
+  NUM_WORDS = 10
+  k_idx = FieldOffset(9)  # logical KV tile index within the sequence
+
+
+def _tile_meta_cls(cfgs: configs.RpaConfigs) -> type[TileMeta]:
+  if cfgs.is_seq_along_lane and cfgs.serve.has_page_bitmask:
+    return SeqAlongLanePageBitmaskTileMeta
+  if cfgs.serve.has_page_bitmask:
+    return PageBitmaskTileMeta
+  if cfgs.is_seq_along_lane:
+    return SeqAlongLaneTileMeta
+  return TileMeta
+
+
 class QFetchDma(StructView):
   """Per-`(step, lane)` query fetch descriptor (2 `int32` words)."""
 
@@ -123,12 +160,11 @@ class QFetchDma(StructView):
 
 
 class CacheFetchDma(StructView):
-  """Per-`(step, lane, page_slot)` KV-cache fetch descriptor (3 words)."""
+  """Per-`(step, lane, page_slot)` KV-cache fetch descriptor (2 words)."""
 
-  NUM_WORDS = 3
+  NUM_WORDS = 2
   src_hbm = FieldOffset(0)  # physical page ID in HBM kv_cache
-  dst_vmem = FieldOffset(1)  # token offset in VMEM KV slot
-  length = FieldOffset(2)  # token count to fetch (lane-aligned for SEQ)
+  length = FieldOffset(1)  # token count to fetch (lane-aligned for SEQ)
 
 
 class NewKvDma(StructView):
@@ -167,64 +203,156 @@ class StepWaits(StructView):
   lse_out = FieldOffset(4)
 
 
-@jax.tree_util.register_dataclass
 @dataclasses.dataclass(frozen=True)
 class SmemStructArray:
-  """Maps a flat 1-D `int32` buffer onto an N-D array of `StructView`s."""
+  """Maps a step-strided slice of `RpaSchedule.data` onto `StructView`s."""
 
   data: Any
-  shape: tuple[int, ...] = dataclasses.field(metadata=dict(static=True))
-  struct_cls: type[StructView] = dataclasses.field(metadata=dict(static=True))
-
-  @classmethod
-  def create_shape_dtype(
-      cls, shape: tuple[int, ...], struct_cls: type[StructView]
-  ) -> "SmemStructArray":
-    num_words = int(np.prod(shape)) * struct_cls.NUM_WORDS
-    return cls(
-        data=jax.ShapeDtypeStruct((num_words,), jnp.int32),
-        shape=shape,
-        struct_cls=struct_cls,
-    )
+  inner_shape: tuple[int, ...]
+  struct_cls: type[StructView]
+  step_stride: int
+  table_offset: int
 
   def _get_pos(self, indices: Any) -> Any:
+    """Computes the flat word offset in `data` for `indices`, checking bounds."""
     if not isinstance(indices, tuple):
       indices = (indices,)
-    strides = pl.strides_from_shape(self.shape)
-    assert len(strides) == len(indices)
+    expected = 1 + len(self.inner_shape)
+    if len(indices) != expected:
+      raise IndexError(
+          f"{self.struct_cls.__name__} expects {expected} indices,"
+          f" got {len(indices)}"
+      )
+    step, *inner = indices
     pos = 0
-    for stride, idx in zip(strides, indices):
-      pos += stride * idx
-    return pos * self.struct_cls.NUM_WORDS
+    for idx, dim in zip(inner, self.inner_shape):
+      if dim == 0:
+        raise IndexError(f"Cannot index empty {self.struct_cls.__name__} table")
+      if isinstance(idx, int) and not 0 <= idx < dim:
+        raise IndexError(
+            f"Index {idx} out of bounds for {self.struct_cls.__name__}"
+            f" (size {dim})"
+        )
+      pos = pos * dim + idx
+    return (
+        step * self.step_stride
+        + self.table_offset
+        + pos * self.struct_cls.NUM_WORDS
+    )
 
   def __getitem__(self, indices: Any) -> Any:
     return self.struct_cls(self.data, self._get_pos(indices))
 
 
-@jax.tree_util.register_dataclass
+@jax.tree_util.register_pytree_node_class
 @dataclasses.dataclass(frozen=True)
 class RpaSchedule:
-  """Self-contained schedule tape connecting planner and attention executor."""
+  """Self-contained schedule tape connecting planner and attention executor.
+
+  All per-step tables (`tile_meta`, `dma_q`, `dma_kv_cache`, `dma_kv_new`,
+  `waits`) are packed row-major by step into one flat `int32` buffer `data`, so
+  each chunk transfer is one contiguous DMA and empty tables (`bkv_p_cache == 0`
+  or `bkv_p_new == 0`) add zero words without creating zero-size buffers.
+
+  Attributes:
+    DMA_STEP_ALIGN: Step-offset alignment of HBM <-> SMEM chunk DMAs.
+    READ_WORD_ALIGN: `int32` word padding of SMEM chunk reads.
+    SMEM_RESERVED_BYTES: Per-core SMEM held back from the schedule budget for
+      compiler-managed scalars.
+    data: Flat `int32[steps * words_per_step]` buffer of all per-step tables.
+    actual_steps: `int32[1]` number of populated steps.
+    cfgs: Static kernel configuration that sizes every table.
+    tile_meta: `[steps, batch]` view of `TileMeta` (`SeqAlongLaneTileMeta` for
+      `SEQ_ALONG_LANE`).
+    dma_q: `[steps, batch]` view of `QFetchDma`.
+    dma_kv_cache: `[steps, batch, bkv_p_cache]` view of `CacheFetchDma`.
+    dma_kv_new: `[steps, batch, bkv_p_new]` view of `NewKvDma`.
+    waits: `[steps]` view of `StepWaits`.
+    words_per_step: `int32` words per step summed over all tables.
+  """
 
   # HBM <-> SMEM schedule chunk DMAs align step offsets to 128 and pad SMEM
   # chunk reads to 1024 int32 words.
   DMA_STEP_ALIGN: ClassVar[int] = 128
   READ_WORD_ALIGN: ClassVar[int] = 1024
+  SMEM_RESERVED_BYTES: ClassVar[int] = 32 * 1024
 
-  tile_meta: (
-      SmemStructArray  # [steps, batch] -> TileMeta | SeqAlongLaneTileMeta
-  )
+  data: Any  # int32[steps * words_per_step]
+  actual_steps: Any  # int32[1]
+  cfgs: configs.RpaConfigs
+  tile_meta: SmemStructArray  # [steps, batch] -> _tile_meta_cls(cfgs)
   dma_q: SmemStructArray  # [steps, batch] -> QFetchDma
   dma_kv_cache: SmemStructArray  # [steps, batch, bkv_p_cache] -> CacheFetchDma
   dma_kv_new: SmemStructArray  # [steps, batch, bkv_p_new] -> NewKvDma
   waits: SmemStructArray  # [steps] -> StepWaits
-  actual_steps: Any  # int32[1]
-  cfgs: configs.RpaConfigs = dataclasses.field(metadata=dict(static=True))
+  words_per_step: int
+
+  def __post_init__(self) -> None:
+    expected = self.bytes_per_step(self.cfgs) // 4
+    assert self.words_per_step == expected
+    offset = 0
+    for view in (
+        self.tile_meta,
+        self.dma_q,
+        self.dma_kv_cache,
+        self.dma_kv_new,
+        self.waits,
+    ):
+      assert view.step_stride == self.words_per_step
+      assert view.table_offset == offset
+      offset += math.prod(view.inner_shape) * view.struct_cls.NUM_WORDS
+    assert offset == self.words_per_step
+
+  def tree_flatten(self) -> tuple[tuple[Any, Any], configs.RpaConfigs]:
+    return (self.data, self.actual_steps), self.cfgs
+
+  @classmethod
+  def tree_unflatten(
+      cls, cfgs: configs.RpaConfigs, children: tuple[Any, Any]
+  ) -> Self:
+    data, actual_steps = children
+    return cls.from_buffers(data, actual_steps, cfgs)
+
+  @classmethod
+  def from_buffers(
+      cls, data: Any, actual_steps: Any, cfgs: configs.RpaConfigs
+  ) -> Self:
+    """Builds `RpaSchedule` and its step-strided views over `data`."""
+    batch = cfgs.batch_size
+    meta_cls = _tile_meta_cls(cfgs)
+    words_per_step = cls.bytes_per_step(cfgs) // 4
+    offset = 0
+
+    def _slice(
+        inner_shape: tuple[int, ...], struct_cls: type[StructView]
+    ) -> SmemStructArray:
+      nonlocal offset
+      view = SmemStructArray(
+          data=data,
+          inner_shape=inner_shape,
+          struct_cls=struct_cls,
+          step_stride=words_per_step,
+          table_offset=offset,
+      )
+      offset += math.prod(inner_shape) * struct_cls.NUM_WORDS
+      return view
+
+    return cls(
+        data=data,
+        actual_steps=actual_steps,
+        cfgs=cfgs,
+        tile_meta=_slice((batch,), meta_cls),
+        dma_q=_slice((batch,), QFetchDma),
+        dma_kv_cache=_slice((batch, cfgs.bkv_p_cache), CacheFetchDma),
+        dma_kv_new=_slice((batch, cfgs.bkv_p_new), NewKvDma),
+        waits=_slice((), StepWaits),
+        words_per_step=words_per_step,
+    )
 
   @classmethod
   def bytes_per_step(cls, cfgs: configs.RpaConfigs) -> int:
     """Returns exact SMEM bytes per step summed from struct `NUM_WORDS`."""
-    meta_cls = SeqAlongLaneTileMeta if cfgs.is_seq_along_lane else TileMeta
+    meta_cls = _tile_meta_cls(cfgs)
     lane_words = (
         meta_cls.NUM_WORDS
         + QFetchDma.NUM_WORDS
@@ -234,8 +362,8 @@ class RpaSchedule:
     return 4 * (lane_words * cfgs.batch_size + StepWaits.NUM_WORDS)
 
   @classmethod
-  def max_steps_ub(cls, cfgs: configs.RpaConfigs) -> int:
-    """Returns maximum SMEM schedule steps per chunk under the SMEM budget."""
+  def fixed_smem_bytes(cls, cfgs: configs.RpaConfigs) -> int:
+    """Returns SMEM bytes of the step-independent schedule planner operands."""
     fixed_words = (
         cfgs.serve.num_seqs  # kv_lens
         + (cfgs.serve.num_seqs + 1)  # cu_q_lens
@@ -244,48 +372,51 @@ class RpaSchedule:
         + cfgs.batch_size  # lane_lengths
         + 1  # actual_steps
     )
-    fixed_bytes = fixed_words * 4
+    return fixed_words * 4
+
+  @classmethod
+  def smem_budget_bytes(cls) -> int:
+    """Returns per-core SMEM bytes available to the schedule."""
+    return pltpu.get_tpu_info().smem_capacity_bytes - cls.SMEM_RESERVED_BYTES
+
+  @classmethod
+  def max_steps_ub(cls, cfgs: configs.RpaConfigs) -> int:
+    """Returns maximum SMEM schedule steps per chunk under the SMEM budget."""
     smem_limit_bytes = (
-        pltpu.get_tpu_info().smem_capacity_bytes - 32 * 1024
-    ) * cfgs.serve.smem_fraction_limit_for_schedule_generation
-    available_bytes = smem_limit_bytes - fixed_bytes
+        cls.smem_budget_bytes()
+        * cfgs.serve.smem_fraction_limit_for_schedule_generation
+    )
+    available_bytes = smem_limit_bytes - cls.fixed_smem_bytes(cfgs)
     max_steps = available_bytes // cls.bytes_per_step(cfgs)
     num_lanes = cfgs.layout.num_lanes
     return int(max(1, max_steps // num_lanes) * num_lanes)
 
   @classmethod
+  def smem_bytes(cls, cfgs: configs.RpaConfigs) -> int:
+    """Returns peak SMEM bytes of one schedule chunk plus fixed operands."""
+    # XLA holds the chunk twice: as the planner's scoped SMEM scratch and as the
+    # `smem_prefetch_start` SMEM output that the RPA kernel reads in place.
+    # `max_steps_ub` floors at `num_lanes` steps, so large `bytes_per_step` can
+    # exceed the budget even though `max_steps_ub` targets a fraction of it.
+    chunk_bytes = cls.max_steps_ub(cfgs) * cls.bytes_per_step(cfgs)
+    return 2 * chunk_bytes + cls.fixed_smem_bytes(cfgs)
+
+  @classmethod
+  def fits_in_smem(cls, cfgs: configs.RpaConfigs) -> bool:
+    """Returns whether `smem_bytes(cfgs)` fits within `smem_budget_bytes()`."""
+    return cls.smem_bytes(cfgs) <= cls.smem_budget_bytes()
+
+  @classmethod
   def create_shape_dtype(
       cls, cfgs: configs.RpaConfigs, multiplier: int = 1
-  ) -> "RpaSchedule":
+  ) -> Self:
     """Creates the `ShapeDtypeStruct` PyTree for SMEM (`1`) or HBM (`>1`)."""
     steps = cls.max_steps_ub(cfgs) * multiplier
-    batch = cfgs.batch_size
-    meta_cls = SeqAlongLaneTileMeta if cfgs.is_seq_along_lane else TileMeta
-    sched = cls(
-        tile_meta=SmemStructArray.create_shape_dtype((steps, batch), meta_cls),
-        dma_q=SmemStructArray.create_shape_dtype((steps, batch), QFetchDma),
-        dma_kv_cache=SmemStructArray.create_shape_dtype(
-            (steps, batch, cfgs.bkv_p_cache), CacheFetchDma
-        ),
-        dma_kv_new=SmemStructArray.create_shape_dtype(
-            (steps, batch, cfgs.bkv_p_new), NewKvDma
-        ),
-        waits=SmemStructArray.create_shape_dtype((steps,), StepWaits),
-        actual_steps=jax.ShapeDtypeStruct((1,), jnp.int32),
-        cfgs=cfgs,
-    )
-    words_per_step = sum(a.data.shape[0] for a in sched.step_arrays()) // steps
-    assert words_per_step * 4 == cls.bytes_per_step(cfgs)
-    return sched
-
-  def step_arrays(self) -> tuple[SmemStructArray, ...]:
-    """Returns the step-indexed `SmemStructArray` leaves in deterministic order."""
-    return (
-        self.tile_meta,
-        self.dma_q,
-        self.dma_kv_cache,
-        self.dma_kv_new,
-        self.waits,
+    words_per_step = cls.bytes_per_step(cfgs) // 4
+    return cls.from_buffers(
+        jax.ShapeDtypeStruct((steps * words_per_step,), jnp.int32),
+        jax.ShapeDtypeStruct((1,), jnp.int32),
+        cfgs,
     )
 
   def scratch_shapes(self) -> Any:
@@ -293,18 +424,11 @@ class RpaSchedule:
     return jax.tree.map(lambda x: pltpu.SMEM(x.shape, x.dtype), self)
 
   def in_specs(self) -> Any:
-    """Returns input `BlockSpec`s (`HBM` for step tables, `SMEM` for count)."""
-    hbm_spec = lambda arr: jax.tree.map(
-        lambda _: pl.BlockSpec(memory_space=pltpu.HBM), arr
-    )
-    return dataclasses.replace(
-        self,
-        tile_meta=hbm_spec(self.tile_meta),
-        dma_q=hbm_spec(self.dma_q),
-        dma_kv_cache=hbm_spec(self.dma_kv_cache),
-        dma_kv_new=hbm_spec(self.dma_kv_new),
-        waits=hbm_spec(self.waits),
-        actual_steps=pl.BlockSpec(memory_space=pltpu.SMEM),
+    """Returns input `BlockSpec`s (`HBM` for step tape, `SMEM` for count)."""
+    return self.from_buffers(
+        pl.BlockSpec(memory_space=pltpu.HBM),
+        pl.BlockSpec(memory_space=pltpu.SMEM),
+        self.cfgs,
     )
 
   def out_specs(self) -> Any:
@@ -322,6 +446,16 @@ class RpaSchedule:
     for i in range(self.cfgs.bkv_p_new):
       self.dma_kv_new[step, b_idx, i].clear()
     self.waits[step].clear()
+
+  def step_is_interior(self, step: Any) -> Any:
+    """Whether every lane of `step` is an interior tile."""
+    if not self.cfgs.enable_interior_step:
+      return False
+    # TODO: Create scheduler that maximizes batching interior steps together.
+    res = self.tile_meta[step, 0].is_interior
+    for b in range(1, self.cfgs.batch_size):
+      res = jnp.logical_and(res, self.tile_meta[step, b].is_interior)
+    return res
 
   def compute_waits(self, start_step: Any, end_step: Any) -> None:
     """Populates per-step DMA wait row counts over `[start_step, end_step)`."""
@@ -375,37 +509,63 @@ class RpaSchedule:
       dma_sem: jax.Ref,
   ) -> None:
     """Writes `num_steps` of SMEM schedule (`self`) to `schedule_hbm_ref`."""
-    max_steps = self.max_steps_ub(self.cfgs)
     hbm_offset_aligned = pl.multiple_of(
         jnp.asarray(hbm_offset), self.DMA_STEP_ALIGN
     )
-    dma_list = []
-    for h_arr, s_arr in zip(schedule_hbm_ref.step_arrays(), self.step_arrays()):
-      s = s_arr.data
-      h = h_arr.data
-      if s.shape[0] == 0:
-        continue
-      element_size = s.shape[0] // max_steps
-      write_size = utils.align_to(num_steps * element_size, self.DMA_STEP_ALIGN)
-      output_offset = hbm_offset_aligned * element_size
-      dma_list.append(
-          pltpu.make_async_copy(
-              s.at[pl.ds(0, write_size)],
-              h.at[pl.ds(output_offset, write_size)],
-              dma_sem.at[0],
-          )
-      )
-    dma_list.append(
+    write_size = utils.align_to(
+        num_steps * self.words_per_step, self.DMA_STEP_ALIGN
+    )
+    output_offset = hbm_offset_aligned * self.words_per_step
+    copies = (
+        pltpu.make_async_copy(
+            self.data.at[pl.ds(0, write_size)],
+            schedule_hbm_ref.data.at[pl.ds(output_offset, write_size)],
+            dma_sem.at[0],
+        ),
         pltpu.make_async_copy(
             self.actual_steps.at[pl.ds(0, 1)],
             schedule_hbm_ref.actual_steps.at[pl.ds(0, 1)],
             dma_sem.at[0],
-        )
+        ),
     )
-    for copy in dma_list:
-      copy.start()
-    for copy in dma_list:
-      copy.wait()
+    jax.tree.map(lambda x: x.start(), copies)
+    jax.tree.map(lambda x: x.wait(), copies)
+
+  def chunk_copies(
+      self,
+      schedule_hbm_ref: "RpaSchedule",
+      aligned_start_step: Any,
+      num_steps: Any,
+      dma_sem: jax.Ref,
+  ) -> list[Any]:
+    """Builds HBM->SMEM (`self`) DMAs for `num_steps` steps.
+
+    Args:
+      schedule_hbm_ref: Source schedule in HBM.
+      aligned_start_step: First step to read. Must be a multiple of
+        `DMA_STEP_ALIGN`.
+      num_steps: Number of steps to read. Reads are padded to `READ_WORD_ALIGN`
+        words and capped at the SMEM chunk length.
+      dma_sem: DMA semaphore signalled by the copies.
+
+    Returns:
+      Async copy descriptors, not yet started.
+    """
+    read_size = utils.align_to(
+        self.words_per_step * num_steps, self.READ_WORD_ALIGN
+    )
+    read_size = jnp.minimum(read_size, self.data.shape[0])
+    src_off = pl.multiple_of(
+        jnp.asarray(self.words_per_step * aligned_start_step),
+        self.DMA_STEP_ALIGN,
+    )
+    return [
+        pltpu.make_async_copy(
+            schedule_hbm_ref.data.at[pl.ds(src_off, read_size)],
+            self.data.at[pl.ds(0, read_size)],
+            dma_sem,
+        )
+    ]
 
   def read_chunk_from_hbm(
       self,
@@ -415,35 +575,18 @@ class RpaSchedule:
       dma_sem: jax.Ref,
   ) -> jax.Array:
     """Reads `[start_step, start_step + num_steps)` from HBM into SMEM (`self`)."""
-    max_steps = self.max_steps_ub(self.cfgs)
     aligned_start_step = (
         start_step // self.DMA_STEP_ALIGN
     ) * self.DMA_STEP_ALIGN
     prefix_steps = start_step - aligned_start_step
     total_steps = jnp.asarray(num_steps + prefix_steps)
 
-    dma_list = []
-    for h_arr, s_arr in zip(schedule_hbm_ref.step_arrays(), self.step_arrays()):
-      s = s_arr.data
-      h = h_arr.data
-      if s.shape[0] == 0:
-        continue
-      element_size = s.shape[0] // max_steps
-      read_size = utils.align_to(
-          element_size * total_steps, self.READ_WORD_ALIGN
-      )
-      read_size = jnp.minimum(read_size, s.shape[0])
-      src_off = pl.multiple_of(
-          jnp.asarray(element_size * aligned_start_step), self.DMA_STEP_ALIGN
-      )
-      copy = pltpu.make_async_copy(
-          h.at[pl.ds(src_off, read_size)],
-          s.at[pl.ds(0, read_size)],
-          dma_sem.at[0],
-      )
+    copies = self.chunk_copies(
+        schedule_hbm_ref, aligned_start_step, total_steps, dma_sem.at[0]
+    )
+    for copy in copies:
       copy.start()
-      dma_list.append(copy)
-    for copy in dma_list:
+    for copy in copies:
       copy.wait()
     return total_steps
 
@@ -468,3 +611,85 @@ class RpaSchedule:
     self.compute_waits(0, last_step // cfgs.batch_size)
     self.write_chunk_to_hbm(schedule_hbm_ref, hbm_offset, max_steps, dma_sem)
     return hbm_offset + max_steps, 0
+
+
+class SmemPrefetch(NamedTuple):
+  """Outputs of `smem_prefetch_start`, consumed by the RPA kernel.
+
+  Attributes:
+    schedule: One schedule chunk in SMEM, with the DMAs of the first chunk in
+      flight. Its `actual_steps` is already set.
+    sem: DMA semaphore signalled by those DMAs.
+  """
+
+  schedule: RpaSchedule
+  sem: jax.Array
+
+
+def smem_prefetch_copies(
+    schedule_hbm: RpaSchedule,
+    schedule_smem: RpaSchedule,
+    sem: jax.Ref,
+    *,
+    actual_steps: jax.Array,
+) -> list[Any]:
+  """Builds async HBM->SMEM DMA descriptors for the first schedule chunk.
+
+  Callers skip these DMAs when `actual_steps == 0`.
+  """
+  # Reads are capped at the chunk length, so passing `actual_steps` rather than
+  # `min(actual_steps, max_steps_ub)` is fine.
+  return schedule_smem.chunk_copies(schedule_hbm, 0, actual_steps, sem)
+
+
+def smem_prefetch_start(
+    schedule_hbm: RpaSchedule, *, cfgs: configs.RpaConfigs
+) -> SmemPrefetch:
+  """Starts HBM->SMEM DMAs for the first schedule chunk.
+
+  This is the "start" half of a split-phase prefetch: DMAs are issued into an
+  XLA-owned SMEM output buffer and the kernel returns without waiting. The RPA
+  kernel takes the outputs as scalar-prefetch operands, used in place, and waits
+  on the returned DMA semaphore right before first use.
+
+  Args:
+    schedule_hbm: Output of `scheduler.generate_rpa_metadata`.
+    cfgs: Configuration of the kernel.
+
+  Returns:
+    The SMEM schedule chunk and the DMA semaphore to wait on.
+  """
+  schedule_smem_shape = RpaSchedule.create_shape_dtype(cfgs).scratch_shapes()
+
+  def _kernel(schedule_hbm_ref, schedule_smem_ref, sem):
+    actual_steps = schedule_hbm_ref.actual_steps[0]
+    schedule_smem_ref.actual_steps[0] = actual_steps
+
+    @pl.when(actual_steps > 0)
+    def _():
+      for copy in smem_prefetch_copies(
+          schedule_hbm_ref, schedule_smem_ref, sem, actual_steps=actual_steps
+      ):
+        copy.start()  # Waited on by the RPA kernel.
+
+  schedule_smem, sem = pl.pallas_call(
+      _kernel,
+      in_specs=[schedule_hbm.in_specs()],
+      out_specs=(
+          jax.tree.map(
+              lambda _: pl.BlockSpec(memory_space=pltpu.SMEM),
+              schedule_smem_shape,
+          ),
+          pl.BlockSpec(memory_space=pltpu.SEMAPHORE),
+      ),
+      out_shape=(schedule_smem_shape, pltpu.SemaphoreType.DMA),
+      # The in-flight DMAs that `rpa_kernel` waits on look like a side effect
+      # (XLA must not dedupe or drop the call). PURE is still safe: each call
+      # has distinct inputs and its outputs are always consumed. Side-effecting
+      # calls also fail SPMD partitioning (e.g. torch_tpu) without a sharding.
+      compiler_params=pltpu.CompilerParams(
+          has_side_effects=pltpu.SideEffectType.PURE,
+      ),
+      name="rpa_smem_prefetch_start",
+  )(schedule_hbm)
+  return SmemPrefetch(schedule=schedule_smem, sem=sem)

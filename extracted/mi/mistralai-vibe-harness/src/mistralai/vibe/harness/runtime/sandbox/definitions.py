@@ -1,6 +1,7 @@
 """Shared contracts for sandbox resources."""
 
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import PurePosixPath, PureWindowsPath
 from typing import Annotated, Literal, Protocol, Self, runtime_checkable
@@ -9,6 +10,7 @@ from pydantic import ConfigDict, Field, JsonValue, field_validator, model_valida
 
 from ...session_values import EXPERIMENTAL
 from ..model import RuntimeModel
+from .checkpoint_bookkeeping import RestoredInPlaceNotices
 from .files import (
     PREVIOUS_SANDBOX_FILES_ROOT,
     SANDBOX_FILES_ROOT,
@@ -357,6 +359,8 @@ class SandboxContinuation(RuntimeModel):
 
     sandbox: SandboxProvisioningState = Field(default_factory=UnprovisionedSandbox)
     session_started: bool = False
+    # What the sandbox's durability carries, as its ``continuation()`` returns it; None without one.
+    checkpoints: JsonObject | None = None
 
     @property
     def provider_state(self) -> JsonObject | None:
@@ -523,6 +527,28 @@ class SandboxCheckpointing(Protocol):
 
 
 @runtime_checkable
+class SandboxCheckpointOwner(Protocol):
+    """A ``SandboxCheckpointing`` sandbox whose provider serves a checkpoint only to whoever took
+    it, as when the driver can call it as one identity or another.
+
+    The Session keeps the ``checkpoint_owner`` of each checkpoint, and restores one through
+    ``create_from_owned_checkpoint``, so a checkpoint taken under another identity, as before a
+    redeploy that changed it, is restored as that identity.
+    """
+
+    @property
+    def checkpoint_owner(self) -> str:
+        """Who owns the checkpoints of the current sandbox, in the driver's own terms."""
+        ...
+
+    async def create_from_owned_checkpoint(
+        self, identity: SandboxProvisioningIdentity, checkpoint_id: str, owner: str
+    ) -> None:
+        """``create_from_checkpoint`` for a checkpoint that ``owner`` took."""
+        ...
+
+
+@runtime_checkable
 class SandboxPausing(Protocol):
     """A sandbox that can be paused instead of deleted, keeping its files, memory and processes."""
 
@@ -532,6 +558,174 @@ class SandboxPausing(Protocol):
 
     async def resume(self) -> None:
         """Resume the current sandbox; one already running stays as it is."""
+        ...
+
+
+type SandboxCheckpointLoss = Literal["saved", "stale", "empty", "revived"]
+"""Why the next sandbox restores a checkpoint. A loss: ``saved`` when the checkpoint holds the
+last change, ``stale`` when it may not, ``empty`` when none was taken. ``revived``: the first
+sandbox of a Session started again under its own id after its run ended."""
+
+
+class SandboxCheckpoint(RuntimeModel):
+    """The checkpoint a Session restores its sandbox from."""
+
+    checkpoint_id: str
+    # The change generation when the checkpoint started: it holds every change counted up to it. One
+    # started while the Session was busy is recorded one lower: what ran unseen after it, as a
+    # background process or a subagent, may be missing, so it reads as stale and the Session
+    # checkpoints again at idle, in an older build too.
+    generation: int
+    # The `checkpoint_owner` of a `SandboxCheckpointOwner` driver when it was taken: a build that
+    # predates the field refuses a state that holds it, as continuation state is forward-only. Left
+    # out when None, so the state of a driver without an owner keeps its earlier shape; a checkpoint
+    # recorded without it restores as before.
+    owner: str | None = Field(default=None, exclude_if=lambda owner: owner is None)
+    # What else the provider needs to restore it, such as the version of each directory. Left out
+    # when None, so a checkpoint that needs none carries what it always did. Every continuation
+    # carries it, so it holds references of a few KB, never content.
+    detail: JsonObject | None = Field(default=None, exclude_if=lambda value: value is None)
+
+
+@runtime_checkable
+class SandboxCheckpointRun(Protocol):
+    """The idle period a ``SandboxCheckpointJobs`` sandbox takes a checkpoint in."""
+
+    @property
+    def generation(self) -> int:
+        """The Session's change generation the checkpoint holds."""
+        ...
+
+    def current(self) -> bool:
+        """Whether a checkpoint is still worth taking: the Session is idle, nothing reached its
+        sandbox since the period began, and the sandbox was not replaced."""
+        ...
+
+    def changed(self) -> bool:
+        """Whether a command or a new sandbox reached the Session since the period began."""
+        ...
+
+    def superseded(self, generation: int) -> bool:
+        """Whether the accepted checkpoint holds every change one at ``generation`` holds."""
+        ...
+
+    def accept(self, checkpoint: SandboxCheckpoint) -> bool:
+        """Keep ``checkpoint`` as the one the next sandbox restores after a loss.
+
+        False, keeping nothing, when its sandbox was replaced meanwhile or the accepted checkpoint
+        holds a later change.
+        """
+        ...
+
+    def accept_frozen(self, checkpoint: SandboxCheckpoint) -> bool:
+        """Keep ``checkpoint``, which a job froze before the work that ended an earlier period, as
+        ``accept`` does, also once its sandbox is lost: it holds what was written before the freeze,
+        so the lost sandbox's replacement restores it.
+
+        False, keeping nothing, when a new sandbox was created meanwhile or the accepted checkpoint
+        holds a later change.
+        """
+        ...
+
+
+class SandboxRestoreRequest(RuntimeModel):
+    """What the workspace of a new ``SandboxCheckpointJobs`` sandbox starts from."""
+
+    # None for an empty workspace: the Session's first sandbox, a loss with no checkpoint, or a
+    # restore given up.
+    checkpoint: SandboxCheckpoint | None
+    # This sandbox's attempt at restoring ``checkpoint``, from 1.
+    attempt: int = Field(ge=1)
+    # The last attempt: if it fails, the next sandbox starts empty. A provider that can restore
+    # part of the checkpoint restores only what matters most in it.
+    last_attempt: bool
+    loss: SandboxCheckpointLoss | None
+    # The Session's change generation, the new sandbox counted.
+    generation: int
+
+
+class SandboxRestoreAbandonedError(Exception):
+    """Raised by ``SandboxCheckpointJobs.restore`` when no other sandbox should try the checkpoint
+    again, as after a restore that ran out of its time budget: the next sandbox starts empty
+    whatever attempts remain."""
+
+
+class SandboxRestoreOutcome(RuntimeModel):
+    """What a ``SandboxCheckpointJobs`` sandbox restored into its workspace."""
+
+    # False when ``checkpoint`` was None, or when the provider could not restore it.
+    restored: bool
+    # Only part of the checkpoint came back, as on the last attempt.
+    partial: bool = False
+
+
+@runtime_checkable
+class SandboxCheckpointJobs(Protocol):
+    """The checkpoint jobs of a sandbox whose provider checkpoints its disk in long jobs it runs
+    while the Session is idle, and restores a checkpoint into a new sandbox's workspace.
+
+    A ``SandboxCheckpointJobsFactory`` builds them from each driver, to have the Session checkpoint
+    its sandbox at each idle period and, after a loss, restore the replacement's workspace from the
+    last checkpoint. The Session decides what to take, keep, restore and tell the model; the jobs
+    run. Only commands count as changes: each idle period follows one. Checkpoints with no factory
+    checkpoint a ``SandboxCheckpointing`` driver whole instead.
+    """
+
+    @property
+    def sandbox_id(self) -> str | None:
+        """The provider's id of the current sandbox; None before one is created."""
+        ...
+
+    @property
+    def restore_attempts(self) -> int:
+        """The sandboxes that try to restore a checkpoint before the next starts empty."""
+        ...
+
+    @property
+    def notices(self) -> RestoredInPlaceNotices:
+        """What the model is told when its sandbox is replaced, in words that fit what the
+        provider's checkpoints keep."""
+        ...
+
+    def bind_jobs(self, carried: JsonObject | None) -> None:
+        """Resume from what ``jobs_continuation()`` returned in a previous run, or from an earlier
+        driver of the Session; None starts anew. Called once, before any other call."""
+        ...
+
+    def jobs_continuation(self) -> JsonObject:
+        """What the provider carries through Continue-As-New, such as a job still running.
+        Every continuation carries it, so it holds references of a few KB, never content."""
+        ...
+
+    def expired(self, provider_state: Mapping[str, JsonValue]) -> bool:
+        """Whether the sandbox's lease leaves too little time to checkpoint it; pure."""
+        ...
+
+    def work_arrived(self) -> None:
+        """A command reached the Session: a checkpoint job not yet taken is now stale."""
+        ...
+
+    async def take_checkpoint(self, run: SandboxCheckpointRun) -> None:
+        """Checkpoint the sandbox while ``run`` is current, and hand what it saved to
+        ``run.accept``; return once done or no longer current."""
+        ...
+
+    async def restore(self, request: SandboxRestoreRequest) -> SandboxRestoreOutcome:
+        """Prepare the workspace of a new sandbox, restored from ``request.checkpoint``.
+
+        Raise if the restore failed and the sandbox must be replaced: the Session counts the
+        attempt, and gives up after the last, or at once on ``SandboxRestoreAbandonedError``. The
+        Session logs nothing when it gives up: the jobs log the restore they could not make.
+
+        A job frozen on an earlier sandbox and still kept is dropped here, in the state the jobs
+        carry: never handed to ``accept_frozen`` once a new sandbox exists, also after
+        Continue-As-New.
+        """
+        ...
+
+    async def find_checkpoint(self) -> SandboxCheckpoint | None:
+        """The Session's last checkpoint, for the first sandbox of a revived Session. One that
+        raises counts as none found: the sandbox starts empty."""
         ...
 
 
@@ -582,8 +776,13 @@ __all__ = [
     "LocalHostSandboxDefinition",
     "NoSandboxDefinition",
     "ReadySandbox",
+    "SandboxCheckpoint",
+    "SandboxCheckpointJobs",
+    "SandboxCheckpointLoss",
     "SandboxCheckpointRequest",
+    "SandboxCheckpointRun",
     "SandboxCheckpointTrigger",
+    "SandboxCheckpointOwner",
     "SandboxCheckpointing",
     "SandboxCommandCeiling",
     "SandboxExecution",
@@ -591,6 +790,9 @@ __all__ = [
     "SandboxPartialResultsReader",
     "SandboxProcessReset",
     "SandboxReplacementReason",
+    "SandboxRestoreAbandonedError",
+    "SandboxRestoreOutcome",
+    "SandboxRestoreRequest",
     "SandboxHookDefinition",
     "SandboxProvisioningError",
     "SandboxProvisioningIdentity",

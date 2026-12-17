@@ -178,7 +178,6 @@ CORE_SOURCES = (
     "_bspline_fill_core.cpp",
     # `pair_reuse`'s census, which the fill reads (momwire#2063).
     "_bspline_pair_reuse_core.cpp",
-    "_bspline_transmitted_core.cpp",
     "_bspline_crossing_core.cpp",
     "_nec5_bspline_printout_core.cpp",
 )
@@ -1457,13 +1456,14 @@ def test_the_lumped_load_decks_print_their_loads(driver, tmp_path):
     committed LD deck prints (none declines) with its loading rows, so each
     path -- a series RLC in the driven segment, parallel traps, a fixed
     reactance under two volts, two loaded current sources, EZNEC's 1e-10 V
-    probe at a loaded node, an all-zero parallel card (an open) over a
-    perfect ground -- is compared byte for byte by the test above."""
+    probe at a loaded node -- is compared byte for byte by the test above.
+    The all-zero parallel card this set used to carry is refused now, with
+    the other refusal decks in `tests/fixtures/ld_parallel_all_zero`."""
     pc = _printout_compare_module()
     if pc.scipy_openblas() is None or pc.numpy_openblas() is None:
         pytest.skip("no bundled OpenBLAS beside SciPy / numpy (not a wheel install)")
     decks = sorted(LD_DECKS.glob("*.nec"))
-    assert len(decks) == 6
+    assert len(decks) == 5
     answers = pc.run_driver(driver[0]["nec5_razor_printout_driver"], decks, tmp_path)
     for path, ans in zip(decks, answers, strict=True):
         assert (ans["route"], ans["seam"], ans["raised"]) == (
@@ -2888,7 +2888,7 @@ def test_the_transmitted_projection_and_plan_in_cxx_alone_are_pythons(driver):
     extents and refusals, as the executables compute them."""
     from momwire import _below_interface as bi
     from momwire import _sommerfeld_transmitted as T
-    from momwire import bspline
+    from momwire import _below_geometry as _bg
     from momwire._sommerfeld_below import lambda_medium
 
     if not T._use_transmitted_accel():
@@ -2916,7 +2916,7 @@ def test_the_transmitted_projection_and_plan_in_cxx_alone_are_pythons(driver):
         k2,
         k_m,
         crossing=False,
-        pair_extents=bspline._pair_extents_below,
+        pair_extents=_bg.pair_extents_below,
     )
     req = (
         "plan "
@@ -2978,7 +2978,7 @@ def test_the_transmitted_projection_and_plan_in_cxx_alone_are_pythons(driver):
             k2,
             k_m,
             crossing=False,
-            pair_extents=bspline._pair_extents_below,
+            pair_extents=_bg.pair_extents_below,
         )
     req = (
         "plan "
@@ -2997,7 +2997,7 @@ def test_the_transmitted_plan_and_projection_past_the_old_cap_are_pythons(driver
     8 lambda_p cap is refused by the same name Python's sentence carries."""
     from momwire import _below_interface as bi
     from momwire import _sommerfeld_transmitted as T
-    from momwire import bspline
+    from momwire import _below_geometry as _bg
 
     if not T._use_transmitted_accel():
         pytest.skip("the transmitted accelerator is not built")
@@ -3028,7 +3028,7 @@ def test_the_transmitted_plan_and_projection_past_the_old_cap_are_pythons(driver
             k2,
             k_m,
             crossing=False,
-            pair_extents=bspline._pair_extents_below,
+            pair_extents=_bg.pair_extents_below,
         )
 
     def plan_req(ab):

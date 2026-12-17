@@ -66,20 +66,22 @@ class ModelCallRetryNotices:
         category: RetryCategory,
         detail: str,
         delay_seconds: float,
-        clock: Callable[[], float] = time.monotonic,
+        clock: Callable[[], float] | None = None,
     ) -> float:
         """Report the next retry of the call, `delay_seconds` from now.
 
         Returns the seconds left until that retry once the report is done. The caller waits
         that long, not `delay_seconds`, so the retry starts at the `retry_at` it reported, or
         as soon as the report ends when it outlasts the delay (a Workflow host's publish can
-        take seconds).
+        take seconds). `clock` times the report: by default the loop's clock, which a caller
+        that waits on the loop follows; a caller that waits on another clock passes that one.
         """
         # A clear still running would end the retry this reports.
         await self._finish_started_clear()
         self._retries += 1
         self._showing = True
-        reported_at = clock()
+        now = clock or asyncio.get_running_loop().time
+        reported_at = now()
         await self._report(
             ModelCallRetry(
                 category=category,
@@ -88,7 +90,7 @@ class ModelCallRetryNotices:
                 retry_attempt=self._retries,
             )
         )
-        return max(0.0, delay_seconds - (clock() - reported_at))
+        return max(0.0, delay_seconds - (now() - reported_at))
 
     def start_clear(self) -> None:
         """Start reporting that no retry is pending, without waiting for the report.

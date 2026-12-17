@@ -36,6 +36,7 @@ from typing_extensions import ParamSpec
 
 from bitfab import (
     baml_auto_trace,
+    google_calls,
     jev,
     patch_points,
     provider_calls,
@@ -133,6 +134,7 @@ from bitfab.sandbox_stores import SandboxStoresClient, write_sandbox_stores
 from bitfab.selective_replay import SelectiveReplayOptions, json_fingerprint
 from bitfab.serialize import (
     exceeds_readable_budget,
+    plain_json_shape,
     to_json_safe,
     too_large_reason,
 )
@@ -140,6 +142,8 @@ from bitfab.shared_span_content import (
     InputContent,
     OutputContent,
     SharedSpanContent,
+    plain_json_input,
+    plain_json_output,
 )
 from bitfab.simulation_plan import (
     CONTENT_OFF_KEY,
@@ -1660,8 +1664,7 @@ class Bitfab:
                 count. Past it, further discovered calls with capture on record
                 nothing. LLM calls (BAML, Jev, and the provider client calls
                 ``trace()`` records) never count and keep recording past it, so
-                the trace's token usage and cost stay complete; ``max_depth``
-                still applies to them.
+                the trace's token usage and cost stay complete.
             simulation_plan: Read the organization's sim plan and apply its
                 content-capture decisions (default: True). The first read starts
                 here, and a root span entered while it is in flight waits for it,
@@ -2728,6 +2731,7 @@ class Bitfab:
                 asyncio.run(_await(result))
         finally:
             _seed_context.reset(token)
+            google_calls.restore_replaced_tokens()
             unrecorded = _active_trace_states.pop(trace_id, None)
             flush_traces(timeout=30.0)
             retire_trace_metadata(trace_id)
@@ -5577,7 +5581,6 @@ class Bitfab:
         name: str | None = None,
         type: SpanType = "custom",
         mock_on_replay_default: bool = False,
-        max_depth: int | None = subtree.DEFAULT_MAX_DEPTH,
         max_captured_subtree_spans: int | None = None,
         max_payload_bytes_per_function: int | None = None,
         exclude: Collection[str] = (),
@@ -5645,8 +5648,6 @@ class Bitfab:
                 default ``mock="marked"`` strategy unless they explicitly set
                 ``mock_on_replay=False``. Automatically discovered unconfigured
                 descendants are not replay boundaries.
-            max_depth: Stop discovering below this call depth. Unbounded by
-                default. Never applies to a ``node`` or a nested ``trace``.
             max_captured_subtree_spans: Cap on discovered calls sent with
                 their inputs and outputs (default 500), so a hot loop cannot
                 produce an unbounded trace. It does not count declared nodes,
@@ -5657,8 +5658,8 @@ class Bitfab:
                 further discovered calls with capture on record nothing.
                 LLM calls (BAML, Jev, and the provider client calls ``trace()``
                 records) never count and keep recording past it, so the
-                trace's token usage and cost stay complete; ``max_depth``
-                still applies to them. Resolved from this argument, then
+                trace's token usage and cost stay complete. Resolved from this
+                argument, then
                 ``Bitfab(max_captured_subtree_spans=...)``, then
                 ``BITFAB_MAX_CAPTURED_SUBTREE_SPANS``, then 500.
             max_payload_bytes_per_function: Maximum serialized bytes of
@@ -5680,8 +5681,8 @@ class Bitfab:
                 (``"google-cloud-storage"``). Added to
                 ``Bitfab(include_packages=...)``. Only the package's own code
                 is recorded; the packages it depends on stay skipped unless
-                named too. Its calls count toward ``max_depth``,
-                ``max_captured_subtree_spans``, and
+                named too. Its calls count toward
+                ``max_captured_subtree_spans`` and
                 ``max_payload_bytes_per_function``, and ``exclude`` and nodes
                 with capture off still omit them. A name that is not installed,
                 or is part of the standard library, warns once and is ignored.
@@ -5747,7 +5748,6 @@ class Bitfab:
                     now=now_iso_timestamp,
                     roots=roots,
                     libraries=library_prefixes,
-                    max_depth=max_depth,
                     max_captured_subtree_spans=self._resolve_max_captured_subtree_spans(
                         max_captured_subtree_spans
                     ),
@@ -6975,6 +6975,20 @@ class Bitfab:
         }
         return InputMeta.build(prepared_args, prepared_kwargs, readable)
 
+    def _plain_json_input(
+        self, args: tuple[Any, ...], kwargs: dict[str, Any]
+    ) -> InputContent | None:
+        values = [*args, *kwargs.values()]
+        shape = plain_json_shape(values, _MAX_HUMAN_PAYLOAD_BYTES)
+        if shape is None:
+            return None
+        if shape.too_large:
+            stub, size = _sized_stub(_too_large_stub([]))
+            return InputContent(stub, size, None, True)
+        return plain_json_input(
+            values, list(kwargs), shape.nodes, _MAX_HUMAN_PAYLOAD_BYTES
+        )
+
     def _input_content(
         self,
         args: tuple[Any, ...],
@@ -6985,12 +6999,23 @@ class Bitfab:
             prepared = shared.input_for(args, kwargs, _MAX_HUMAN_PAYLOAD_BYTES)
             if prepared is not None:
                 return prepared
-        readable, too_large, size = self._readable_inputs(args, kwargs)
-        meta = None if too_large else self._input_meta(args, kwargs, readable)
-        content = InputContent(readable, size, meta, too_large)
+        content = self._plain_json_input(args, kwargs)
+        if content is None:
+            readable, too_large, size = self._readable_inputs(args, kwargs)
+            meta = None if too_large else self._input_meta(args, kwargs, readable)
+            content = InputContent(readable, size, meta, too_large)
         if shared is not None:
             shared.keep_input(args, kwargs, content)
         return content
+
+    def _plain_json_output(self, result: Any) -> OutputContent | None:
+        shape = plain_json_shape([result], _MAX_HUMAN_PAYLOAD_BYTES)
+        if shape is None:
+            return None
+        if shape.too_large:
+            stub, size = _sized_stub(_too_large_stub(result))
+            return OutputContent(stub, size, None)
+        return plain_json_output(result, shape.nodes, _MAX_HUMAN_PAYLOAD_BYTES)
 
     def _output_content(
         self, result: Any, shared: SharedSpanContent | None
@@ -6998,13 +7023,17 @@ class Bitfab:
         prepared = shared.output_for(result) if shared is not None else None
         if prepared is not None:
             return prepared
-        readable, too_large, size = self._readable_output(result)
-        meta = (
-            None
-            if too_large
-            else build_output_meta(self._prepare_for_serialization(result), readable)
-        )
-        content = OutputContent(readable, size, meta)
+        content = self._plain_json_output(result)
+        if content is None:
+            readable, too_large, size = self._readable_output(result)
+            meta = (
+                None
+                if too_large
+                else build_output_meta(
+                    self._prepare_for_serialization(result), readable
+                )
+            )
+            content = OutputContent(readable, size, meta)
         if shared is not None:
             shared.keep_output(result, content)
         return content
@@ -7407,7 +7436,6 @@ class BitfabFunction:
         name: str | None = None,
         type: SpanType = "custom",
         mock_on_replay_default: bool = False,
-        max_depth: int | None = subtree.DEFAULT_MAX_DEPTH,
         max_captured_subtree_spans: int | None = None,
         max_payload_bytes_per_function: int | None = None,
         exclude: Collection[str] = (),
@@ -7423,7 +7451,6 @@ class BitfabFunction:
             name: Root span name. Defaults to the decorated function name.
             type: Root span type. Descendants are typed ``"function"``.
             mock_on_replay_default: Replay-mocking default for configured nodes.
-            max_depth: Maximum number of recorded descendant levels.
             max_captured_subtree_spans: Cap on discovered calls sent with
                 their inputs and outputs (default 500), so a hot loop cannot
                 produce an unbounded trace. It does not count declared nodes,
@@ -7434,8 +7461,8 @@ class BitfabFunction:
                 further discovered calls with capture on record nothing.
                 LLM calls (BAML, Jev, and the provider client calls ``trace()``
                 records) never count and keep recording past it, so the
-                trace's token usage and cost stay complete; ``max_depth``
-                still applies to them. Resolved from this argument, then
+                trace's token usage and cost stay complete. Resolved from this
+                argument, then
                 ``Bitfab(max_captured_subtree_spans=...)``, then
                 ``BITFAB_MAX_CAPTURED_SUBTREE_SPANS``, then 500.
             max_payload_bytes_per_function: Maximum serialized bytes of
@@ -7459,7 +7486,6 @@ class BitfabFunction:
             name=name,
             type=type,
             mock_on_replay_default=mock_on_replay_default,
-            max_depth=max_depth,
             max_captured_subtree_spans=max_captured_subtree_spans,
             max_payload_bytes_per_function=max_payload_bytes_per_function,
             exclude=exclude,

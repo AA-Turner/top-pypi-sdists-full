@@ -1439,9 +1439,14 @@ class LaneSegment(_Node):
     shape: Literal["any", "straight", "curved_left", "curved_right"] = "any"
     stop_line: Tristate = "any"
     traffic_light_stop_line: Tristate = "any"
+    private: Tristate = "any"
 
     _yes_no = field_validator(
-        "opposite_lane", "stop_line", "traffic_light_stop_line", mode="before"
+        "opposite_lane",
+        "stop_line",
+        "traffic_light_stop_line",
+        "private",
+        mode="before",
     )(classmethod(lambda cls, v: _tristate_from_yaml(v)))
 
     def summary(self) -> str:
@@ -1460,6 +1465,7 @@ class LaneSegment(_Node):
             ("opposite_lane", "opposite lane"),
             ("stop_line", "stop line"),
             ("traffic_light_stop_line", "signal stop line"),
+            ("private", "private area"),
         ):
             value = getattr(self, name)
             if value != "any":
@@ -1479,8 +1485,9 @@ class JunctionPath(_Node):
     after: LengthRange = Field(default_factory=LengthRange)
     path: Optional[int] = Field(default=None, ge=1)
     crosses: Tristate = "any"
+    private: Tristate = "any"
 
-    _yes_no = field_validator("crosses", mode="before")(
+    _yes_no = field_validator("crosses", "private", mode="before")(
         classmethod(lambda cls, v: _tristate_from_yaml(v))
     )
     _path_not_a_bool = field_validator("path", mode="before")(_refuse_bool)
@@ -1495,6 +1502,7 @@ class JunctionSegment(_Node):
     kind: Literal["junction"] = "junction"
     turn: Literal["any", "left", "right", "straight"] = "any"
     traffic_light: Tristate = "any"
+    traffic_light_arrow: Tristate = "any"
     crossing_from_left: Tristate = "any"
     crossing_from_right: Tristate = "any"
     crossing_from_opposite: Tristate = "any"
@@ -1506,9 +1514,11 @@ class JunctionSegment(_Node):
     crosswalk_exit: Tristate = "any"
     paths: list[JunctionPath] = Field(default_factory=list)
     length: LengthRange = Field(default_factory=LengthRange)
+    private: Tristate = "any"
 
     _yes_no = field_validator(
         "traffic_light",
+        "traffic_light_arrow",
         "crossing_from_left",
         "crossing_from_right",
         "crossing_from_opposite",
@@ -1517,6 +1527,7 @@ class JunctionSegment(_Node):
         "approach_from_opposite",
         "crosswalk_entry",
         "crosswalk_exit",
+        "private",
         mode="before",
     )(classmethod(lambda cls, v: _tristate_from_yaml(v)))
 
@@ -1529,6 +1540,7 @@ class JunctionSegment(_Node):
             parts.append(f"length {_range_text(self.length, 'm')}")
         for name, label in (
             ("traffic_light", "traffic light"),
+            ("traffic_light_arrow", "arrow for the turn"),
             ("crossing_from_left", "crossing from left"),
             ("crossing_from_right", "crossing from right"),
             ("crossing_from_opposite", "crossing from opposite"),
@@ -1537,6 +1549,7 @@ class JunctionSegment(_Node):
             ("approach_from_opposite", "way in from opposite"),
             ("crosswalk_entry", "crosswalk on entry"),
             ("crosswalk_exit", "crosswalk on exit"),
+            ("private", "private area"),
         ):
             value = getattr(self, name)
             if value != "any":
@@ -1547,6 +1560,8 @@ class JunctionSegment(_Node):
                 text += f" (path {path.path} from the left)"
             if path.crosses != "any":
                 text += f" (crosses the ego's way: {path.crosses})"
+            if path.private != "any":
+                text += f" (private area: {path.private})"
             for name in ("before", "after"):
                 reach = _range_text(getattr(path, name), "m")
                 if reach != "any":
@@ -1583,6 +1598,37 @@ RouteSegment = Annotated[
 ]
 
 
+class EgoStop(_Node):
+    """A place along the route where the ego stops on its way, and for how
+    long: a route bus at a bus stop (``route.model.EgoStopSpec``).
+
+    Attributes:
+        anchor: The named point ``ds`` counts from; ``None`` the route's start.
+        ds: Metres along the route from the anchor.
+        offset: Metres off the lane's centreline, positive to the left.
+        dwell_s: Seconds the ego stands there before it drives on.
+    """
+
+    anchor: Optional[str] = None
+    ds: float = Field(default=0.0, allow_inf_nan=False)
+    offset: float = Field(default=0.0, allow_inf_nan=False)
+    dwell_s: float = Field(default=10.0, gt=0.0, allow_inf_nan=False)
+
+    _numbers_not_bools = field_validator("ds", "offset", "dwell_s", mode="before")(
+        _refuse_bool
+    )
+
+    @field_validator("anchor")
+    @classmethod
+    def _check_anchor(cls, value: Optional[str]) -> Optional[str]:
+        from ..route.model import parse_anchor  # noqa: PLC0415
+
+        if value is None or not value.strip():
+            return None
+        parse_anchor(value)
+        return value.strip()
+
+
 class RouteSearch(_Node):
     """A logical scenario's route: the ego's drive as a pattern of road.
 
@@ -1599,24 +1645,33 @@ class RouteSearch(_Node):
         segments: The pattern, in driving order.
         ego_spawn_s: Where the ego spawns, metres along the route from its
             start.
+        ego_spawn_d_lane: How many same-direction lanes across from the route
+            the ego spawns (``+1`` left, ``-1`` right): an ego that must
+            change lanes to follow the route.
         ego_goal: Whether the ego's goal is the route's end.
         ego_goal_margin: How far before the route's end the goal is (m).
         match_index: Which match a run that was not expanded takes.
         max_matches: How many matches the search returns at most.
         seed: Shuffle the matches with this seed before ``max_matches`` cuts
             the list; ``None`` keeps them sorted by lanelet ids.
+        ego_stops: Where along the route the ego stops on its way to its
+            goal, in order, ahead of its spawn.
     """
 
     segments: list[RouteSegment] = Field(default_factory=list)
     #: May be an expression over the document's parameters, as a length is.
     ego_spawn_s: NonNegativeNumberOrExpression = 0.0
+    ego_spawn_d_lane: int = 0
     ego_goal: bool = True
     ego_goal_margin: NonNegativeNumberOrExpression = 0.0
     match_index: int = Field(default=0, ge=0)
     max_matches: int = Field(default=64, ge=1, le=1000)
     seed: Optional[int] = None
+    ego_stops: list[EgoStop] = Field(default_factory=list)
 
-    @field_validator("match_index", "max_matches", "seed", mode="before")
+    @field_validator(
+        "match_index", "max_matches", "seed", "ego_spawn_d_lane", mode="before"
+    )
     @classmethod
     def _not_a_bool(cls, value: Any) -> Any:
         """Refuse ``true`` / ``false`` for a count, which pydantic reads as 1 / 0.
@@ -1643,6 +1698,10 @@ class RouteSearch(_Node):
         ``paths``, as it did before they existed.
         """
         out = cast(dict[str, Any], self.model_dump(mode="json", exclude_none=True))
+        if not out.get("ego_spawn_d_lane"):
+            out.pop("ego_spawn_d_lane", None)
+        if not out.get("ego_stops"):
+            out.pop("ego_stops", None)
         for segment in out.get("segments", []):
             if segment.get("paths") == []:
                 del segment["paths"]
@@ -1652,8 +1711,9 @@ class RouteSearch(_Node):
                 for name in ("before", "after"):
                     if path.get(name) == {}:
                         del path[name]
-                if path.get("crosses") == "any":
-                    del path["crosses"]
+                for name in ("crosses", "private"):
+                    if path.get(name) == "any":
+                        del path[name]
         return out
 
 

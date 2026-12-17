@@ -9,6 +9,7 @@ import shlex
 import tarfile
 import tempfile
 import time
+import uuid
 from collections.abc import Sequence
 from contextlib import suppress
 from pathlib import Path, PurePosixPath
@@ -17,6 +18,7 @@ from typing import Annotated, Any, Literal, Protocol, cast
 from pydantic import Field, JsonValue
 
 from ....sandbox_helpers.shell import with_command_shell
+from ...logging import get_logger
 from ...model import RuntimeModel
 from ..definitions import (
     DEFAULT_WORKSPACE,
@@ -55,6 +57,8 @@ from ..port import (
 )
 from ..provisioning import SandboxSetupScriptFailedError
 
+logger = get_logger(__name__)
+
 _LOCAL_DOCKER_SANDBOX_ID_PREFIX = "agents-sdk-local-"
 _LOCAL_DOCKER_SETUP_POLL_INTERVAL_SECONDS = 0.1
 _CONTAINER_FILES_ROOT = PurePosixPath(SANDBOX_FILES_ROOT)
@@ -63,6 +67,8 @@ _CONTAINER_FILES_ROOT = PurePosixPath(SANDBOX_FILES_ROOT)
 _LOCAL_DOCKER_KILL_GRACE_SECONDS = 5
 # The output of `id -u && id -g`: the uid, then the gid.
 _ID_OUTPUT = re.compile(rb"\s*([0-9]+)\s+([0-9]+)\s*")
+_LOCAL_DOCKER_RUNS_FOLDER = "/tmp/.vibe-harness-runs"  # noqa: S108
+_LOCAL_DOCKER_STOP_WAIT_SECONDS = 5
 # Runs `$3 -lc "$4"` with a limit of `$1` seconds. Docker's exec API has no deadline, and the
 # image's `timeout` differs: BusyBox's signals only the shell, so its children keep running. The
 # command gets its own process group, which the watchdog sends SIGTERM at the limit, then SIGKILL
@@ -70,15 +76,19 @@ _ID_OUTPUT = re.compile(rb"\s*([0-9]+)\s+([0-9]+)\s*")
 # host sandbox; one that exits 124 itself keeps it. The watchdog is killed by PID as well as by
 # group: a command that ends at once can end before the watchdog has its own group, and missing it
 # would report a timeout after the full limit. POSIX sh only: the image's `sh` may be dash.
+# `_LOCAL_DOCKER_STOP_SCRIPT` finds the group in the file named after the run `$5` in folder `$6`.
 _LOCAL_DOCKER_EXECUTE_SCRIPT = """\
 command -v setsid >/dev/null 2>&1 || {
   echo "The Local Docker sandbox image has no setsid command, which the sandbox needs to stop \
 a command at its time limit: use an image with util-linux or BusyBox" >&2
   exit 127
 }
+runs=$6
+mkdir -p "$runs" 2>/dev/null
+[ -e "$runs/$5.stop" ] && exit 130
 timed_out=
 trap 'timed_out=1' USR1
-setsid "$3" -lc "$4" &
+setsid sh -c '{ echo "$$" >"$0"; } 2>/dev/null; exec "$1" -lc "$2"' "$runs/$5" "$3" "$4" &
 command=$!
 setsid sh -c 'sleep "$1"; kill -s USR1 "$2"
   kill -s TERM -- "-$3"; sleep "$4"; kill -s KILL -- "-$3"' \
@@ -89,6 +99,7 @@ while :; do
   status=$?
   kill -0 "$command" 2>/dev/null || break
 done
+rm -f "$runs/$5"
 kill -s KILL "$watchdog" 2>/dev/null
 kill -s KILL -- "-$watchdog" 2>/dev/null
 wait "$watchdog" 2>/dev/null
@@ -98,6 +109,25 @@ if [ -n "$timed_out" ]; then
   exit 124
 fi
 exit "$status"
+"""
+# Stops run `$1` in folder `$3` as its time limit does; a run not started yet never starts.
+_LOCAL_DOCKER_STOP_SCRIPT = """\
+runs=$3
+mkdir -p "$runs" 2>/dev/null
+{ : >"$runs/$1.stop"; } 2>/dev/null
+tries=0
+while [ ! -s "$runs/$1" ] && [ "$tries" -lt $(($4 * 10)) ]; do sleep 0.1; tries=$((tries + 1)); done
+command=$(cat "$runs/$1" 2>/dev/null)
+[ -n "$command" ] || exit 0
+rm -f "$runs/$1.stop"
+kill -s TERM -- "-$command" 2>/dev/null
+tries=0
+while kill -0 "-$command" 2>/dev/null && [ "$tries" -lt $(($2 * 10)) ]; do
+  sleep 0.1
+  tries=$((tries + 1))
+done
+kill -s KILL -- "-$command" 2>/dev/null
+exit 0
 """
 
 
@@ -479,15 +509,42 @@ def _run_local_docker_setup_script(
 async def run_local_docker_command(
     request: LocalDockerExecuteRequest,
 ) -> SandboxExecuteResult:
-    """Run the command in the container."""
+    """Run the command in the container, and stop it there when the call is cancelled."""
 
-    # TODO: a cancel reaches the call with the thread still running. The to_thread await is then
-    # cancelled, but the command keeps running in the container until its timeout; propagate
-    # the cancel to kill it.
-    return await asyncio.to_thread(_execute_local_docker, request)
+    run_id = uuid.uuid4().hex
+    try:
+        return await asyncio.to_thread(_execute_local_docker, request, run_id)
+    except asyncio.CancelledError:
+        await asyncio.to_thread(_stop_local_docker_command, request.container_name, run_id)
+        raise
 
 
-def _execute_local_docker(request: LocalDockerExecuteRequest) -> SandboxExecuteResult:
+def _stop_local_docker_command(container_name: str, run_id: str) -> None:
+    import docker  # type: ignore[reportMissingModuleSource]  # noqa: PLC0415
+
+    try:
+        container = cast(Any, docker).from_env(timeout=60).containers.get(container_name)
+        container.exec_run(
+            [
+                "sh",
+                "-c",
+                _LOCAL_DOCKER_STOP_SCRIPT,
+                "vibe-stop",
+                run_id,
+                str(_LOCAL_DOCKER_KILL_GRACE_SECONDS),
+                _LOCAL_DOCKER_RUNS_FOLDER,
+                str(_LOCAL_DOCKER_STOP_WAIT_SECONDS),
+            ]
+        )
+    except Exception as error:  # noqa: BLE001
+        logger.warning(
+            "Failed to stop a cancelled Local Docker sandbox command",
+            container_name=container_name,
+            error_type=type(error).__name__,
+        )
+
+
+def _execute_local_docker(request: LocalDockerExecuteRequest, run_id: str) -> SandboxExecuteResult:
     import docker  # type: ignore[reportMissingModuleSource]  # noqa: PLC0415
 
     client = cast(Any, docker).from_env(
@@ -504,6 +561,8 @@ def _execute_local_docker(request: LocalDockerExecuteRequest) -> SandboxExecuteR
             str(_LOCAL_DOCKER_KILL_GRACE_SECONDS),
             request.shell,
             request.command,
+            run_id,
+            _LOCAL_DOCKER_RUNS_FOLDER,
         ],
         workdir=request.cwd,
         environment=request.env or None,

@@ -29,6 +29,7 @@ from botocore.exceptions import ClientError as BotocoreClientError
 from .paginator import (
     ListEmailIdentityCertificatesPaginator,
     ListMultiRegionEndpointsPaginator,
+    ListRecommendationEventsPaginator,
     ListReputationEntitiesPaginator,
     ListResourceTenantsPaginator,
     ListTenantResourcesPaginator,
@@ -47,6 +48,8 @@ from .type_defs import (
     CreateDedicatedIpPoolRequestTypeDef,
     CreateDeliverabilityTestReportRequestTypeDef,
     CreateDeliverabilityTestReportResponseTypeDef,
+    CreateDnsSetupUrlRequestTypeDef,
+    CreateDnsSetupUrlResponseTypeDef,
     CreateEmailIdentityPolicyRequestTypeDef,
     CreateEmailIdentityRequestTypeDef,
     CreateEmailIdentityResponseTypeDef,
@@ -111,12 +114,15 @@ from .type_defs import (
     GetEmailTemplateResponseTypeDef,
     GetExportJobRequestTypeDef,
     GetExportJobResponseTypeDef,
+    GetHealthResponseTypeDef,
     GetImportJobRequestTypeDef,
     GetImportJobResponseTypeDef,
     GetMessageInsightsRequestTypeDef,
     GetMessageInsightsResponseTypeDef,
     GetMultiRegionEndpointRequestTypeDef,
     GetMultiRegionEndpointResponseTypeDef,
+    GetRecommendationRequestTypeDef,
+    GetRecommendationResponseTypeDef,
     GetReputationEntityRequestTypeDef,
     GetReputationEntityResponseTypeDef,
     GetSuppressedDestinationRequestTypeDef,
@@ -149,6 +155,8 @@ from .type_defs import (
     ListImportJobsResponseTypeDef,
     ListMultiRegionEndpointsRequestTypeDef,
     ListMultiRegionEndpointsResponseTypeDef,
+    ListRecommendationEventsRequestTypeDef,
+    ListRecommendationEventsResponseTypeDef,
     ListRecommendationsRequestTypeDef,
     ListRecommendationsResponseTypeDef,
     ListReputationEntitiesRequestTypeDef,
@@ -206,6 +214,7 @@ from .type_defs import (
     UpdateCustomVerificationEmailTemplateRequestTypeDef,
     UpdateEmailIdentityPolicyRequestTypeDef,
     UpdateEmailTemplateRequestTypeDef,
+    UpdateRecommendationRequestTypeDef,
     UpdateReputationEntityCustomerManagedStatusRequestTypeDef,
     UpdateReputationEntityPolicyRequestTypeDef,
 )
@@ -226,6 +235,7 @@ class Exceptions(BaseClientExceptions):
     ClientError: type[BotocoreClientError]
     ConcurrentModificationException: type[BotocoreClientError]
     ConflictException: type[BotocoreClientError]
+    DnsSetupNotSupportedException: type[BotocoreClientError]
     InternalServiceErrorException: type[BotocoreClientError]
     InvalidNextTokenException: type[BotocoreClientError]
     LimitExceededException: type[BotocoreClientError]
@@ -366,6 +376,17 @@ class SESV2Client(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sesv2/client/create_deliverability_test_report.html)
         [Show types-boto3 documentation](https://youtype.github.io/types_boto3_docs/types_boto3_sesv2/client/#create_deliverability_test_report)
+        """
+
+    def create_dns_setup_url(
+        self, **kwargs: Unpack[CreateDnsSetupUrlRequestTypeDef]
+    ) -> CreateDnsSetupUrlResponseTypeDef:
+        """
+        Returns a DNS setup URL that you open at the DNS provider of a domain identity
+        to review and approve the DNS records that Amazon SES recommends.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sesv2/client/create_dns_setup_url.html)
+        [Show types-boto3 documentation](https://youtype.github.io/types_boto3_docs/types_boto3_sesv2/client/#create_dns_setup_url)
         """
 
     def create_email_identity(
@@ -789,6 +810,15 @@ class SESV2Client(BaseClient):
         [Show types-boto3 documentation](https://youtype.github.io/types_boto3_docs/types_boto3_sesv2/client/#get_export_job)
         """
 
+    def get_health(self) -> GetHealthResponseTypeDef:
+        """
+        Retrieves the health of your Amazon SES account in the current Amazon Web
+        Services Region: a score out of 100, its status, and the state of each vital.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sesv2/client/get_health.html)
+        [Show types-boto3 documentation](https://youtype.github.io/types_boto3_docs/types_boto3_sesv2/client/#get_health)
+        """
+
     def get_import_job(
         self, **kwargs: Unpack[GetImportJobRequestTypeDef]
     ) -> GetImportJobResponseTypeDef:
@@ -819,6 +849,17 @@ class SESV2Client(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sesv2/client/get_multi_region_endpoint.html)
         [Show types-boto3 documentation](https://youtype.github.io/types_boto3_docs/types_boto3_sesv2/client/#get_multi_region_endpoint)
+        """
+
+    def get_recommendation(
+        self, **kwargs: Unpack[GetRecommendationRequestTypeDef]
+    ) -> GetRecommendationResponseTypeDef:
+        """
+        Retrieves details about a recommendation for your Amazon SES account in the
+        current Amazon Web Services Region.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sesv2/client/get_recommendation.html)
+        [Show types-boto3 documentation](https://youtype.github.io/types_boto3_docs/types_boto3_sesv2/client/#get_recommendation)
         """
 
     def get_reputation_entity(
@@ -991,6 +1032,18 @@ class SESV2Client(BaseClient):
         [Show types-boto3 documentation](https://youtype.github.io/types_boto3_docs/types_boto3_sesv2/client/#list_multi_region_endpoints)
         """
 
+    def list_recommendation_events(
+        self, **kwargs: Unpack[ListRecommendationEventsRequestTypeDef]
+    ) -> ListRecommendationEventsResponseTypeDef:
+        """
+        Lists the history of a recommendation in your Amazon SES account in the current
+        Amazon Web Services Region: what Amazon SES observed, each decision and change,
+        and what Amazon SES observed after a change.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sesv2/client/list_recommendation_events.html)
+        [Show types-boto3 documentation](https://youtype.github.io/types_boto3_docs/types_boto3_sesv2/client/#list_recommendation_events)
+        """
+
     def list_recommendations(
         self, **kwargs: Unpack[ListRecommendationsRequestTypeDef]
     ) -> ListRecommendationsResponseTypeDef:
@@ -1151,7 +1204,7 @@ class SESV2Client(BaseClient):
         self, **kwargs: Unpack[PutConfigurationSetDeliveryOptionsRequestTypeDef]
     ) -> dict[str, Any]:
         """
-        Associate a configuration set with a dedicated IP pool.
+        Specify the delivery options for a configuration set.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sesv2/client/put_configuration_set_delivery_options.html)
         [Show types-boto3 documentation](https://youtype.github.io/types_boto3_docs/types_boto3_sesv2/client/#put_configuration_set_delivery_options)
@@ -1448,6 +1501,17 @@ class SESV2Client(BaseClient):
         [Show types-boto3 documentation](https://youtype.github.io/types_boto3_docs/types_boto3_sesv2/client/#update_email_template)
         """
 
+    def update_recommendation(
+        self, **kwargs: Unpack[UpdateRecommendationRequestTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Records your decision on a recommendation in your Amazon SES account in the
+        current Amazon Web Services Region.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sesv2/client/update_recommendation.html)
+        [Show types-boto3 documentation](https://youtype.github.io/types_boto3_docs/types_boto3_sesv2/client/#update_recommendation)
+        """
+
     def update_reputation_entity_customer_managed_status(
         self, **kwargs: Unpack[UpdateReputationEntityCustomerManagedStatusRequestTypeDef]
     ) -> dict[str, Any]:
@@ -1483,6 +1547,17 @@ class SESV2Client(BaseClient):
     def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["list_multi_region_endpoints"]
     ) -> ListMultiRegionEndpointsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sesv2/client/get_paginator.html)
+        [Show types-boto3 documentation](https://youtype.github.io/types_boto3_docs/types_boto3_sesv2/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_recommendation_events"]
+    ) -> ListRecommendationEventsPaginator:
         """
         Create a paginator for an operation.
 

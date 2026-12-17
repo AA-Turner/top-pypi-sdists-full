@@ -14,7 +14,9 @@
 # ==============================================================================
 
 import dataclasses
+import functools
 from typing import cast, override
+from unittest import mock
 from absl.testing import absltest
 from absl.testing import parameterized
 import chex
@@ -292,20 +294,33 @@ class PallasMosaicGpuKernelSm100FP8QuantTest(_Sm100QuantTestBase):
     chex.assert_trees_all_equal(out.qvalue, out2.qvalue)
     chex.assert_trees_all_equal(out.scale, out2.scale)
 
-  @parameterized.product(block_k=(128,), activation=(None, test_base.relu))
-  def test_relaxed_activation_subchannel(self, block_k, activation):
+  # A weight subchannel of 2x the activation subchannel gives the same scale
+  # shape as the packed [scale | x_sum] layout. The `float32` case checks that a
+  # plain float32-scale lhs outside the 2x shape takes the plain branch.
+  @parameterized.product(
+      case=(
+          (128, 256, jnp.bfloat16),
+          (128, 512, jnp.bfloat16),
+          (256, 512, jnp.bfloat16),
+          (128, 512, jnp.float32),
+      ),
+      block_k=(128,),
+      activation=(None, test_base.relu),
+  )
+  def test_relaxed_activation_subchannel(self, case, block_k, activation):
+    a_subchannel, weight_subchannel, dtype = case
     num_groups, m, k, n = 8, 512, 512, 512
     a, b, group_sizes = self._create_inputs(
         num_groups,
         m,
         k,
         n,
-        jnp.bfloat16,
+        dtype,
         use_as_qarray=False,
         quant_a_dtype=jnp.float8_e4m3fn,
-        a_tile_shape=(1, 128),
+        a_tile_shape=(1, a_subchannel),
         quant_b_dtype=jnp.int4,
-        b_tile_shape=(1, 512, 1),
+        b_tile_shape=(1, weight_subchannel, 1),
     )
     config = dataclasses.replace(
         _CONFIG, block_m=16, block_n=128, block_k=block_k
@@ -355,6 +370,83 @@ class PallasMosaicGpuKernelSm100FP8QuantTest(_Sm100QuantTestBase):
     )
     expected = test_base.ref(a, b, group_sizes)
     chex.assert_trees_all_close(actual, expected, atol=0.01, rtol=0.005)
+
+  def _precomputed_group_info(self):
+    """Makes group info a constant, as if an earlier kernel had computed it."""
+    group_info_cls = pallas_mosaic_gpu.common.GroupInfo
+    create_aligned = group_info_cls.create_aligned
+
+    def create(*args, **kwargs):
+      with jax.ensure_compile_time_eval():
+        info = create_aligned(*args, **kwargs)
+        return group_info_cls(
+            *dataclasses.astuple(info),
+            precomputed_num_non_empty_blocks=info.num_non_empty_blocks,
+        )
+
+    return mock.patch.object(group_info_cls, "create_aligned", create)
+
+  @parameterized.parameters(False, True)
+  def test_pdl_weight_prefetch(self, collective):
+    num_groups, m, k, n = 8, 1024, 512, 2048
+    sub = 256
+    kwargs = dict(
+        random_groups=True,
+        quant_a_dtype=jnp.float8_e4m3fn,
+        a_tile_shape=(1, sub),
+        quant_b_dtype=jnp.int4,
+        b_tile_shape=(1, sub, 1),
+    )
+    a, w1, group_sizes = self._create_inputs(
+        num_groups, m, k, n, jnp.bfloat16, **kwargs
+    )
+    _, w2, _ = self._create_inputs(num_groups, m, n, k, jnp.bfloat16, **kwargs)
+    config = dataclasses.replace(
+        _CONFIG,
+        block_m=32 if collective else 16,
+        block_k=sub,
+        collective=collective,
+    )
+    kernel = sm100_quant_x8.ragged_dot_gpu_quant_x8_blackwell_kernel
+
+    def chain(a, w1, w2, pdl):
+      h = kernel(a, w1, group_sizes, jnp.bfloat16, config, test_base.relu)
+      # `lhs` of the second kernel is written by the kernel right before it.
+      h = qwix.quantize(
+          cast(jax.Array, h), jnp.float8_e4m3fn, tiled_axes={0: 1, 1: sub}
+      )
+      return kernel(
+          h, w2, group_sizes, jnp.bfloat16, config, pdl_weight_prefetch=pdl
+      )
+
+    count = int(group_sizes.sum())
+    with self._precomputed_group_info():
+      chain_pdl = jax.jit(functools.partial(chain, pdl=True))
+      chain_ref = jax.jit(functools.partial(chain, pdl=False))
+      for shift in range(8):
+        # New data in every call: a read of stale `lhs` shows up as a mismatch.
+        a_i = dataclasses.replace(a, qvalue=jnp.roll(a.qvalue, shift, axis=0))
+        chex.assert_trees_all_equal(
+            chain_pdl(a_i, w1, w2)[:count], chain_ref(a_i, w1, w2)[:count]
+        )
+
+  def test_pdl_weight_prefetch_needs_precomputed_group_info(self):
+    a, b, group_sizes = self._create_inputs(
+        8,
+        512,
+        256,
+        512,
+        jnp.bfloat16,
+        quant_a_dtype=jnp.float8_e4m3fn,
+        a_tile_shape=(1, 256),
+        quant_b_dtype=jnp.int4,
+        b_tile_shape=(1, 256, 1),
+    )
+    config = dataclasses.replace(_CONFIG, block_k=256)
+    with self.assertRaisesRegex(NotImplementedError, "group info"):
+      sm100_quant_x8.ragged_dot_gpu_quant_x8_blackwell_kernel(
+          a, b, group_sizes, jnp.bfloat16, config, pdl_weight_prefetch=True
+      )
 
   def _offline_permute_inputs(self, m=512):
     num_groups, k, n = 8, 1024, 512
@@ -667,7 +759,13 @@ class PallasMosaicGpuKernelSm100FP8QuantTest(_Sm100QuantTestBase):
 
     def epi_qtype(lhs, rhs, pet):
       ba = pallas_mosaic_gpu.op.BoundArguments(
-          op, {"lhs": lhs, "rhs": rhs, "preferred_element_type": pet}
+          op,
+          {
+              "lhs": lhs,
+              "rhs": rhs,
+              "preferred_element_type": pet,
+              "ragged_dot_dimension_numbers": base.DEFAULT_RAGGED_DOT_DIM_NUMS,
+          },
       )
       return op._get_heuristics_config(ba).epilogue_quant_qtype
 
@@ -682,7 +780,13 @@ class PallasMosaicGpuKernelSm100FP8QuantTest(_Sm100QuantTestBase):
 
     def epi_qtype_disabled(lhs, rhs, pet):
       ba = pallas_mosaic_gpu.op.BoundArguments(
-          op_disabled, {"lhs": lhs, "rhs": rhs, "preferred_element_type": pet}
+          op_disabled,
+          {
+              "lhs": lhs,
+              "rhs": rhs,
+              "preferred_element_type": pet,
+              "ragged_dot_dimension_numbers": base.DEFAULT_RAGGED_DOT_DIM_NUMS,
+          },
       )
       return op_disabled._get_heuristics_config(ba).epilogue_quant_qtype
 
@@ -843,6 +947,113 @@ class PallasMosaicGpuKernelSm100I8QuantTest(_Sm100QuantTestBase):
         use_as_qarray,
         activation,
         task,
+    )
+
+
+class PallasMosaicGpuKernelSm100Bf16I8QuantTest(parameterized.TestCase):
+  """Tests for SM100 bf16 x int8 quantized ragged dot."""
+
+  def setUp(self):
+    if jax.default_backend() == "tpu":
+      self.skipTest("Not supported on TPUs.")
+    if not gpu_utils.is_sm100():
+      self.skipTest("Not supported on non-sm100 GPUs.")
+    super().setUp()
+
+  def _create_inputs(self, *, use_as_qarray: bool):
+    num_groups, m, k, n = 8, 512, 512, 512
+    ka, kb, kg = jax.random.split(
+        jax.random.key(sum(self._testMethodName.encode())), 3
+    )
+    a = (0.1 * jax.random.normal(ka, (m, k), dtype=jnp.float32)).astype(
+        jnp.bfloat16
+    )
+    b_bf16 = (
+        0.1 * jax.random.normal(kb, (num_groups, k, n), dtype=jnp.float32)
+    ).astype(jnp.bfloat16)
+    tiled_axes = {0: 1, 1: 256, 2: 1}
+    if use_as_qarray:
+      b = quantization.AsQArray(b_bf16, jnp.int8, tiled_axes=tiled_axes)
+    else:
+      b = qwix.quantize(b_bf16, jnp.int8, tiled_axes=tiled_axes)
+    group_sizes = jax.random.randint(
+        kg, (num_groups,), 0, m // num_groups, dtype=jnp.int32
+    )
+    return a, b, group_sizes
+
+  @parameterized.named_parameters(
+      dict(testcase_name="in_loop_k128", block_k=128),
+      dict(testcase_name="in_loop_k256", block_k=256),
+      dict(
+          testcase_name="in_loop_relu",
+          block_k=128,
+          activation=test_base.relu,
+      ),
+      dict(testcase_name="post_scale_k128", block_k=128, post_scale=True),
+      dict(testcase_name="post_scale_k256", block_k=256, post_scale=True),
+      dict(testcase_name="collective", block_k=128, collective=True),
+      dict(
+          testcase_name="collective_post_scale",
+          block_k=128,
+          collective=True,
+          post_scale=True,
+      ),
+  )
+  def test_bf16_xi8_configs(
+      self,
+      block_k,
+      collective=False,
+      post_scale=False,
+      activation=None,
+  ):
+    a, b, group_sizes = self._create_inputs(use_as_qarray=False)
+    config = pallas_mosaic_gpu.Config(
+        block_m=64,
+        block_n=128,
+        block_k=block_k,
+        num_stages=2,
+        split_k=1,
+        collective=collective,
+        post_scale=post_scale,
+    )
+    op = pallas_mosaic_gpu.PallasMosaicGpuRaggedDot(config=config)
+    actual = op(a, b, group_sizes=group_sizes, activation=activation)
+    expected = test_base.ref(a, b, group_sizes, activation)
+    count = int(sum(group_sizes))
+    chex.assert_trees_all_close(
+        actual[:count], expected[:count], atol=0.01, rtol=0.005
+    )
+
+  @parameterized.named_parameters(
+      dict(
+          testcase_name="default_dims",
+          dims=base.DEFAULT_RAGGED_DOT_DIM_NUMS,
+          transpose_rhs=False,
+          use_as_qarray=True,
+      ),
+      dict(
+          testcase_name="trans_rhs",
+          dims=base.TRANS_RHS_RAGGED_DOT_DIM_NUMS,
+          transpose_rhs=True,
+          use_as_qarray=False,
+      ),
+  )
+  def test_bf16_xi8_default_heuristic(
+      self, dims, transpose_rhs, use_as_qarray
+  ):
+    a, b, group_sizes = self._create_inputs(use_as_qarray=use_as_qarray)
+    expected = test_base.ref(a, b, group_sizes)
+    rhs = b.mT if transpose_rhs else b
+    op = pallas_mosaic_gpu.PallasMosaicGpuRaggedDot()
+    actual = op(
+        a,
+        rhs,
+        group_sizes=group_sizes,
+        ragged_dot_dimension_numbers=dims,
+    )
+    count = int(sum(group_sizes))
+    chex.assert_trees_all_close(
+        actual[:count], expected[:count], atol=0.01, rtol=0.005
     )
 
 

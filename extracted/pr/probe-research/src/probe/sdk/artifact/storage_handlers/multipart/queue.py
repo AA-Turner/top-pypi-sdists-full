@@ -98,6 +98,9 @@ def enqueue(journal: Any, op: dict) -> Path:
     from probe.sdk.delivery.journal.artifact_names.artifact_names import refuse_unsendable_name
 
     refuse_unsendable_name(op)
+    producer_id = getattr(journal, "_producer_id", None)
+    if producer_id and not op.get("queued_by"):
+        op["queued_by"] = producer_id  # whose it is (written outside `_append`): a home copy's owner (Devin on #7334)
     from probe.sdk.artifact.storage_handlers.multipart.staging import _private  # call time: staging imports this module
 
     path = _private(ops_dir(journal)) / f"{time.time_ns():020d}-{op['op_id']}.json"

@@ -135,7 +135,8 @@ class SnowflakeAdapterExtension(BaseAdapterExtension):
 
         Args:
             table_fqns: Fully qualified, quoted table name strings to prefetch.
-            table_overrides: Map of fqn -> custom last_modified function. All fqns in this are present in :table_fqns
+            table_overrides: Map of normalized fqn -> custom last_modified function. May contain fqns that are
+                not in :table_fqns; those are not fetched, and their default timestamps are kept out of the cache
 
         Returns:
             A Future that completes when the prefetch is done.
@@ -148,14 +149,7 @@ class SnowflakeAdapterExtension(BaseAdapterExtension):
         claimed_fqns_by_catalog: t.Dict[str, t.List[str]] = defaultdict(list)
         claimed_fqns_by_schema: t.Dict[t.Tuple[str, str], t.List[str]] = defaultdict(list)
         schemas_by_catalog: t.Dict[str, t.Set[str]] = defaultdict(set)
-        fqns_with_custom_last_modified = (
-            {
-                self._sql(self._to_fqn(raw_fqn)): override_fn
-                for raw_fqn, override_fn in table_overrides.items()
-            }
-            if table_overrides
-            else {}
-        )
+        fqns_with_custom_last_modified = table_overrides or {}
 
         with self._last_modified_epoch_cache as cache:
             for raw_fqn in table_fqns:
@@ -233,7 +227,9 @@ class SnowflakeAdapterExtension(BaseAdapterExtension):
                     "Failed to prefetch last modified timestamps: {}", str(e)
                 )
 
-        def _prefetch_for_custom(fqn: str, last_modified_fn: t.Callable[[], int]) -> None:
+        def _prefetch_for_custom_last_modified(
+            fqn: str, last_modified_fn: t.Callable[[], int]
+        ) -> None:
             set_invocation_context()
             if self._dbt_released_thread_connection():
                 events.fire_debug_event(
@@ -286,8 +282,16 @@ class SnowflakeAdapterExtension(BaseAdapterExtension):
                     )
                 )
 
-        for fqn, override_fn in fqns_with_custom_last_modified.items():
-            futures.append(self._executor.submit(_prefetch_for_custom, fqn, override_fn))
+        for claimed_fqns_in_catalog in claimed_fqns_by_catalog.values():
+            for fqn in claimed_fqns_in_catalog:
+                if fqn in fqns_with_custom_last_modified:
+                    futures.append(
+                        self._executor.submit(
+                            _prefetch_for_custom_last_modified,
+                            fqn,
+                            fqns_with_custom_last_modified[fqn],
+                        )
+                    )
 
         def _wait_all() -> None:
             for f in futures:

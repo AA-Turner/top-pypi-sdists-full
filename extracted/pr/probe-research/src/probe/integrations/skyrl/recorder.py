@@ -44,6 +44,8 @@ class SkyrlRecorder:
         self._lock = threading.RLock()
         #: id(train response_ids row) -> (the row, its key): the row object rides from generate to training.
         self._rows: dict[int, tuple[Any, str]] = {}
+        #: An optimizer step committed in this process: an eval after it runs on weights a pass here trained.
+        self.has_committed = False
         #: Steps parts were stamped with, and not sealed since.
         self._stamped: set[int] = set()
         #: Train keys generated since the last consumption, by TrajectoryID (a merged step-wise row is new).
@@ -89,14 +91,22 @@ class SkyrlRecorder:
     @_make_locked
     def record_generation(self, inputs: Mapping[str, Any], output: Mapping[str, Any], versions: CallVersions,
                           harbor: Mapping[int, Any] | None = None, scheduled_step: int | None = None,
-                          call_id: int | None = None) -> list[dict]:
+                          call_id: int | None = None, data_epoch: int | None = None,
+                          eval_data_epoch: int | None = None) -> list[dict]:
         """One `generate()` call: its rows as generator parts, stamped with the step whose seal is next, returned.
         ``harbor``: the Harbor trials that ran its trajectories (`harbor.HarborJoin.take`); ``scheduled_step``:
         the step the call was scheduled at, when the trainer knows it better than the call's metadata; ``call_id``:
-        the ordinal `take_call` gave the call (else the next one)."""
+        the ordinal `take_call` gave the call (else the next one); ``data_epoch``: the trainer's pass over its data
+        as the call started, on its train rows; ``eval_data_epoch``: the same on its eval rows, given only once a step
+        committed here before the call started (episodes C1). The eval before training sends none: its weights come
+        from no pass yet, or, resumed on an epoch's end, from the pass before `_current_epoch`."""
         call_id = self.take_call() if call_id is None else call_id
         parts = self._mapper.map_call(inputs, output, call_id=call_id, versions=versions, harbor=harbor,
                                       scheduled_step=scheduled_step)
+        for part in parts:
+            epoch = data_epoch if part.get("split") == "train" else eval_data_epoch
+            if epoch is not None:
+                part["data_epoch"] = epoch
         for row, part, trajectory in zip(output.get("response_ids") or [], parts, get_trajectories(inputs, output)):
             if part.get("split") == "train":
                 self._rows[id(row)] = (row, part["key"])
@@ -155,6 +165,7 @@ class SkyrlRecorder:
         """`on_step_end`: the optimizer step succeeded; its consumed rows read `trained`. Its weights go live."""
         self._samples.commit(step, consumed_at=self._consumed_at.pop(step, None))
         self._samples.weights(step, after_step=step)
+        self.has_committed = True
 
     @_make_locked
     def record_checkpoint(self, step: int, ref: Mapping[str, Any] | None) -> None:

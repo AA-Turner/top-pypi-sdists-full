@@ -59,7 +59,7 @@ from ...sandbox.drivers import (
     write_local_host_files,
 )
 from .content_encryption import sealable_activity
-from .heartbeat import ACTIVITY_HEARTBEAT_TIMEOUT, heartbeat_while_running
+from .heartbeat import ACTIVITY_HEARTBEAT_TIMEOUT, heartbeat_while_running, stop_when_cancelled
 from .sandbox_activities import (
     SANDBOX_EXECUTE_ACTIVITY_TIMEOUT,
     STICKY_SANDBOX_PICKUP_TIMEOUT,
@@ -197,6 +197,7 @@ async def _run_local_host_execute(
 ) -> SandboxExecuteResult:
     async with (
         heartbeat_while_running(),
+        stop_when_cancelled(),
         # The local host does not redact its final output either.
         open_partial_results(request.partial_results, redact=lambda text: text) as partial_results,
     ):
@@ -276,7 +277,7 @@ async def _local_docker_create(request: LocalDockerCreateRequest) -> None:
     sticky_to_worker=True,
 )
 async def _local_docker_execute(request: LocalDockerExecuteRequest) -> SandboxExecuteResult:
-    async with heartbeat_while_running():
+    async with heartbeat_while_running(), stop_when_cancelled():
         return await run_local_docker_command(request)
 
 
@@ -290,7 +291,7 @@ async def _local_docker_execute(request: LocalDockerExecuteRequest) -> SandboxEx
 async def _local_docker_execute_once(
     request: LocalDockerExecuteRequest,
 ) -> SandboxExecuteResult:
-    async with heartbeat_while_running():
+    async with heartbeat_while_running(), stop_when_cancelled():
         return await run_local_docker_command(request)
 
 
@@ -360,7 +361,7 @@ async def _bashkit_create(request: BashkitCreateRequest) -> None:
     sticky_to_worker=True,
 )
 async def _bashkit_execute(request: BashkitExecuteRequest) -> SandboxExecuteResult:
-    async with heartbeat_while_running():
+    async with heartbeat_while_running(), stop_when_cancelled():
         return await run_bashkit_command(request)
 
 
@@ -372,7 +373,7 @@ async def _bashkit_execute(request: BashkitExecuteRequest) -> SandboxExecuteResu
     sticky_to_worker=True,
 )
 async def _bashkit_execute_once(request: BashkitExecuteRequest) -> SandboxExecuteResult:
-    async with heartbeat_while_running():
+    async with heartbeat_while_running(), stop_when_cancelled():
         return await run_bashkit_command(request)
 
 

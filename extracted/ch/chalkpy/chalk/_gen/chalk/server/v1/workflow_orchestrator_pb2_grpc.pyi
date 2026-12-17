@@ -8,6 +8,8 @@ from abc import (
     abstractmethod,
 )
 from chalk._gen.chalk.server.v1.workflow_orchestrator_pb2 import (
+    CancelWorkflowRunRequest,
+    CancelWorkflowRunResponse,
     DescribeWorkflowOrchestratorWorkflowRequest,
     DescribeWorkflowOrchestratorWorkflowResponse,
     GetWorkflowOrchestratorConnectionDetailsRequest,
@@ -16,6 +18,8 @@ from chalk._gen.chalk.server.v1.workflow_orchestrator_pb2 import (
     GetWorkflowOrchestratorWorkflowHistoryResponse,
     GetWorkflowOrchestratorWorkflowLineageRequest,
     GetWorkflowOrchestratorWorkflowLineageResponse,
+    GetWorkflowRunResultRequest,
+    GetWorkflowRunResultResponse,
     ListWorkflowMessagesRequest,
     ListWorkflowMessagesResponse,
     ListWorkflowOrchestratorNamespacesRequest,
@@ -26,6 +30,8 @@ from chalk._gen.chalk.server.v1.workflow_orchestrator_pb2 import (
     SendWorkflowMessageResponse,
     StartWorkflowRunRequest,
     StartWorkflowRunResponse,
+    TerminateWorkflowRunRequest,
+    TerminateWorkflowRunResponse,
 )
 from grpc import (
     Channel,
@@ -42,6 +48,8 @@ class WorkflowOrchestratorServiceStub:
     ]
     """Returns how a client (e.g. chalkpy's chalk.workflows) should reach this
     environment's Temporal frontend directly to start and await workflows.
+
+    Deprecated: clients start and read runs through the RPCs below instead.
     """
     ListWorkflowOrchestratorNamespaces: UnaryUnaryMultiCallable[
         ListWorkflowOrchestratorNamespacesRequest,
@@ -90,6 +98,36 @@ class WorkflowOrchestratorServiceStub:
     """Lists the messages a workflow run has received, oldest first, with the sender the API server
     authenticated for each. Lets a caller wait for a reply by polling with after_sequence.
     """
+    CancelWorkflowRun: UnaryUnaryMultiCallable[
+        CancelWorkflowRunRequest,
+        CancelWorkflowRunResponse,
+    ]
+    """Requests cancellation of a running workflow in the caller's environment. The request returns
+    once it is recorded; the workflow then receives the cancellation at the step it is waiting
+    on, its running tasks are cancelled at their next heartbeat (a task that doesn't heartbeat
+    runs until it finishes or times out), and its children are cancelled when it closes. A
+    workflow may handle the cancellation, for example to release resources, before it closes as
+    cancelled. Fails with NOT_FOUND when the workflow is not running.
+    """
+    GetWorkflowRunResult: UnaryUnaryMultiCallable[
+        GetWorkflowRunResultRequest,
+        GetWorkflowRunResultResponse,
+    ]
+    """Returns a workflow run's status and, once the run has closed, its result or why it failed.
+    With wait_seconds, holds the call until the run closes or the wait ends, whichever is
+    first; a caller waiting for a result calls it again until the status is no longer RUNNING.
+    """
+    TerminateWorkflowRun: UnaryUnaryMultiCallable[
+        TerminateWorkflowRunRequest,
+        TerminateWorkflowRunResponse,
+    ]
+    """Terminates a running workflow in the caller's environment immediately. Unlike
+    CancelWorkflowRun, no workflow code runs again, so the workflow gets no chance to clean up.
+    Tasks on the environment's own hardware (chalk.task:* children) are terminated with it;
+    user child workflows receive a cancellation request; in-process tasks keep running until
+    they finish or reach their next heartbeat. Fails with NOT_FOUND when the workflow is not
+    running.
+    """
 
 class WorkflowOrchestratorServiceServicer(metaclass=ABCMeta):
     @abstractmethod
@@ -100,6 +138,8 @@ class WorkflowOrchestratorServiceServicer(metaclass=ABCMeta):
     ) -> GetWorkflowOrchestratorConnectionDetailsResponse:
         """Returns how a client (e.g. chalkpy's chalk.workflows) should reach this
         environment's Temporal frontend directly to start and await workflows.
+
+        Deprecated: clients start and read runs through the RPCs below instead.
         """
     @abstractmethod
     def ListWorkflowOrchestratorNamespaces(
@@ -163,6 +203,42 @@ class WorkflowOrchestratorServiceServicer(metaclass=ABCMeta):
     ) -> ListWorkflowMessagesResponse:
         """Lists the messages a workflow run has received, oldest first, with the sender the API server
         authenticated for each. Lets a caller wait for a reply by polling with after_sequence.
+        """
+    @abstractmethod
+    def CancelWorkflowRun(
+        self,
+        request: CancelWorkflowRunRequest,
+        context: ServicerContext,
+    ) -> CancelWorkflowRunResponse:
+        """Requests cancellation of a running workflow in the caller's environment. The request returns
+        once it is recorded; the workflow then receives the cancellation at the step it is waiting
+        on, its running tasks are cancelled at their next heartbeat (a task that doesn't heartbeat
+        runs until it finishes or times out), and its children are cancelled when it closes. A
+        workflow may handle the cancellation, for example to release resources, before it closes as
+        cancelled. Fails with NOT_FOUND when the workflow is not running.
+        """
+    @abstractmethod
+    def GetWorkflowRunResult(
+        self,
+        request: GetWorkflowRunResultRequest,
+        context: ServicerContext,
+    ) -> GetWorkflowRunResultResponse:
+        """Returns a workflow run's status and, once the run has closed, its result or why it failed.
+        With wait_seconds, holds the call until the run closes or the wait ends, whichever is
+        first; a caller waiting for a result calls it again until the status is no longer RUNNING.
+        """
+    @abstractmethod
+    def TerminateWorkflowRun(
+        self,
+        request: TerminateWorkflowRunRequest,
+        context: ServicerContext,
+    ) -> TerminateWorkflowRunResponse:
+        """Terminates a running workflow in the caller's environment immediately. Unlike
+        CancelWorkflowRun, no workflow code runs again, so the workflow gets no chance to clean up.
+        Tasks on the environment's own hardware (chalk.task:* children) are terminated with it;
+        user child workflows receive a cancellation request; in-process tasks keep running until
+        they finish or reach their next heartbeat. Fails with NOT_FOUND when the workflow is not
+        running.
         """
 
 def add_WorkflowOrchestratorServiceServicer_to_server(

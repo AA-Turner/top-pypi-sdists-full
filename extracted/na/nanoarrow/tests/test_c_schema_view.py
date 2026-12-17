@@ -15,9 +15,8 @@
 # specific language governing permissions and limitations
 # under the License.
 
-from nanoarrow.c_schema import c_schema_view
-
 import nanoarrow as na
+from nanoarrow.c_schema import c_schema_view
 
 
 def test_schema_view_accessors_basic():
@@ -59,6 +58,18 @@ def test_schema_view_accessors_decimal():
     assert view.decimal_bitwidth == 128
     assert view.decimal_precision == 10
     assert view.decimal_scale == 3
+
+    view = c_schema_view(na.decimal32(5, 2))
+    assert view.type == "decimal32"
+    assert view.decimal_bitwidth == 32
+    assert view.decimal_precision == 5
+    assert view.decimal_scale == 2
+
+    view = c_schema_view(na.decimal64(15, -2))
+    assert view.type == "decimal64"
+    assert view.decimal_bitwidth == 64
+    assert view.decimal_precision == 15
+    assert view.decimal_scale == -2
 
 
 def test_schema_view_accessors_non_nullable():

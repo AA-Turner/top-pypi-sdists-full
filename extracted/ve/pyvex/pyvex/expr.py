@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 from .const import U8, U16, U32, U64, IRConst, get_type_size
 from .enums import IRCallee, IRRegArray, VEXObject, get_enum_from_int, get_int_from_enum
 from .errors import PyVEXError
-from .native import ffi, pvc
+from .native import pvc
 
 if TYPE_CHECKING:
     from .block import IRTypeEnv
@@ -101,7 +101,7 @@ class IRExpr(VEXObject):
 
     @staticmethod
     def _from_c(c_expr) -> IRExpr | None:
-        if c_expr == ffi.NULL or c_expr[0] == ffi.NULL:
+        if c_expr is None:
             return None
 
         try:
@@ -110,13 +110,6 @@ class IRExpr(VEXObject):
             raise PyVEXError("Unknown/unsupported IRExprTag %s\n" % get_enum_from_int(c_expr.tag, "IRExprTag"))
 
     _translate = _from_c
-
-    @staticmethod
-    def _to_c(expr):
-        try:
-            return tag_to_expr_class(expr.tag)._to_c(expr)
-        except KeyError:
-            raise PyVEXError("Unknown/unsupported IRExprTag %s\n" % expr.tag)
 
     def typecheck(self, tyenv):
         return self.result_type(tyenv)
@@ -139,11 +132,7 @@ class Binder(IRExpr):
 
     @staticmethod
     def _from_c(c_expr):
-        return Binder(c_expr.iex.Binder.binder)
-
-    @staticmethod
-    def _to_c(expr):
-        return pvc.IRExpr_Binder(expr.binder)
+        return Binder(c_expr.Iex.Binder.binder)
 
     def result_type(self, tyenv):
         return "Ity_INVALID"
@@ -161,10 +150,6 @@ class VECRET(IRExpr):
     def _from_c(c_expr):
         return VECRET()
 
-    @staticmethod
-    def _to_c(expr):
-        return pvc.IRExpr_VECRET()
-
     def result_type(self, tyenv):
         return "Ity_INVALID"
 
@@ -180,10 +165,6 @@ class GSPTR(IRExpr):
     @staticmethod
     def _from_c(c_expr):
         return GSPTR()
-
-    @staticmethod
-    def _to_c(expr):
-        return pvc.IRExpr_GSPTR()
 
     def result_type(self, tyenv):
         return "Ity_INVALID"
@@ -221,10 +202,6 @@ class GetI(IRExpr):
         bias = c_expr.Iex.GetI.bias
         return GetI(descr, ix, bias)
 
-    @staticmethod
-    def _to_c(expr):
-        return pvc.IRExpr_GetI(IRRegArray._to_c(expr.descr), IRExpr._to_c(expr.ix), expr.bias)
-
     def result_type(self, tyenv):
         return self.descr.elemTy
 
@@ -252,10 +229,6 @@ class RdTmp(IRExpr):
     def _from_c(c_expr):
         tmp = c_expr.Iex.RdTmp.tmp
         return RdTmp.get_instance(tmp)
-
-    @staticmethod
-    def _to_c(expr):
-        return pvc.IRExpr_RdTmp(expr.tmp)
 
     @staticmethod
     def get_instance(tmp):
@@ -314,10 +287,6 @@ class Get(IRExpr):
     def _from_c(c_expr):
         return Get(c_expr.Iex.Get.offset, get_enum_from_int(c_expr.Iex.Get.ty, "IRType"))
 
-    @staticmethod
-    def _to_c(expr):
-        return pvc.IRExpr_Get(expr.offset, expr.ty_int)
-
     def result_type(self, tyenv):
         return self.ty
 
@@ -361,10 +330,6 @@ class Qop(IRExpr):
                 ]
             ],
         )
-
-    @staticmethod
-    def _to_c(expr):
-        return pvc.IRExpr_Qop(get_int_from_enum(expr.op), *[IRExpr._to_c(arg) for arg in expr.args])
 
     def result_type(self, tyenv):
         return get_op_retty(self.op)
@@ -425,10 +390,6 @@ class Triop(IRExpr):
                 for arg in [c_expr.Iex.Triop.details.arg1, c_expr.Iex.Triop.details.arg2, c_expr.Iex.Triop.details.arg3]
             ],
         )
-
-    @staticmethod
-    def _to_c(expr):
-        return pvc.IRExpr_Triop(get_int_from_enum(expr.op), *[IRExpr._to_c(arg) for arg in expr.args])
 
     def result_type(self, tyenv):
         return get_op_retty(self.op)
@@ -491,10 +452,6 @@ class Binop(IRExpr):
             op_int=c_expr.Iex.Binop.op,
         )
 
-    @staticmethod
-    def _to_c(expr):
-        return pvc.IRExpr_Binop(get_int_from_enum(expr.op), *[IRExpr._to_c(arg) for arg in expr.args])
-
     def result_type(self, tyenv):
         return get_op_retty(self.op)
 
@@ -541,10 +498,6 @@ class Unop(IRExpr):
     @staticmethod
     def _from_c(c_expr):
         return Unop(get_enum_from_int(c_expr.Iex.Unop.op, "IROp"), [IRExpr._from_c(c_expr.Iex.Unop.arg)])
-
-    @staticmethod
-    def _to_c(expr):
-        return pvc.IRExpr_Unop(get_int_from_enum(expr.op), IRExpr._to_c(expr.args[0]))
 
     def result_type(self, tyenv):
         return get_op_retty(self.op)
@@ -595,10 +548,6 @@ class Load(IRExpr):
             IRExpr._from_c(c_expr.Iex.Load.addr),
         )
 
-    @staticmethod
-    def _to_c(expr):
-        return pvc.IRExpr_Load(get_int_from_enum(expr.end), get_int_from_enum(expr.ty), IRExpr._to_c(expr.addr))
-
     def result_type(self, tyenv):
         return self.ty
 
@@ -635,10 +584,6 @@ class Const(IRExpr):
     def _from_c(c_expr):
         con = IRConst._from_c(c_expr.Iex.Const.con)
         return Const.get_instance(con)
-
-    @staticmethod
-    def _to_c(expr):
-        return pvc.IRExpr_Const(IRConst._to_c(expr.con))
 
     @staticmethod
     def get_instance(con):
@@ -682,10 +627,6 @@ class ITE(IRExpr):
             IRExpr._from_c(c_expr.Iex.ITE.iffalse),
             IRExpr._from_c(c_expr.Iex.ITE.iftrue),
         )
-
-    @staticmethod
-    def _to_c(expr):
-        return pvc.IRExpr_ITE(IRExpr._to_c(expr.cond), IRExpr._to_c(expr.iftrue), IRExpr._to_c(expr.iffalse))
 
     def result_type(self, tyenv):
         return self.iftrue.result_type(tyenv)
@@ -742,24 +683,11 @@ class CCall(IRExpr):
 
     @staticmethod
     def _from_c(c_expr):
-        i = 0
-        args = []
-        while True:
-            arg = c_expr.Iex.CCall.args[i]
-            if arg == ffi.NULL:
-                break
-            args.append(IRExpr._from_c(arg))
-            i += 1
+        args = [IRExpr._from_c(arg) for arg in c_expr.Iex.CCall.args]
 
         return CCall(
             get_enum_from_int(c_expr.Iex.CCall.retty, "IRType"), IRCallee._from_c(c_expr.Iex.CCall.cee), tuple(args)
         )
-
-    @staticmethod
-    def _to_c(expr):
-        args = [IRExpr._to_c(arg) for arg in expr.args]
-        mkIRExprVec = getattr(pvc, "mkIRExprVec_%d" % len(args))
-        return pvc.IRExpr_CCall(IRCallee._to_c(expr.cee), get_int_from_enum(expr.retty), mkIRExprVec(*args))
 
     def result_type(self, tyenv):
         return self.retty
@@ -777,23 +705,16 @@ def _request_op_type_from_cache(op):
 
 
 def _request_op_type_from_libvex(op):
-    Ity_INVALID = 0x1100  # as defined in enum IRType in VEX
-
-    res_ty = ffi.new("IRType *")
-    arg_tys = [ffi.new("IRType *") for _ in range(4)]
-    # initialize all IRTypes to Ity_INVALID
-    for arg in arg_tys:
-        arg[0] = Ity_INVALID
-    pvc.typeOfPrimop(get_int_from_enum(op), res_ty, *arg_tys)
-    arg_ty_vals = [a[0] for a in arg_tys]
+    # the types of the arguments that the op does not take are left as Ity_INVALID
+    res_ty, *arg_ty_vals = pvc.typeOfPrimop(get_int_from_enum(op))
 
     try:
-        numargs = arg_ty_vals.index(Ity_INVALID)
+        numargs = arg_ty_vals.index(pvc.Ity_INVALID)
     except ValueError:
         numargs = 4
     args_tys_list = [get_enum_from_int(arg_ty_vals[i], "IRType") for i in range(numargs)]
 
-    op_ty_sig = (get_enum_from_int(res_ty[0], "IRType"), tuple(args_tys_list))
+    op_ty_sig = (get_enum_from_int(res_ty, "IRType"), tuple(args_tys_list))
     op_signatures[op] = op_ty_sig
     return op_ty_sig
 

@@ -56,7 +56,7 @@ from ....app_server.session import (
 from ....app_server.session.models import content as session_content
 from ....app_server.session.models.content import TextContentBlock
 from ....core import protocol as core_protocol
-from ....core._native import HarnessSession
+from ....core._native import HarnessSession, hard_limited_tool_result
 from ....core.protocol import (
     AgentCompletionCandidateDiscardedObservation,
     AgentLLMCallAction,
@@ -100,6 +100,7 @@ from ...capabilities.annotations import (
 from ...capabilities.app_tool_calls import tool_call_response
 from ...capabilities.callbacks import describe_tool_from_revisions
 from ...content import is_runtime_meta_key, to_session_content
+from ...logging import get_logger
 from ..commands import ContextMessage
 from ..continuation import SHOWN_NOTICES_ANNOTATION
 from ..preview import first_prompt_preview
@@ -142,6 +143,8 @@ from .state import (
 # Core no longer filters private wrapper calls from committed completions, so the Runtime
 # keeps them out of public history.
 _PRIVATE_WRAPPER_TOOL_NAME = "run_typescript"
+
+logger = get_logger(__name__)
 
 
 def project_transition(
@@ -816,6 +819,53 @@ def build_plugins_change_checkpoint_event(
     )
 
 
+# What the retry of a result Core cannot read leaves out: its structured content, which Core's
+# receipt replaces with null, and its metadata and error details, which the receipt does not keep.
+_RETRY_EXCLUDED_FIELDS = {
+    "structured_content": True,
+    "meta": True,
+    "error": {"details"},
+    "content": {"__all__": {"annotations": True, "meta": True, "resource": {"meta"}}},
+}
+
+
+def _held_to_the_hard_inline_limit(
+    tool: str, result: core_protocol.ToolResult
+) -> core_protocol.ToolResult:
+    """``result`` held to Core's hard inline limit for a tool result: itself within the limit,
+    else Core's receipt for it.
+
+    Core cannot read every result the Runtime takes, such as one whose structured content or
+    metadata is nested past Core's JSON depth limit. Such a result is held to the limit with only
+    what the entry's limited form keeps, its content blocks and its error's code and message, so
+    its text is still bounded, and kept whole when that fits; one Core cannot read even so, such
+    as text with a lone surrogate, is kept whole. The durable publisher still leaves out one too
+    large for an event.
+    """
+
+    try:
+        limited = hard_limited_tool_result(
+            tool, core_protocol.ToolResultAdapter.dump_json(result).decode()
+        )
+    except ValueError as unreadable:
+        logger.warning(
+            "Core cannot read an app tool call's result; holding it to the limit without its"
+            " structured content",
+            tool=tool,
+            error=str(unreadable)[:200],
+        )
+        try:
+            limited = hard_limited_tool_result(
+                tool,
+                core_protocol.ToolResultAdapter.dump_json(
+                    result, exclude=_RETRY_EXCLUDED_FIELDS
+                ).decode(),
+            )
+        except ValueError:
+            limited = None
+    return result if limited is None else core_protocol.ToolResultAdapter.validate_json(limited)
+
+
 def build_app_tool_call_checkpoint_event(
     state: RuntimeSessionState,
     *,
@@ -829,9 +879,15 @@ def build_app_tool_call_checkpoint_event(
 
     Display-only: the model does not see the call or its result. The result is the call's
     ``tool/call`` answer, so a client that reads the call from the Session's events, such as
-    the host of the app that made it, gets it there.
+    the host of the app that made it, gets it there. It is held to Core's hard inline limit for a
+    tool result here, where the entry is built, so the Runtime's history and every host keep the
+    same result for the same call: over the limit, Core's receipt replaces it and keeps its
+    success or failure. A publisher may still leave out a result its events cannot carry, such
+    as large images, which the limit does not count. The app that made the call gets the whole
+    result in its answer.
     """
 
+    kept = _held_to_the_hard_inline_limit(tool, result)
     index = _allocate_history_index(state)
     entry_id = f"history:app_tool_call:{state.event_producer.counted_id_part(index)}"
     active_turn = state.event_producer.active_turn
@@ -855,7 +911,14 @@ def build_app_tool_call_checkpoint_event(
                 # The call's `tool/call` answer itself, built once for both, under this entry's
                 # snake_case keys rather than the answer model's camelCase ones: `is_error`,
                 # `content`, `structured_content` and `error_message`.
-                **tool_call_response(result).model_dump(mode="json", by_alias=False),
+                **tool_call_response(kept).model_dump(mode="json", by_alias=False),
+                # The failure's code, which the answer leaves out, so a reader of the events tells,
+                # without matching the message's text, a call a Hook skipped (`tool_skipped`) from
+                # one whose tool failed. `None` for a success. Core's receipt for a result over its
+                # limit keeps the failure's code.
+                "error_code": kept.error.code
+                if isinstance(kept, core_protocol.ToolFailureResult)
+                else None,
             },
         )
     )

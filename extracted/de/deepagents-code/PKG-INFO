@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: deepagents-code
-Version: 0.2.26
+Version: 0.2.27
 Summary: Terminal coding agent built on the Deep Agents SDK - works with any model, with persistent memory, customizable skills, subagents, and approval controls.
 Project-URL: Homepage, https://www.langchain.com/dcode
 Project-URL: Documentation, https://docs.langchain.com/oss/deepagents/code/overview
@@ -28,21 +28,21 @@ Requires-Python: <3.15,>=3.14
 Requires-Dist: aiosqlite>=0.22.1
 Requires-Dist: anyio>=4.14.2
 Requires-Dist: deepagents-acp<1.0.0,>=0.1.1
-Requires-Dist: deepagents==0.7.51
+Requires-Dist: deepagents==0.7.53
 Requires-Dist: fastmcp>=4.0.0b4
 Requires-Dist: filelock<4.4,>=4.3.0
 Requires-Dist: genai-prices<0.4.0,>=0.3.0
 Requires-Dist: httpx>=0.28.1
 Requires-Dist: langchain-anthropic<2.0.0,>=1.9.1
-Requires-Dist: langchain-core<2.0.0,>=1.9.4
+Requires-Dist: langchain-core<2.0.0,>=1.9.5
 Requires-Dist: langchain-google-genai<5.0.0,>=4.4.3
-Requires-Dist: langchain-openai<2.0.0,>=1.8.9
+Requires-Dist: langchain-openai<2.0.0,>=1.8.10
 Requires-Dist: langchain-quickjs<0.5.0,>=0.4.2
-Requires-Dist: langchain<2.0.0,>=1.6.0
+Requires-Dist: langchain<2.0.0,>=1.7.0
 Requires-Dist: langgraph-checkpoint-sqlite<4.0.0,>=3.2.0
-Requires-Dist: langgraph-cli[inmem]<1.0.0,>=0.5.1
+Requires-Dist: langgraph-cli[inmem]<1.0.0,>=0.5.2
 Requires-Dist: langgraph-sdk<1.0.0,>=0.4.17
-Requires-Dist: langsmith[sandbox]>=0.16.12
+Requires-Dist: langsmith[sandbox]>=0.17.0
 Requires-Dist: markdownify>=1.2.3
 Requires-Dist: mcp>=2.0.0
 Requires-Dist: packaging>=26.2
@@ -65,7 +65,7 @@ Requires-Dist: langchain-agentcore-codeinterpreter<1.0.0,>=0.0.7; extra == 'agen
 Provides-Extra: all-providers
 Requires-Dist: aiohttp>=3.14.3; extra == 'all-providers'
 Requires-Dist: langchain-anthropic<2.0.0,>=1.9.1; extra == 'all-providers'
-Requires-Dist: langchain-aws<2.0.0,>=1.10.3; extra == 'all-providers'
+Requires-Dist: langchain-aws<2.0.0,>=1.10.4; extra == 'all-providers'
 Requires-Dist: langchain-baseten<1.0.0,>=0.2.7; extra == 'all-providers'
 Requires-Dist: langchain-cohere<1.0.0,>=0.6.0; extra == 'all-providers'
 Requires-Dist: langchain-deepseek<2.0.0,>=1.2.1; extra == 'all-providers'
@@ -80,7 +80,7 @@ Requires-Dist: langchain-meta<2.0.0,>=0.5.0; extra == 'all-providers'
 Requires-Dist: langchain-mistralai<2.0.0,>=1.2.1; extra == 'all-providers'
 Requires-Dist: langchain-nvidia-ai-endpoints<2.0.0,>=1.5.0; extra == 'all-providers'
 Requires-Dist: langchain-ollama<2.0.0,>=1.2.0; extra == 'all-providers'
-Requires-Dist: langchain-openai<2.0.0,>=1.8.9; extra == 'all-providers'
+Requires-Dist: langchain-openai<2.0.0,>=1.8.10; extra == 'all-providers'
 Requires-Dist: langchain-openrouter<2.0.0,>=0.3.0; extra == 'all-providers'
 Requires-Dist: langchain-perplexity<2.0.0,>=1.5.0; extra == 'all-providers'
 Requires-Dist: langchain-together<2.0.0,>=0.4.0; extra == 'all-providers'
@@ -97,7 +97,7 @@ Requires-Dist: langchain-anthropic<2.0.0,>=1.9.1; extra == 'anthropic'
 Provides-Extra: baseten
 Requires-Dist: langchain-baseten<1.0.0,>=0.2.7; extra == 'baseten'
 Provides-Extra: bedrock
-Requires-Dist: langchain-aws<2.0.0,>=1.10.3; extra == 'bedrock'
+Requires-Dist: langchain-aws<2.0.0,>=1.10.4; extra == 'bedrock'
 Provides-Extra: cohere
 Requires-Dist: langchain-cohere<1.0.0,>=0.6.0; extra == 'cohere'
 Provides-Extra: daytona
@@ -131,7 +131,7 @@ Requires-Dist: langchain-nvidia-ai-endpoints<2.0.0,>=1.5.0; extra == 'nvidia'
 Provides-Extra: ollama
 Requires-Dist: langchain-ollama<2.0.0,>=1.2.0; extra == 'ollama'
 Provides-Extra: openai
-Requires-Dist: langchain-openai<2.0.0,>=1.8.9; extra == 'openai'
+Requires-Dist: langchain-openai<2.0.0,>=1.8.10; extra == 'openai'
 Provides-Extra: openrouter
 Requires-Dist: langchain-openrouter<2.0.0,>=0.3.0; extra == 'openrouter'
 Provides-Extra: openshell

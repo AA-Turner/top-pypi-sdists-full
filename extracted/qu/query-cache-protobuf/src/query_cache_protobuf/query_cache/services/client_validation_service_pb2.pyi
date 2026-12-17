@@ -4,7 +4,9 @@ isort:skip_file
 """
 
 import builtins
+import collections.abc
 import google.protobuf.descriptor
+import google.protobuf.internal.containers
 import google.protobuf.message
 import typing
 
@@ -30,12 +32,18 @@ class ValidateClientVersionResponse(google.protobuf.message.Message):
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
 
     IS_SUPPORTED_FIELD_NUMBER: builtins.int
+    WARNINGS_FIELD_NUMBER: builtins.int
     is_supported: builtins.bool
+    @property
+    def warnings(self) -> google.protobuf.internal.containers.RepeatedScalarFieldContainer[builtins.str]:
+        """Messages for the client to show the user, eg that it should be upgraded"""
+
     def __init__(
         self,
         *,
         is_supported: builtins.bool = ...,
+        warnings: collections.abc.Iterable[builtins.str] | None = ...,
     ) -> None: ...
-    def ClearField(self, field_name: typing.Literal["is_supported", b"is_supported"]) -> None: ...
+    def ClearField(self, field_name: typing.Literal["is_supported", b"is_supported", "warnings", b"warnings"]) -> None: ...
 
 global___ValidateClientVersionResponse = ValidateClientVersionResponse

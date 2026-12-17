@@ -14,6 +14,7 @@ from ..types import UNSET, Unset
 if TYPE_CHECKING:
     from ..models.seo_autopilot_sale_offer_guest_post_schedule_type_0 import SeoAutopilotSaleOfferGuestPostScheduleType0
     from ..models.seo_autopilot_sale_offer_includes_type_0 import SeoAutopilotSaleOfferIncludesType0
+    from ..models.seo_autopilot_sale_offer_links_a_month_type_0 import SeoAutopilotSaleOfferLinksAMonthType0
 
 
 T = TypeVar("T", bound="SeoAutopilotSaleOffer")
@@ -42,7 +43,10 @@ class SeoAutopilotSaleOffer:
             tables that fulfil it (`engine/seo_autopilot/plan_includes.py`): item -> units a month (e.g. `directory`,
             `ai_listing`, `keywords`, `guest_post`, `premium_guest_post`, `niche_edit`, `pbn_homepage_10`, `pbn_tf30_pack`,
             `pbn_dr30_70` (high-authority DA/DR network links), `web2_tier2_*`, `web2_contextual_tier2_*` (tier 2, pointing
-            at our guest posts only), `press_release_quarterly`, `web2_articles`, `new_listings`; AI tiers:
+            at our guest posts only), `press_release_quarterly`, `web2_articles` (robot web 2.0 articles a month from month
+            1: 6/10/15/20 for Boost/Growth/Pro/Authority, owner Option 2), `web2_articles_after_ramp` (a month after
+            `web2_ramp_months` months), `web2_ramp_months`, `new_listings`, `launch_sites` (our own Launch network sites a
+            month) and `launch_directories` (third-party launch directories a month), both inside `new_listings`; AI tiers:
             `ai_questions_weekly`, `ai_engines`, `competitors`, `press_release_every_months`, `brands`) or `true` for a
             service in the plan (`ai_mention_tracking`, `rank_tracking`, `monthly_report`, `anchor_safety`,
             `competitor_gap`, `indexnow`, `redo_90_days`, `listings_mailbox`, `action_list`). Null for a row with no fixed
@@ -51,9 +55,16 @@ class SeoAutopilotSaleOffer:
             Visibility tiers and Monitor). An older plan is false - still sold and renewed, not listed as a headline plan.
         guest_post_schedule (None | SeoAutopilotSaleOfferGuestPostScheduleType0 | Unset): The guest-post ramp of a
             managed bundle (blaze packs front-load the first months; `engine/seo_autopilot/plan_includes.py`
-            `guest_post_ramp`), premium guest posts excluded (they have their own include). Read as "{total} guest posts on
-            real sites in your first {months} months, then {then} a month". Null when there is no ramp (not a bundle, an
-            adult bundle's flat schedule, or a one-month `_once` order): show `includes.guest_post` instead.
+            `guest_post_ramp`), premium guest posts excluded (they have their own include). Read as "Every month: {then}
+            guest posts on real sites" plus "Intro boost in your first {months} months: +{extra} extra guest posts ({total}
+            in total)" (owner Option 2, 2026-12-16: after the ramp part of the standard posts are vetted Zinn Hub® sites at
+            $10 or less, about 2 for 1, so `then` is 2/5/8/13 for Boost/Growth/Pro/Authority). Null when there is no ramp
+            (not a bundle, an adult bundle's flat schedule, or a one-month `_once` order): show `includes.guest_post`
+            instead.
+        links_a_month (None | SeoAutopilotSaleOfferLinksAMonthType0 | Unset): About how many links point at the
+            customer's site a month (guest posts, niche edits, homepage links, robot web 2.0 articles and new listings;
+            `plan_includes.links_a_month`). Read as "about {ramp} links to your site a month, then about {then} after month
+            {months}". Null for a row that is not a managed bundle.
     """
 
     code: str
@@ -70,6 +81,7 @@ class SeoAutopilotSaleOffer:
     includes: None | SeoAutopilotSaleOfferIncludesType0 | Unset = UNSET
     featured: bool | Unset = UNSET
     guest_post_schedule: None | SeoAutopilotSaleOfferGuestPostScheduleType0 | Unset = UNSET
+    links_a_month: None | SeoAutopilotSaleOfferLinksAMonthType0 | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -77,6 +89,7 @@ class SeoAutopilotSaleOffer:
             SeoAutopilotSaleOfferGuestPostScheduleType0,  # noqa: PLC0415
         )
         from ..models.seo_autopilot_sale_offer_includes_type_0 import SeoAutopilotSaleOfferIncludesType0  # noqa: PLC0415
+        from ..models.seo_autopilot_sale_offer_links_a_month_type_0 import SeoAutopilotSaleOfferLinksAMonthType0  # noqa: PLC0415
 
         code = self.code
 
@@ -118,6 +131,14 @@ class SeoAutopilotSaleOffer:
         else:
             guest_post_schedule = self.guest_post_schedule
 
+        links_a_month: dict[str, Any] | None | Unset
+        if isinstance(self.links_a_month, Unset):
+            links_a_month = UNSET
+        elif isinstance(self.links_a_month, SeoAutopilotSaleOfferLinksAMonthType0):
+            links_a_month = self.links_a_month.to_dict()
+        else:
+            links_a_month = self.links_a_month
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -141,6 +162,8 @@ class SeoAutopilotSaleOffer:
             field_dict["featured"] = featured
         if guest_post_schedule is not UNSET:
             field_dict["guest_post_schedule"] = guest_post_schedule
+        if links_a_month is not UNSET:
+            field_dict["links_a_month"] = links_a_month
 
         return field_dict
 
@@ -150,6 +173,7 @@ class SeoAutopilotSaleOffer:
             SeoAutopilotSaleOfferGuestPostScheduleType0,  # noqa: PLC0415
         )
         from ..models.seo_autopilot_sale_offer_includes_type_0 import SeoAutopilotSaleOfferIncludesType0  # noqa: PLC0415
+        from ..models.seo_autopilot_sale_offer_links_a_month_type_0 import SeoAutopilotSaleOfferLinksAMonthType0  # noqa: PLC0415
 
         d = dict(src_dict)
         code = d.pop("code")
@@ -210,6 +234,23 @@ class SeoAutopilotSaleOffer:
 
         guest_post_schedule = _parse_guest_post_schedule(d.pop("guest_post_schedule", UNSET))
 
+        def _parse_links_a_month(data: object) -> None | SeoAutopilotSaleOfferLinksAMonthType0 | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                links_a_month_type_0 = SeoAutopilotSaleOfferLinksAMonthType0.from_dict(data)
+
+                return links_a_month_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | SeoAutopilotSaleOfferLinksAMonthType0 | Unset, data)
+
+        links_a_month = _parse_links_a_month(d.pop("links_a_month", UNSET))
+
         seo_autopilot_sale_offer = cls(
             code=code,
             name=name,
@@ -225,6 +266,7 @@ class SeoAutopilotSaleOffer:
             includes=includes,
             featured=featured,
             guest_post_schedule=guest_post_schedule,
+            links_a_month=links_a_month,
         )
 
         seo_autopilot_sale_offer.additional_properties = d

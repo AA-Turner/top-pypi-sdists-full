@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: compressed-tensors
-Version: 0.20.1
+Version: 0.21.0
 Summary: Library for utilization of compressed safetensors of neural network models
 Home-page: https://github.com/vllm-project/compressed-tensors
 Author: The vLLM Project
@@ -24,6 +24,7 @@ Requires-Dist: pytest>=6.0.0; extra == "dev"
 Requires-Dist: nbconvert>=7.16.3; extra == "dev"
 Requires-Dist: accelerate; extra == "dev"
 Requires-Dist: datasets; extra == "dev"
+Requires-Dist: kernels<0.18.0,>=0.17.2; extra == "dev"
 Provides-Extra: accelerate
 Requires-Dist: accelerate; extra == "accelerate"
 Provides-Extra: docs
@@ -153,10 +154,10 @@ config = QuantizationConfig(
     config_groups={"MXFP4": ["Linear"]},
     ignore=["lm_head"],
 )
-# Apply the config to the model. This step uses the config to define
-# the quantization parameters (such as the scales) for the targeted layers
-# and attaches a QuantizationScheme which defines how the weights and activations
-# should be quantized (e.g number of bits, group or block sizes, etc)
+# Apply the config to the model. This allocates quantization-parameter storage and
+# attaches a QuantizationScheme describing how the weights and activations should be
+# quantized (for example, bit width and group or block sizes). It does not calculate
+# parameter values; this example computes the weight scales below.
 apply_quantization_config(model, config)
 
 # Compute weight scales using round-to-nearest quantization

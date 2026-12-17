@@ -7,7 +7,7 @@ import sys
 from contextlib import suppress
 from contextvars import ContextVar
 from copy import copy
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from contrast_fireball import DiscoveredRoute
 
@@ -123,6 +123,25 @@ def _generic_asgi_signature(asgi_app: Callable) -> str:
     return signature
 
 
+def _endpoint_signature(endpoint: Any) -> str | None:
+    """
+    Signature for a route endpoint. Shared by route discovery and observation so that
+    discovered routes match observed routes exactly.
+    """
+    from starlette.endpoints import HTTPEndpoint
+    from starlette.staticfiles import StaticFiles
+
+    if isinstance(endpoint, StaticFiles):
+        return f"StaticFiles(directory={endpoint.directory})"
+    if inspect.isclass(endpoint) and issubclass(endpoint, HTTPEndpoint):
+        return common.build_signature(endpoint.__name__, endpoint)
+    if callable(endpoint):
+        if func_name := getattr(endpoint, "__name__", None):
+            return common.build_signature(func_name, endpoint)
+        return _generic_asgi_signature(endpoint)
+    return None
+
+
 def create_starlette_routes(asgi_app: ASGIApp, prefix="") -> set[DiscoveredRoute]:
     """
     Returns all the routes registered to a Starlette router.
@@ -144,7 +163,12 @@ def create_starlette_routes(asgi_app: ASGIApp, prefix="") -> set[DiscoveredRoute
                     # We don't support instrumenting WebSockets, so we don't report them.
                     continue
 
-                signature = common.build_signature(context.name, context.endpoint)
+                if context.endpoint is None or context.path is None:
+                    # e.g. Mount/Host routes have no endpoint of their own
+                    continue
+
+                if (signature := _endpoint_signature(context.endpoint)) is None:
+                    continue
 
                 routes.update(
                     {
@@ -297,9 +321,7 @@ def starlette_route_methods(route: Route) -> Iterable[str] | None:
 def do_starlette_route_observation(
     starlette_router_instance, asgi_scope, *args, **kwargs
 ):
-    from starlette.endpoints import HTTPEndpoint
     from starlette.routing import Host, Match, Mount
-    from starlette.staticfiles import StaticFiles
 
     web_context = contrast.WEB_CONTEXT.get()
     if web_context is None:
@@ -341,15 +363,8 @@ def do_starlette_route_observation(
 
         web_context.path_template = _get_route_name(asgi_scope, router.routes)
 
-    if isinstance(endpoint, StaticFiles):
-        web_context.signature = f"StaticFiles(directory={endpoint.directory})"
-    elif inspect.isclass(endpoint) and issubclass(endpoint, HTTPEndpoint):
-        web_context.signature = common.build_signature(endpoint.__name__, endpoint)
-    elif callable(endpoint):
-        if func_name := getattr(endpoint, "__name__", None):
-            web_context.signature = common.build_signature(func_name, endpoint)
-        else:
-            web_context.signature = _generic_asgi_signature(endpoint)
+    if (signature := _endpoint_signature(endpoint)) is not None:
+        web_context.signature = signature
 
     logger.debug(
         "Found starlette route",

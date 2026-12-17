@@ -38,21 +38,11 @@ class ImportWorkloadResponse(object):
         'workload_spec_id': 'str',
         'created': 'bool',
         'state': 'str',
-        'bucket_log_prefix': 'str',
-        'cloud_id': 'str',
-        'organization_id': 'str',
-        'organization_public_identifier': 'str',
-        'project_id': 'str',
-        'project_name': 'str',
         'cloud_provider': 'str',
-        'customer_storage_bucket_name': 'str',
-        'customer_storage_bucket_region': 'str',
         'observability_config': 'object',
         'workload_identity': 'object',
         'customer_storage': 'object',
-        'ssh_public_key': 'str',
-        'username': 'str',
-        'service_id': 'str'
+        'ssh_public_key': 'str'
     }
 
     attribute_map = {
@@ -61,24 +51,14 @@ class ImportWorkloadResponse(object):
         'workload_spec_id': 'workload_spec_id',
         'created': 'created',
         'state': 'state',
-        'bucket_log_prefix': 'bucket_log_prefix',
-        'cloud_id': 'cloud_id',
-        'organization_id': 'organization_id',
-        'organization_public_identifier': 'organization_public_identifier',
-        'project_id': 'project_id',
-        'project_name': 'project_name',
         'cloud_provider': 'cloud_provider',
-        'customer_storage_bucket_name': 'customer_storage_bucket_name',
-        'customer_storage_bucket_region': 'customer_storage_bucket_region',
         'observability_config': 'observability_config',
         'workload_identity': 'workload_identity',
         'customer_storage': 'customer_storage',
-        'ssh_public_key': 'ssh_public_key',
-        'username': 'username',
-        'service_id': 'service_id'
+        'ssh_public_key': 'ssh_public_key'
     }
 
-    def __init__(self, workload_id=None, session_id=None, workload_spec_id=None, created=None, state=None, bucket_log_prefix=None, cloud_id=None, organization_id=None, organization_public_identifier=None, project_id=None, project_name=None, cloud_provider=None, customer_storage_bucket_name=None, customer_storage_bucket_region=None, observability_config=None, workload_identity=None, customer_storage=None, ssh_public_key=None, username=None, service_id=None, local_vars_configuration=None):  # noqa: E501
+    def __init__(self, workload_id=None, session_id=None, workload_spec_id=None, created=None, state=None, cloud_provider=None, observability_config=None, workload_identity=None, customer_storage=None, ssh_public_key=None, local_vars_configuration=None):  # noqa: E501
         """ImportWorkloadResponse - a model defined in OpenAPI"""  # noqa: E501
         if local_vars_configuration is None:
             local_vars_configuration = Configuration()
@@ -89,21 +69,11 @@ class ImportWorkloadResponse(object):
         self._workload_spec_id = None
         self._created = None
         self._state = None
-        self._bucket_log_prefix = None
-        self._cloud_id = None
-        self._organization_id = None
-        self._organization_public_identifier = None
-        self._project_id = None
-        self._project_name = None
         self._cloud_provider = None
-        self._customer_storage_bucket_name = None
-        self._customer_storage_bucket_region = None
         self._observability_config = None
         self._workload_identity = None
         self._customer_storage = None
         self._ssh_public_key = None
-        self._username = None
-        self._service_id = None
         self.discriminator = None
 
         self.workload_id = workload_id
@@ -112,28 +82,13 @@ class ImportWorkloadResponse(object):
             self.workload_spec_id = workload_spec_id
         self.created = created
         self.state = state
-        if bucket_log_prefix is not None:
-            self.bucket_log_prefix = bucket_log_prefix
-        self.cloud_id = cloud_id
-        self.organization_id = organization_id
-        self.organization_public_identifier = organization_public_identifier
-        self.project_id = project_id
-        self.project_name = project_name
         self.cloud_provider = cloud_provider
-        if customer_storage_bucket_name is not None:
-            self.customer_storage_bucket_name = customer_storage_bucket_name
-        if customer_storage_bucket_region is not None:
-            self.customer_storage_bucket_region = customer_storage_bucket_region
         if observability_config is not None:
             self.observability_config = observability_config
         self.workload_identity = workload_identity
         self.customer_storage = customer_storage
         if ssh_public_key is not None:
             self.ssh_public_key = ssh_public_key
-        if username is not None:
-            self.username = username
-        if service_id is not None:
-            self.service_id = service_id
 
     @property
     def workload_id(self):
@@ -255,142 +210,6 @@ class ImportWorkloadResponse(object):
         self._state = state
 
     @property
-    def bucket_log_prefix(self):
-        """Gets the bucket_log_prefix of this ImportWorkloadResponse.  # noqa: E501
-
-
-        :return: The bucket_log_prefix of this ImportWorkloadResponse.  # noqa: E501
-        :rtype: str
-        """
-        return self._bucket_log_prefix
-
-    @bucket_log_prefix.setter
-    def bucket_log_prefix(self, bucket_log_prefix):
-        """Sets the bucket_log_prefix of this ImportWorkloadResponse.
-
-
-        :param bucket_log_prefix: The bucket_log_prefix of this ImportWorkloadResponse.  # noqa: E501
-        :type: str
-        """
-
-        self._bucket_log_prefix = bucket_log_prefix
-
-    @property
-    def cloud_id(self):
-        """Gets the cloud_id of this ImportWorkloadResponse.  # noqa: E501
-
-
-        :return: The cloud_id of this ImportWorkloadResponse.  # noqa: E501
-        :rtype: str
-        """
-        return self._cloud_id
-
-    @cloud_id.setter
-    def cloud_id(self, cloud_id):
-        """Sets the cloud_id of this ImportWorkloadResponse.
-
-
-        :param cloud_id: The cloud_id of this ImportWorkloadResponse.  # noqa: E501
-        :type: str
-        """
-        if self.local_vars_configuration.client_side_validation and cloud_id is None:  # noqa: E501
-            raise ValueError("Invalid value for `cloud_id`, must not be `None`")  # noqa: E501
-
-        self._cloud_id = cloud_id
-
-    @property
-    def organization_id(self):
-        """Gets the organization_id of this ImportWorkloadResponse.  # noqa: E501
-
-
-        :return: The organization_id of this ImportWorkloadResponse.  # noqa: E501
-        :rtype: str
-        """
-        return self._organization_id
-
-    @organization_id.setter
-    def organization_id(self, organization_id):
-        """Sets the organization_id of this ImportWorkloadResponse.
-
-
-        :param organization_id: The organization_id of this ImportWorkloadResponse.  # noqa: E501
-        :type: str
-        """
-        if self.local_vars_configuration.client_side_validation and organization_id is None:  # noqa: E501
-            raise ValueError("Invalid value for `organization_id`, must not be `None`")  # noqa: E501
-
-        self._organization_id = organization_id
-
-    @property
-    def organization_public_identifier(self):
-        """Gets the organization_public_identifier of this ImportWorkloadResponse.  # noqa: E501
-
-
-        :return: The organization_public_identifier of this ImportWorkloadResponse.  # noqa: E501
-        :rtype: str
-        """
-        return self._organization_public_identifier
-
-    @organization_public_identifier.setter
-    def organization_public_identifier(self, organization_public_identifier):
-        """Sets the organization_public_identifier of this ImportWorkloadResponse.
-
-
-        :param organization_public_identifier: The organization_public_identifier of this ImportWorkloadResponse.  # noqa: E501
-        :type: str
-        """
-        if self.local_vars_configuration.client_side_validation and organization_public_identifier is None:  # noqa: E501
-            raise ValueError("Invalid value for `organization_public_identifier`, must not be `None`")  # noqa: E501
-
-        self._organization_public_identifier = organization_public_identifier
-
-    @property
-    def project_id(self):
-        """Gets the project_id of this ImportWorkloadResponse.  # noqa: E501
-
-
-        :return: The project_id of this ImportWorkloadResponse.  # noqa: E501
-        :rtype: str
-        """
-        return self._project_id
-
-    @project_id.setter
-    def project_id(self, project_id):
-        """Sets the project_id of this ImportWorkloadResponse.
-
-
-        :param project_id: The project_id of this ImportWorkloadResponse.  # noqa: E501
-        :type: str
-        """
-        if self.local_vars_configuration.client_side_validation and project_id is None:  # noqa: E501
-            raise ValueError("Invalid value for `project_id`, must not be `None`")  # noqa: E501
-
-        self._project_id = project_id
-
-    @property
-    def project_name(self):
-        """Gets the project_name of this ImportWorkloadResponse.  # noqa: E501
-
-
-        :return: The project_name of this ImportWorkloadResponse.  # noqa: E501
-        :rtype: str
-        """
-        return self._project_name
-
-    @project_name.setter
-    def project_name(self, project_name):
-        """Sets the project_name of this ImportWorkloadResponse.
-
-
-        :param project_name: The project_name of this ImportWorkloadResponse.  # noqa: E501
-        :type: str
-        """
-        if self.local_vars_configuration.client_side_validation and project_name is None:  # noqa: E501
-            raise ValueError("Invalid value for `project_name`, must not be `None`")  # noqa: E501
-
-        self._project_name = project_name
-
-    @property
     def cloud_provider(self):
         """Gets the cloud_provider of this ImportWorkloadResponse.  # noqa: E501
 
@@ -412,48 +231,6 @@ class ImportWorkloadResponse(object):
             raise ValueError("Invalid value for `cloud_provider`, must not be `None`")  # noqa: E501
 
         self._cloud_provider = cloud_provider
-
-    @property
-    def customer_storage_bucket_name(self):
-        """Gets the customer_storage_bucket_name of this ImportWorkloadResponse.  # noqa: E501
-
-
-        :return: The customer_storage_bucket_name of this ImportWorkloadResponse.  # noqa: E501
-        :rtype: str
-        """
-        return self._customer_storage_bucket_name
-
-    @customer_storage_bucket_name.setter
-    def customer_storage_bucket_name(self, customer_storage_bucket_name):
-        """Sets the customer_storage_bucket_name of this ImportWorkloadResponse.
-
-
-        :param customer_storage_bucket_name: The customer_storage_bucket_name of this ImportWorkloadResponse.  # noqa: E501
-        :type: str
-        """
-
-        self._customer_storage_bucket_name = customer_storage_bucket_name
-
-    @property
-    def customer_storage_bucket_region(self):
-        """Gets the customer_storage_bucket_region of this ImportWorkloadResponse.  # noqa: E501
-
-
-        :return: The customer_storage_bucket_region of this ImportWorkloadResponse.  # noqa: E501
-        :rtype: str
-        """
-        return self._customer_storage_bucket_region
-
-    @customer_storage_bucket_region.setter
-    def customer_storage_bucket_region(self, customer_storage_bucket_region):
-        """Sets the customer_storage_bucket_region of this ImportWorkloadResponse.
-
-
-        :param customer_storage_bucket_region: The customer_storage_bucket_region of this ImportWorkloadResponse.  # noqa: E501
-        :type: str
-        """
-
-        self._customer_storage_bucket_region = customer_storage_bucket_region
 
     @property
     def observability_config(self):
@@ -548,48 +325,6 @@ class ImportWorkloadResponse(object):
         """
 
         self._ssh_public_key = ssh_public_key
-
-    @property
-    def username(self):
-        """Gets the username of this ImportWorkloadResponse.  # noqa: E501
-
-
-        :return: The username of this ImportWorkloadResponse.  # noqa: E501
-        :rtype: str
-        """
-        return self._username
-
-    @username.setter
-    def username(self, username):
-        """Sets the username of this ImportWorkloadResponse.
-
-
-        :param username: The username of this ImportWorkloadResponse.  # noqa: E501
-        :type: str
-        """
-
-        self._username = username
-
-    @property
-    def service_id(self):
-        """Gets the service_id of this ImportWorkloadResponse.  # noqa: E501
-
-
-        :return: The service_id of this ImportWorkloadResponse.  # noqa: E501
-        :rtype: str
-        """
-        return self._service_id
-
-    @service_id.setter
-    def service_id(self, service_id):
-        """Sets the service_id of this ImportWorkloadResponse.
-
-
-        :param service_id: The service_id of this ImportWorkloadResponse.  # noqa: E501
-        :type: str
-        """
-
-        self._service_id = service_id
 
     def to_dict(self):
         """Returns the model properties as a dict"""

@@ -4,8 +4,10 @@ import asyncio
 import contextlib
 import errno
 import json
+import mmap
 import os
 import shutil
+import stat
 import sys
 import time
 import zlib
@@ -25,6 +27,7 @@ from ...runtime.agents.control_plane import (
 from ...runtime.hosts.local.journal import (
     SavedByNewerBuildError,
     check_saved_versions,
+    check_saved_versions_in,
     replace_file_atomically,
 )
 from ...runtime.hosts.local.residency import DEFAULT_LOCAL_SESSION_RESIDENCY_POLICY
@@ -32,8 +35,16 @@ from ...runtime.logging import get_logger
 from ...runtime.model import saved_state_json, validate_saved_state
 from ...runtime.session.definition import SessionDefinition
 from ...runtime.session.fork import ForkReceipt
+from ...runtime.session.replay_cursor import ReplayFence
 from ...runtime.task_ownership import wait_for_owned_task
-from .cold_history import SETTLE_NS, ColdHistory, load_resident_snapshot
+from .cold_history import (
+    SETTLE_NS,
+    ColdHistory,
+    load_resident_snapshot,
+    read_session_head,
+    strip_history_items,
+    strip_history_items_from_fd,
+)
 from .models.base import SessionModel
 from .models.configuration import AgentConfig
 from .models.events import ClientEvent
@@ -182,6 +193,33 @@ class _SavedEventLines:
     lines: list[bytes]
 
 
+def _parse_event_id(event_id: str) -> tuple[str | None, int | None]:
+    """The Session and the event number an event ID names.
+
+    The Session is ``None`` for an ID without one (``local:N``); the number is ``None`` for an ID
+    this host does not give.
+    """
+    prefix, _, rest = event_id.partition(":")
+    owner, separator, number = rest.rpartition(":")
+    if (
+        prefix != "local"
+        or not number
+        or len(number) > 19
+        or not (number.isascii() and number.isdigit())
+        or (number.startswith("0") and number != "0")
+    ):
+        return None, None
+    return (owner if separator else None), int(number)
+
+
+def parse_local_event_number(event_id: str, session_id: str) -> int | None:
+    """Parse the sequence number of a local event ID for ``session_id`` (or legacy ``local:N``)."""
+    owner, number = _parse_event_id(event_id)
+    if number is None or (owner is not None and owner != session_id):
+        return None
+    return number
+
+
 def _parse_events(lines: list[bytes]) -> list[ClientEvent]:
     return [ClientEvent.model_validate_json(line) for line in lines]
 
@@ -204,6 +242,14 @@ class LocalSessionSnapshot(SessionModel):
     # The events the Session numbered, streaming deltas included; a reopen numbers new events
     # after them.
     event_count: int
+    # The highest durable event number committed to this Session (excluding unlogged streaming
+    # deltas). Older saves omit it.
+    last_durable_event_number: int | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    # Highest event number at or below which `events.jsonl` may have missing or rejected rows
+    # after an append or rollback failure; readers refuse opt-in replay below this floor.
+    event_log_gap_through_event_number: int = Field(default=0, exclude_if=lambda value: value == 0)
     # The answers to retried requests, so a retry after a restart is answered again instead of
     # run twice. Older saves have none.
     receipts: LocalSessionReceipts = Field(default_factory=LocalSessionReceipts)
@@ -228,6 +274,28 @@ class LocalSessionSummary(SessionModel):
     snapshot_ino: int
     snapshot_mtime_ns: int
     snapshot_ctime_ns: int
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class SavedSessionFence(ReplayFence):
+    """Lightweight saved Session tip metadata bounding lock-free replay and tailing."""
+
+    created_at: int
+    root_session_id: str
+    saved_events: SavedEventsEnd | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class SavedEventWindow:
+    """Verified events loaded from ``<stem>.events.<n>.jsonl`` for lock-free reads.
+
+    ``events`` is ``None`` when the event files could not be verified: ``retryable`` is ``True``
+    on missing bytes or CRC mismatch (which may result from a concurrent rotation) and ``False``
+    when the bytes matched their CRC but could not be parsed as valid events for this Session.
+    """
+
+    events: list[ClientEvent] | None
+    retryable: bool = False
 
 
 class LocalSessionLock(Protocol):
@@ -643,31 +711,20 @@ class LocalSessionFiles:
         end = snapshot.saved_events
         if end is None or end.through != snapshot.event_count:
             return
-        previous = _read_event_bytes(self._journal_path, end.file - 1, end.previous_size)
-        last = _read_event_bytes(self._journal_path, end.file, end.size)
-        if previous is None or last is None:
-            logger.warning(
-                "local_session_saved_events_missing",
-                session_id=snapshot.session_id,
-                path=str(_event_file_path(self._journal_path, end.file)),
-            )
+        window_lines, lines_in_last, _retryable = _read_verified_saved_event_lines(
+            self._journal_path,
+            snapshot.session_id,
+            end,
+            max_retained_events=self._max_retained_events,
+            max_bytes=None,
+        )
+        if window_lines is None:
             return
-        if zlib.crc32(previous) != end.previous_checksum or zlib.crc32(last) != end.checksum:
-            logger.warning(
-                "local_session_saved_events_changed",
-                session_id=snapshot.session_id,
-                path=str(_event_file_path(self._journal_path, end.file)),
-            )
-            return
-        lines_in_last = last.splitlines()
-        lines = previous.splitlines() + lines_in_last
-        # Only the newest are replayed, and the one before them names where they start: the
-        # older lines are not kept.
         self._saved_event_lines = _SavedEventLines(
-            session_id=snapshot.session_id, lines=lines[-self._max_retained_events - 1 :]
+            session_id=snapshot.session_id, lines=window_lines
         )
         self._events_end = end
-        self._lines_in_last_event_file = len(lines_in_last)
+        self._lines_in_last_event_file = lines_in_last
 
     async def lock(self, session_id: str) -> LocalSessionSnapshot | None:
         """Take the writer lock, or refuse a Session another process holds.
@@ -900,18 +957,6 @@ def _event_file_paths(journal_path: Path, names: Collection[str]) -> dict[int, P
     }
 
 
-def _read_event_bytes(journal_path: Path, index: int, size: int) -> bytes | None:
-    """The first ``size`` bytes of event file ``index``, or ``None`` when it holds fewer."""
-    if not size:
-        return b""
-    try:
-        with _event_file_path(journal_path, index).open("rb") as handle:
-            data = handle.read(size)
-    except FileNotFoundError:
-        return None
-    return data if len(data) == size else None
-
-
 def _remove_event_files(journal_path: Path, names: Collection[str]) -> None:
     for path in _event_file_paths(journal_path, names).values():
         path.unlink(missing_ok=True)
@@ -1049,9 +1094,9 @@ type SnapshotVersion = tuple[int, int, int, int]
 
 
 def saved_snapshot_stat(journal_path: Path) -> os.stat_result | None:
-    """Stat the read model beside ``journal_path``, or ``None`` when absent/inaccessible."""
+    """Stat the read model beside ``journal_path`` without following leaf symlinks."""
     try:
-        return _snapshot_path(journal_path).stat()
+        return _snapshot_path(journal_path).lstat()
     except OSError:
         return None
 
@@ -1067,8 +1112,92 @@ def snapshot_version_from_stat(stat: os.stat_result) -> SnapshotVersion | None:
     return (stat.st_ino, stat.st_ctime_ns, stat.st_mtime_ns, stat.st_size)
 
 
+def open_regular_file_readonly(path: Path) -> tuple[int, os.stat_result]:
+    """Open ``path`` read-only without blocking on FIFOs/devices or following leaf symlinks.
+
+    Symlinked Session directories remain supported; leaf symlinks on data files are rejected via
+    ``O_NOFOLLOW`` on POSIX and an ``lstat``/``fstat`` identity check where ``O_NOFOLLOW`` is
+    absent, and ``os.fstat`` verifies ``S_ISREG``.
+    Raises ``FileNotFoundError`` if absent, or ``OSError`` when non-regular or symlinked.
+    """
+    no_follow = getattr(os, "O_NOFOLLOW", 0)
+    linfo: os.stat_result | None = None
+    if no_follow == 0:
+        linfo = os.lstat(path)
+        if not stat.S_ISREG(linfo.st_mode):
+            raise OSError(errno.EINVAL, "Not a regular file", str(path))
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_NONBLOCK", 0)
+        | getattr(os, "O_CLOEXEC", 0)
+        | no_follow
+        | getattr(os, "O_BINARY", 0)
+    )
+    fd = os.open(path, flags)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            raise OSError(errno.EINVAL, "Not a regular file", str(path))
+        if linfo is not None and (info.st_dev, info.st_ino) != (linfo.st_dev, linfo.st_ino):
+            raise OSError(errno.EINVAL, "File changed during open", str(path))
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd, info
+
+
+def _read_regular_bytes(path: Path, session_id: str, *, max_bytes: int | None = None) -> bytes:
+    """Read ``path`` without TOCTOU or blocking on FIFOs/devices, bounded by ``max_bytes``."""
+    try:
+        fd, info = open_regular_file_readonly(path)
+    except FileNotFoundError:
+        raise
+    except OSError as error:
+        raise SessionControlPlaneError(
+            SESSION_UNREADABLE,
+            f"The saved local Session {session_id!r} cannot be read",
+        ) from error
+    try:
+        if max_bytes is not None and info.st_size > max_bytes:
+            raise SessionControlPlaneError(
+                SESSION_UNREADABLE,
+                f"The saved local Session {session_id!r} cannot be read",
+            )
+        chunks = bytearray()
+        total = 0
+        while True:
+            chunk = os.read(fd, 1024 * 1024)
+            if not chunk:
+                break
+            total += len(chunk)
+            if max_bytes is not None and total > max_bytes:
+                raise SessionControlPlaneError(
+                    SESSION_UNREADABLE,
+                    f"The saved local Session {session_id!r} cannot be read",
+                )
+            chunks.extend(chunk)
+        return bytes(chunks)
+    except SessionControlPlaneError:
+        raise
+    except OSError as error:
+        raise SessionControlPlaneError(
+            SESSION_UNREADABLE,
+            f"The saved local Session {session_id!r} cannot be read",
+        ) from error
+    finally:
+        os.close(fd)
+
+
+# Default cap on non-history snapshot metadata read by lock-free fence checks (64 MiB).
+DEFAULT_FENCE_METADATA_BYTES = 64 * 1024 * 1024
+
+
 def load_fresh_summary(
-    journal_path: Path, session_id: str, snapshot_stat: os.stat_result
+    journal_path: Path,
+    session_id: str,
+    snapshot_stat: os.stat_result,
+    *,
+    max_bytes: int | None = DEFAULT_FENCE_METADATA_BYTES,
 ) -> LocalSessionSummary | None:
     """Read ``<stem>.summary.json`` if it still matches ``snapshot_stat``, else ``None``.
 
@@ -1076,8 +1205,11 @@ def load_fresh_summary(
     """
     summary_path = _summary_path(journal_path)
     try:
-        summary = validate_saved_state(LocalSessionSummary, summary_path.read_bytes())
-    except (OSError, ValueError):
+        summary = validate_saved_state(
+            LocalSessionSummary,
+            _read_regular_bytes(summary_path, session_id, max_bytes=max_bytes),
+        )
+    except (OSError, ValueError, SessionControlPlaneError):
         return None
     if summary.session_id != session_id:
         return None
@@ -1092,19 +1224,34 @@ def load_fresh_summary(
     return summary
 
 
-def refuse_saved_by_newer_build(journal_path: Path, session_id: str) -> None:
+def refuse_saved_by_newer_build(
+    journal_path: Path,
+    session_id: str,
+    *,
+    fail_closed: bool = False,
+) -> None:
     """Refuse the Session whose journal at ``journal_path`` a newer build saved in a version this
     build does not read, before any other saved field is read.
 
-    A journal that cannot be read is left to the full read, which refuses it as before.
+    When ``fail_closed`` is False, an unreadable journal is left to the full read, which refuses
+    it as before. When ``fail_closed`` is True (lock-free fence checks), non-regular or symlinked
+    journals raise ``SESSION_UNREADABLE`` immediately.
     Blocking: call it from a worker thread.
     """
     try:
-        saved = journal_path.read_bytes()
-    except OSError:
+        if fail_closed:
+            fd, _info = open_regular_file_readonly(journal_path)
+            os.close(fd)
+        check_saved_versions_in(journal_path)
+    except FileNotFoundError:
         return
-    try:
-        check_saved_versions(saved)
+    except OSError as error:
+        if fail_closed:
+            raise SessionControlPlaneError(
+                SESSION_UNREADABLE,
+                f"The saved local Session {session_id!r} cannot be read",
+            ) from error
+        return
     except SavedByNewerBuildError as error:
         raise saved_by_newer_build(session_id) from error
 
@@ -1121,45 +1268,29 @@ def saved_by_newer_build(session_id: str) -> SessionControlPlaneError:
     )
 
 
-# A read of the catalog entry alone keeps the newest history entry and nothing older.
-_ONE_ENTRY_RESIDENT = 1
+def load_saved_session(journal_path: Path, session_id: str) -> Session | None:
+    """The catalog entry of the read model saved beside ``journal_path``, read from the head of
+    the file: its history is neither parsed nor scanned.
 
-
-def load_saved_session(
-    journal_path: Path, session_id: str, *, resident_history_bytes: int | None = None
-) -> Session | None:
-    """The catalog entry of the read model saved beside ``journal_path``.
-
-    A read model larger than ``resident_history_bytes`` is read without holding its history:
-    only the newest history entry is parsed, and each older one is decoded once and dropped, so
-    a read model with an entry that cannot be read is refused as ``load_snapshot`` refuses it.
-    A smaller one, or any with no budget (``None``), is read whole, as ``load_snapshot`` reads
-    it: the scan that saves the memory costs more than the whole read of a record that small.
-    The scan maps the file, so a record truncated in place while it runs kills the process
-    that reads it (a ``SIGBUS``); the Session's writers replace the file and never truncate it.
-
-    ``None`` when none is saved, or it is another Session's. On Windows, which refuses to replace
-    a file a read maps, the whole file is read as before: no file is mapped, and the window
-    in which a save can be refused is the read itself, as it was before this read existed.
-    Blocking: call it from a worker thread.
+    ``None`` when none is saved, or it is another Session's. When the head does not hold the
+    entry (another layout, a file that does not begin with ``{`` or end with ``}``, a Session that
+    cannot be read) the whole read model is read, which gives the entry or says what is wrong.
+    Damage inside the history is not seen: the whole read refuses it, as a reopen does under the
+    Session's lock, but a listing of a fresh summary does not either. Blocking: call it from a
+    worker thread.
     """
     path = _snapshot_path(journal_path)
-    if (
-        resident_history_bytes is None
-        or sys.platform == "win32"
-        or not _larger_than(path, resident_history_bytes)
-    ):
-        snapshot = _load_snapshot(path, session_id)
-    else:
-        snapshot, _cold = _load_resident(path, session_id, _ONE_ENTRY_RESIDENT, check_cold=True)
+    head = read_session_head(path)
+    if head is not None:
+        saved_id, text = head
+        if saved_id != session_id:
+            return None
+        try:
+            return validate_saved_state(Session, text)
+        except ValueError:
+            pass
+    snapshot = _load_snapshot(path, session_id)
     return snapshot.state.session if snapshot is not None else None
-
-
-def _larger_than(path: Path, size: int) -> bool:
-    try:
-        return path.stat().st_size > size
-    except OSError:
-        return False  # the whole read reports a missing or unreadable file
 
 
 def load_snapshot(journal_path: Path, session_id: str) -> LocalSessionSnapshot | None:
@@ -1171,23 +1302,67 @@ def load_snapshot(journal_path: Path, session_id: str) -> LocalSessionSnapshot |
 
 
 async def load_saved_resident_snapshot(
-    journal_path: Path, session_id: str, resident_history_bytes: int
+    journal_path: Path,
+    session_id: str,
+    resident_history_bytes: int,
+    *,
+    check_cold: bool = False,
+    pin: bool = False,
 ) -> tuple[LocalSessionSnapshot | None, ColdHistory | None]:
     """``load_saved_snapshot`` with only the newest history entries within
-    ``resident_history_bytes``, and the entries it left in the file, if any."""
+    ``resident_history_bytes``, and the entries it left in the file, if any.
+
+    ``check_cold`` and ``pin``: see ``cold_history.load_resident_snapshot``. The caller retires a
+    pinned ``ColdHistory`` when it is done with it.
+    """
     return await asyncio.to_thread(
-        _load_resident, _snapshot_path(journal_path), session_id, resident_history_bytes
+        _load_resident,
+        _snapshot_path(journal_path),
+        session_id,
+        resident_history_bytes,
+        check_cold=check_cold,
+        pin=pin,
     )
 
 
 def _load_resident(
-    path: Path, session_id: str, resident_history_bytes: int | None, *, check_cold: bool = False
+    path: Path,
+    session_id: str,
+    resident_history_bytes: int | None,
+    *,
+    check_cold: bool = False,
+    pin: bool = False,
 ) -> tuple[LocalSessionSnapshot | None, ColdHistory | None]:
-    if resident_history_bytes is None or not path.exists():
+    """The read model of ``session_id`` and the history entries left in the file, if any.
+
+    ``check_cold`` marks a read that serves a request rather than an open: it decodes the cold
+    entries, logs no fallback, and reads a record that fits the budget whole, at once. On Windows,
+    a read with ``check_cold`` or ``pin`` reads the record whole, mapping and keeping open nothing.
+    """
+    if resident_history_bytes is None:
+        return _load_snapshot(path, session_id), None
+    if (check_cold or pin) and sys.platform == "win32":
+        # Windows refuses to replace a file a read maps or holds open, and a request's read has
+        # no lock against a save: read the file whole, so no file is kept mapped or open.
+        return _load_snapshot(path, session_id), None
+    try:
+        info = path.stat()
+    except FileNotFoundError:
+        return None, None
+    except OSError as error:
+        raise SessionControlPlaneError(
+            SESSION_UNREADABLE, f"The saved local Session {session_id!r} cannot be read"
+        ) from error
+    if not stat.S_ISREG(info.st_mode):
+        raise SessionControlPlaneError(
+            SESSION_UNREADABLE, f"The saved local Session {session_id!r} cannot be read"
+        )
+    # A read that serves a request, of a record that fits the budget: nothing is cold.
+    if check_cold and info.st_size <= resident_history_bytes:
         return _load_snapshot(path, session_id), None
     try:
         loaded = load_resident_snapshot(
-            LocalSessionSnapshot, path, resident_history_bytes, check_cold=check_cold
+            LocalSessionSnapshot, path, resident_history_bytes, check_cold=check_cold, pin=pin
         )
     except (OSError, ValueError) as error:
         raise SessionControlPlaneError(
@@ -1197,16 +1372,435 @@ def _load_resident(
         return _load_snapshot(path, session_id), None
     snapshot, cold = loaded
     # A copied Session folder holds its source's read model, which is not this Session.
-    return (snapshot, cold) if snapshot.session_id == session_id else (None, None)
+    if snapshot.session_id == session_id:
+        return snapshot, cold
+    cold.retire()
+    return None, None
+
+
+def _load_snapshot_without_history(
+    path: Path,
+    session_id: str,
+    *,
+    max_metadata_bytes: int | None = DEFAULT_FENCE_METADATA_BYTES,
+) -> tuple[LocalSessionSnapshot, os.stat_result] | None:
+    """Load ``LocalSessionSnapshot`` metadata from ``path`` without parsing ``state.history.items``.
+
+    Works during active Turns as well as idle Sessions, skipping arbitrarily large history arrays
+    via ``mmap`` on POSIX while bounding non-history metadata to ``max_metadata_bytes`` when set.
+    On Windows, which refuses to replace a file a reader maps, stream-strips history in fixed
+    chunks without mapping while bounding non-history metadata to ``max_metadata_bytes`` so
+    concurrent saves are never blocked and arbitrarily large histories stay bounded in memory.
+    """
+    try:
+        fd, info = open_regular_file_readonly(path)
+    except FileNotFoundError:
+        return None
+    except OSError as error:
+        raise SessionControlPlaneError(
+            SESSION_UNREADABLE, f"The saved local Session {session_id!r} cannot be read"
+        ) from error
+    raw: bytes | None = None
+    try:
+        if info.st_size == 0:
+            raise SessionControlPlaneError(
+                SESSION_UNREADABLE, f"The saved local Session {session_id!r} cannot be read"
+            )
+        if sys.platform == "win32":
+            stripped = strip_history_items_from_fd(fd, max_bytes=max_metadata_bytes)
+            if stripped is None:
+                if max_metadata_bytes is not None and info.st_size > max_metadata_bytes:
+                    raise SessionControlPlaneError(
+                        SESSION_UNREADABLE,
+                        f"The saved local Session {session_id!r} cannot be read",
+                    )
+                os.lseek(fd, 0, os.SEEK_SET)
+                chunks = bytearray()
+                while chunk := os.read(fd, 1024 * 1024):
+                    chunks.extend(chunk)
+                    if max_metadata_bytes is not None and len(chunks) > max_metadata_bytes:
+                        raise SessionControlPlaneError(
+                            SESSION_UNREADABLE,
+                            f"The saved local Session {session_id!r} cannot be read",
+                        )
+                raw = bytes(chunks)
+            else:
+                raw = stripped
+        else:
+            with mmap.mmap(fd, 0, access=mmap.ACCESS_READ) as data:
+                stripped = strip_history_items(data, max_bytes=max_metadata_bytes)
+                if stripped is None:
+                    if max_metadata_bytes is not None and info.st_size > max_metadata_bytes:
+                        raise SessionControlPlaneError(
+                            SESSION_UNREADABLE,
+                            f"The saved local Session {session_id!r} cannot be read",
+                        )
+                    raw = bytes(data)
+                else:
+                    raw = stripped
+    except SessionControlPlaneError:
+        raise
+    except (OSError, ValueError) as error:
+        raise SessionControlPlaneError(
+            SESSION_UNREADABLE, f"The saved local Session {session_id!r} cannot be read"
+        ) from error
+    finally:
+        os.close(fd)
+    assert raw is not None
+
+    try:
+        check_saved_versions(raw)
+    except SavedByNewerBuildError as error:
+        raise saved_by_newer_build(session_id) from error
+    try:
+        snapshot = validate_saved_state(LocalSessionSnapshot, raw)
+    except ValueError as error:
+        raise SessionControlPlaneError(
+            SESSION_UNREADABLE, f"The saved local Session {session_id!r} cannot be read"
+        ) from error
+    return (snapshot, info) if snapshot.session_id == session_id else None
+
+
+# Default cap on bytes read from a single saved event file during lock-free reads (128 MiB).
+DEFAULT_MAX_SAVED_EVENTS_BYTES = 128 * 1024 * 1024
+
+
+def _read_regular_event_slice(
+    journal_path: Path,
+    index: int,
+    offset: int,
+    length: int,
+    session_id: str,
+    *,
+    max_bytes: int | None = DEFAULT_MAX_SAVED_EVENTS_BYTES,
+) -> bytes | None:
+    """Read ``length`` bytes from event file ``index`` starting at ``offset`` without blocking.
+
+    Verifies that the path is a regular file (raising ``SESSION_UNREADABLE`` on non-regular files
+    such as FIFOs or devices). Returns ``None`` if the file is missing, shorter than
+    ``offset + length``, or exceeds ``max_bytes``.
+    """
+    if length == 0:
+        return b""
+    if index < 0 or offset < 0 or length < 0 or (max_bytes is not None and length > max_bytes):
+        return None
+    path = _event_file_path(journal_path, index)
+    try:
+        fd, info = open_regular_file_readonly(path)
+    except FileNotFoundError:
+        return None
+    except OSError as error:
+        raise SessionControlPlaneError(
+            SESSION_UNREADABLE, f"The saved local Session {session_id!r} cannot be read"
+        ) from error
+    try:
+        if info.st_size < offset + length:
+            return None
+        if offset:
+            os.lseek(fd, offset, os.SEEK_SET)
+        chunks = bytearray()
+        remaining = length
+        while remaining > 0:
+            chunk = os.read(fd, min(remaining, 1024 * 1024))
+            if not chunk:
+                return None
+            chunks.extend(chunk)
+            remaining -= len(chunk)
+        return bytes(chunks)
+    except SessionControlPlaneError:
+        raise
+    except OSError as error:
+        raise SessionControlPlaneError(
+            SESSION_UNREADABLE, f"The saved local Session {session_id!r} cannot be read"
+        ) from error
+    finally:
+        os.close(fd)
+
+
+def _read_verified_saved_event_lines(
+    journal_path: Path,
+    session_id: str,
+    end: SavedEventsEnd,
+    *,
+    max_retained_events: int,
+    max_bytes: int | None = DEFAULT_MAX_SAVED_EVENTS_BYTES,
+) -> tuple[list[bytes] | None, int, bool]:
+    """Read and CRC-verify up to ``max_retained_events + 1`` newest raw lines named by ``end``.
+
+    Shared by locked reopen (``LocalSessionFiles._read_saved_events``) and lock-free reads
+    (``read_saved_event_window``) so both enforce the exact same file slices, CRC checks, and
+    retention window cut. Returns ``(window_lines, lines_in_last, retryable)``.
+    """
+    if (
+        end.file < 0
+        or end.size < 0
+        or end.previous_size < 0
+        or end.through < 0
+        or (max_bytes is not None and (end.size > max_bytes or end.previous_size > max_bytes))
+    ):
+        logger.warning(
+            "local_session_saved_events_rejected",
+            session_id=session_id,
+            file=end.file,
+            reason="invalid_bounds",
+        )
+        return None, 0, False
+    previous = _read_regular_event_slice(
+        journal_path,
+        end.file - 1,
+        0,
+        end.previous_size,
+        session_id,
+        max_bytes=max_bytes,
+    )
+    last = _read_regular_event_slice(
+        journal_path,
+        end.file,
+        0,
+        end.size,
+        session_id,
+        max_bytes=max_bytes,
+    )
+    if previous is None or last is None:
+        logger.warning(
+            "local_session_saved_events_missing",
+            session_id=session_id,
+            path=str(_event_file_path(journal_path, end.file)),
+        )
+        return None, 0, True
+    if zlib.crc32(previous) != end.previous_checksum or zlib.crc32(last) != end.checksum:
+        logger.warning(
+            "local_session_saved_events_changed",
+            session_id=session_id,
+            path=str(_event_file_path(journal_path, end.file)),
+        )
+        return None, 0, True
+    lines_in_last = last.splitlines()
+    lines = previous.splitlines() + lines_in_last
+    # Only the newest are replayed, and the one before them names where they start: the
+    # older lines are not kept.
+    window_lines = lines[-max_retained_events - 1 :] if lines else []
+    return window_lines, len(lines_in_last), False
+
+
+def _parse_verified_events(
+    lines: list[bytes],
+    session_id: str,
+    *,
+    max_event_number: int,
+    strictly_after: int = -1,
+) -> list[ClientEvent] | None:
+    """Parse ``lines`` as ``ClientEvent`` rows belonging to ``session_id`` in ascending order."""
+    try:
+        events = _parse_events(lines)
+    except ValidationError:
+        return None
+    previous = strictly_after
+    for event in events:
+        if event.session_id != session_id:
+            return None
+        number = parse_local_event_number(event.event_id, session_id)
+        if number is None or number <= previous or number > max_event_number:
+            return None
+        previous = number
+    return events
+
+
+def read_saved_event_window(
+    journal_path: Path,
+    session_id: str,
+    end: SavedEventsEnd,
+    *,
+    max_retained_events: int,
+    max_bytes: int = DEFAULT_MAX_SAVED_EVENTS_BYTES,
+) -> SavedEventWindow:
+    """Read and CRC-verify up to ``max_retained_events + 1`` newest events named by ``end``.
+
+    Blocking: call from a worker thread.
+    """
+    window_lines, _lines_in_last, retryable = _read_verified_saved_event_lines(
+        journal_path,
+        session_id,
+        end,
+        max_retained_events=max_retained_events,
+        max_bytes=max_bytes,
+    )
+    if window_lines is None:
+        return SavedEventWindow(events=None, retryable=retryable)
+    events = _parse_verified_events(window_lines, session_id, max_event_number=end.through)
+    if events is None:
+        logger.warning(
+            "local_session_saved_events_rejected",
+            session_id=session_id,
+            file=end.file,
+            reason="invalid_events",
+        )
+        return SavedEventWindow(events=None, retryable=False)
+    return SavedEventWindow(events=events, retryable=False)
+
+
+def read_saved_event_delta(
+    journal_path: Path,
+    session_id: str,
+    previous_end: SavedEventsEnd,
+    current_end: SavedEventsEnd,
+    *,
+    max_bytes: int = DEFAULT_MAX_SAVED_EVENTS_BYTES,
+) -> list[ClientEvent] | None:
+    """Read and CRC-verify only newly committed bytes between ``previous_end`` and ``current_end``.
+
+    Supports same-file growth and single-file rollover. Returns ``None`` when the delta cannot
+    be verified incrementally (for example on multi-file rollover or concurrent rotation), so
+    the caller can fall back to ``read_saved_event_window``. Blocking: call from a worker thread.
+    """
+    if (
+        current_end.file < 0
+        or current_end.size < 0
+        or current_end.previous_size < 0
+        or current_end.through < previous_end.through
+        or (
+            max_bytes is not None
+            and (current_end.size > max_bytes or current_end.previous_size > max_bytes)
+        )
+    ):
+        return None
+    if current_end.file == previous_end.file:
+        if current_end.size < previous_end.size:
+            return None
+        delta = _read_regular_event_slice(
+            journal_path,
+            current_end.file,
+            previous_end.size,
+            current_end.size - previous_end.size,
+            session_id,
+            max_bytes=max_bytes,
+        )
+        if delta is None:
+            return None
+        if zlib.crc32(delta, previous_end.checksum) != current_end.checksum:
+            return None
+        return _parse_verified_events(
+            delta.splitlines(),
+            session_id,
+            max_event_number=current_end.through,
+        )
+    if current_end.file == previous_end.file + 1:
+        if current_end.previous_size < previous_end.size:
+            return None
+        prev_tail = _read_regular_event_slice(
+            journal_path,
+            previous_end.file,
+            previous_end.size,
+            current_end.previous_size - previous_end.size,
+            session_id,
+            max_bytes=max_bytes,
+        )
+        new_bytes = _read_regular_event_slice(
+            journal_path,
+            current_end.file,
+            0,
+            current_end.size,
+            session_id,
+            max_bytes=max_bytes,
+        )
+        if prev_tail is None or new_bytes is None:
+            return None
+        if (
+            zlib.crc32(prev_tail, previous_end.checksum) != current_end.previous_checksum
+            or zlib.crc32(new_bytes) != current_end.checksum
+        ):
+            return None
+        return _parse_verified_events(
+            prev_tail.splitlines() + new_bytes.splitlines(),
+            session_id,
+            max_event_number=current_end.through,
+        )
+    return None
+
+
+def read_saved_fence_with_stat(
+    journal_path: Path,
+    session_id: str,
+    *,
+    check_journal: bool = True,
+    max_metadata_bytes: int | None = DEFAULT_FENCE_METADATA_BYTES,
+    journal_stat: os.stat_result | None = None,
+    snapshot_stat: os.stat_result | None = None,
+) -> tuple[SavedSessionFence, os.stat_result] | None:
+    """Read authoritative fence metadata from the history-stripped snapshot and its ``fstat``.
+
+    The returned stat is the exact ``fstat`` of the opened snapshot descriptor so stat-keyed
+    caches never pair a newer snapshot read with a stale cache key. Blocking: call from a worker
+    thread.
+    """
+    if journal_stat is None:
+        try:
+            journal_stat = journal_path.lstat()
+        except FileNotFoundError:
+            return None
+        except OSError as error:
+            raise SessionControlPlaneError(
+                SESSION_UNREADABLE,
+                f"The saved local Session {session_id!r} cannot be read",
+            ) from error
+    if not stat.S_ISREG(journal_stat.st_mode):
+        raise SessionControlPlaneError(
+            SESSION_UNREADABLE,
+            f"The saved local Session {session_id!r} cannot be read",
+        )
+    if check_journal:
+        refuse_saved_by_newer_build(
+            journal_path,
+            session_id,
+            fail_closed=True,
+        )
+
+    if snapshot_stat is None:
+        snapshot_stat = saved_snapshot_stat(journal_path)
+    if snapshot_stat is None:
+        return None
+    if not stat.S_ISREG(snapshot_stat.st_mode):
+        raise SessionControlPlaneError(
+            SESSION_UNREADABLE,
+            f"The saved local Session {session_id!r} cannot be read",
+        )
+
+    loaded = _load_snapshot_without_history(
+        _snapshot_path(journal_path), session_id, max_metadata_bytes=max_metadata_bytes
+    )
+    if loaded is None:
+        return None
+    snapshot, read_stat = loaded
+    return (
+        SavedSessionFence(
+            event_count=snapshot.event_count,
+            last_durable_event_number=snapshot.last_durable_event_number,
+            terminated=snapshot.state.session.status == "terminated",
+            created_at=snapshot.state.session.created_at,
+            root_session_id=(
+                snapshot.lineage.root_session_id if snapshot.lineage is not None else session_id
+            ),
+            accepted_batch_ids=frozenset(snapshot.accepted_batch_ids),
+            saved_events=snapshot.saved_events,
+            event_log_gap_through=snapshot.event_log_gap_through_event_number,
+        ),
+        read_stat,
+    )
 
 
 def _load_snapshot(path: Path, session_id: str) -> LocalSessionSnapshot | None:
     """The read model of ``session_id``; ``None`` when none is saved, or it is another's."""
-    if not path.exists():
+    try:
+        raw = _read_regular_bytes(path, session_id)
+    except FileNotFoundError:
         return None
+    except OSError as error:
+        raise SessionControlPlaneError(
+            SESSION_UNREADABLE, f"The saved local Session {session_id!r} cannot be read"
+        ) from error
     try:
         # Another build may have saved it: keep what this build does not know (ADR 0050).
-        snapshot = validate_saved_state(LocalSessionSnapshot, path.read_bytes())
+        snapshot = validate_saved_state(LocalSessionSnapshot, raw)
     except ValueError as error:
         raise SessionControlPlaneError(
             SESSION_UNREADABLE, f"The saved local Session {session_id!r} cannot be read"
@@ -1216,6 +1810,8 @@ def _load_snapshot(path: Path, session_id: str) -> LocalSessionSnapshot | None:
 
 
 __all__ = [
+    "DEFAULT_FENCE_METADATA_BYTES",
+    "DEFAULT_MAX_SAVED_EVENTS_BYTES",
     "LocalMessageReceipt",
     "FileSessionLock",
     "LocalSessionFiles",
@@ -1224,11 +1820,18 @@ __all__ = [
     "LocalSessionSnapshot",
     "LocalSessionSummary",
     "SavedEventsEnd",
+    "SavedEventWindow",
+    "SavedSessionFence",
     "load_fresh_summary",
     "load_saved_resident_snapshot",
     "load_saved_session",
     "load_saved_snapshot",
     "load_snapshot",
+    "open_regular_file_readonly",
+    "parse_local_event_number",
+    "read_saved_event_delta",
+    "read_saved_event_window",
+    "read_saved_fence_with_stat",
     "refuse_saved_by_newer_build",
     "remove_saved_files",
     "saved_by_newer_build",

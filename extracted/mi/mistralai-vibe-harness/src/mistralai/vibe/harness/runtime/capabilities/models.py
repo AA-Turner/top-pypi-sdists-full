@@ -140,6 +140,25 @@ class McpHttpSourceConfiguration(RuntimeModel):
     def namespace_owner_key(self) -> str:
         return self.url
 
+    @property
+    def _listing_inputs_key(self) -> tuple[object, ...]:
+        """Inputs that affect this source's saved tool listing.
+
+        ``auth_header_env_vars`` compares configured environment variable names, not their
+        runtime values: rotating a variable's value without changing the configuration reuses
+        the saved listing until the source is explicitly listed again. Non-listing fields
+        (``namespace``, ``model_access``, and timeouts) are excluded because preparing from a
+        saved catalog re-applies them.
+        """
+        return (
+            self.transport,
+            self.id,
+            self.name,
+            frozenset(self.disabled_tools),
+            self.url,
+            tuple(sorted(self.auth_header_env_vars.items())),
+        )
+
 
 class McpIntegrationMetadata(RuntimeModel):
     """Display identity of the connector owning an MCP tool route."""
@@ -171,6 +190,11 @@ class McpHostSourceConfiguration(RuntimeModel):
     @property
     def namespace_owner_key(self) -> str:
         return self.source_ref
+
+    @property
+    def _listing_inputs_key(self) -> None:
+        """Host-owned sources are never reused from a prior listing on refresh."""
+        return None
 
 
 PLUGINS_ROOT = "/plugins"
@@ -273,6 +297,26 @@ class McpStdioSourceConfiguration(RuntimeModel):
             # deploy.
             key.append(self.bridge)
         return json.dumps(key, separators=(",", ":"))
+
+    @property
+    def _listing_inputs_key(self) -> tuple[object, ...]:
+        """Inputs that affect this source's saved tool listing.
+
+        ``process_key`` covers ``command``, ``args``, ``cwd``, ``env``, and ``bridge``;
+        ``plugin`` covers the mounted plugin target. Non-listing fields (``namespace``,
+        ``model_access``, and timeouts) are excluded because preparing from a saved catalog
+        re-applies them.
+        """
+        return (
+            self.transport,
+            self.id,
+            self.name,
+            frozenset(self.disabled_tools),
+            self.process_key,
+            None
+            if self.plugin is None
+            else (self.plugin.name, self.plugin.version, self.plugin.mount_ref),
+        )
 
 
 type McpSourceConfiguration = Annotated[
@@ -1065,6 +1109,23 @@ class ProvidedToolInvocationFailed(core_protocol.UnsetStructuredContentOmitted, 
     duration_ms: Annotated[int, Field(ge=0)] | None = Field(default=None, exclude=True)
     """How long the tool ran, in milliseconds, measured by the host that ran it.
     Not serialized, because an older Runtime rejects unknown fields."""
+
+    def to_core_result(self) -> core_protocol.ToolFailureResult:
+        """The result Core records for this failure."""
+
+        core_result = core_protocol.ToolFailureResult.model_validate(
+            {
+                "content": self.content,
+                "error": self.error,
+                **({"_meta": self.metadata} if self.metadata else {}),
+            }
+        )
+        if "structured_content" in self.model_fields_set:
+            core_result = core_result.model_copy(
+                update={"structured_content": self.structured_content}
+            )
+            core_result.model_fields_set.add("structured_content")
+        return core_result
 
 
 class CapabilityInvocationFailed(RuntimeModel):

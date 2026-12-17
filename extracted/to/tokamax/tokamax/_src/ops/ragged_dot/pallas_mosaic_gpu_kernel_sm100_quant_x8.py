@@ -15,6 +15,7 @@
 """Ragged dot Pallas-Mosaic-GPU Quantized Kernel (Blackwell)."""
 
 import dataclasses
+import functools
 from absl import logging
 import jax
 from jax import lax
@@ -215,6 +216,7 @@ def ragged_dot_gpu_quant_x8_blackwell_kernel(
     activation: base.ActivationFunction | None = None,
     *,
     int4_to_fp8_offline_permute: bool = False,
+    pdl_weight_prefetch: bool = False,
 ) -> Float[Array, "M N"] | qwix.QArray:
   """Returns the Pallas kernel for fp8xint4 ragged dot.
 
@@ -248,6 +250,10 @@ def ragged_dot_gpu_quant_x8_blackwell_kernel(
     config: The configuration of the ragged dot.
     activation: Optional activation function to apply to the output of the
       ragged dot.
+    pdl_weight_prefetch: Launch as a programmatic dependent of the previous
+      kernel. `rhs` is loaded and dequantized right away, `lhs` only once the
+      previous kernel has finished. `rhs` must not come from that kernel, and
+      group info must come from a custom kernel.
 
   Returns:
     The output of the ragged dot. shape: (m, n)
@@ -392,7 +398,14 @@ def ragged_dot_gpu_quant_x8_blackwell_kernel(
   x, scales = lhs.qvalue, lhs.scale
   expected_d = k_x // tile_k
 
-  if is_fp8 and scales.shape[1] == 2 * expected_d:
+  # The packed [scale | x_sum] layout is float32. A plain lhs whose subchannel
+  # is half the weight subchannel has the same shape, so plain float32 scales
+  # at that ratio are ambiguous and take this branch.
+  if (
+      is_fp8
+      and scales.dtype == jnp.float32
+      and scales.shape[1] == 2 * expected_d
+  ):
     tile_xk = k_x // expected_d
     scales = scales.mT
     x_scales, x_sum = jnp.split(scales, 2, axis=0)
@@ -426,6 +439,14 @@ def ragged_dot_gpu_quant_x8_blackwell_kernel(
       pl.cdiv(m, cluster_block_m) + num_groups - 1,
       align_tile,
   )
+  if pdl_weight_prefetch and group_info.cached_num_non_empty_blocks is None:
+    # Group info is read before the wait as well. It is known to be complete by
+    # then only if a kernel that makes no early PDL launch computed it.
+    raise NotImplementedError(
+        "`pdl_weight_prefetch` requires group info that a custom kernel"
+        " computed."
+    )
+
   def kernel(*refs, scoped):
     # Epilogue mode appends an out-scales output; it is the LAST ref/buffer.
     refs = list(refs)
@@ -478,8 +499,9 @@ def ragged_dot_gpu_quant_x8_blackwell_kernel(
     cluster_idx = lax.axis_index("x")
     is_lead_block = cluster_idx == 0
 
-    @plgpu.nd_loop((linear_grid,), collective_axes=("sm",))
-    def mn_loop(loop_info: plgpu.NDLoopInfo):
+    wg = jax.lax.axis_index("wg")
+
+    def mn_loop(loop_info: plgpu.NDLoopInfo, *, wg_id: int):
       (lin_idx,) = loop_info.index
       local_index = loop_info.local_index
       tid_m, tid_n = plgpu.planar_snake(
@@ -488,18 +510,12 @@ def ragged_dot_gpu_quant_x8_blackwell_kernel(
           config.grid_minor_dim,
           config.grid_tile_width,
       )
-      group_id = group_id_gmem[tid_m]
-      start_within_block = start_within_block_gmem[tid_m]
-      actual_size = actual_size_gmem[tid_m]
-      block_start = block_start_gmem[tid_m]
-      block_start = pl.multiple_of(block_start, align_tile)
-      slice_m = pl.ds(block_start, cluster_block_m)
       slice_n = pl.ds(tid_n * cluster_block_n + cluster_idx * block_n, block_n)
-      wg = jax.lax.axis_index("wg")
 
-      @pl.when(wg == _MAIN_WG)
       def _mma_tma_wg():
-        kernel_config.set_max_registers(kernel_config.main_wg_regs)
+        group_id = group_id_gmem[tid_m]
+        block_start = pl.multiple_of(block_start_gmem[tid_m], align_tile)
+        slice_m = pl.ds(block_start, cluster_block_m)
 
         @plgpu.warp_map
         def _per_warp(warp_id):
@@ -520,10 +536,13 @@ def ragged_dot_gpu_quant_x8_blackwell_kernel(
                   collective_axes="x" if collective else None,
               )
 
+            if pdl_weight_prefetch:
+              pl.when(local_index == 0)(plgpu.griddepcontrol_wait)
+
             @pl.loop(0, num_k_iters)
             def _x_tma_loop(ki):
               global_ki = ki + local_index * num_k_iters
-              slot = lax.rem(global_ki, data_stages)
+              slot = mgpu_lib.urem(global_ki, data_stages)
 
               @pl.when(global_ki >= data_stages)
               def _wait_x_consumed():
@@ -537,7 +556,7 @@ def ragged_dot_gpu_quant_x8_blackwell_kernel(
             @pl.loop(0, num_k_iters)
             def loop_body(ki):
               global_ki = ki + local_index * num_k_iters
-              slot = lax.rem(global_ki, data_stages)
+              slot = mgpu_lib.urem(global_ki, data_stages)
 
               @pl.when(global_ki >= data_stages)
               def _wait_w_consumed():
@@ -557,7 +576,7 @@ def ragged_dot_gpu_quant_x8_blackwell_kernel(
               plgpu.copy_gmem_to_smem(
                   w_scales_gmem.at[
                       group_id,
-                      lax.div((ki * block_k), tile_k),
+                      mgpu_lib.udiv(ki, tile_k // block_k),
                       slice_n,
                   ],
                   ws_smem.at[slot],
@@ -567,7 +586,7 @@ def ragged_dot_gpu_quant_x8_blackwell_kernel(
             def do_tma_xs(ki, slot):
               plgpu.copy_gmem_to_smem(
                   x_scales_gmem.at[
-                      lax.div(block_k * ki, tile_xk),
+                      mgpu_lib.udiv(ki, tile_xk // block_k),
                       pl.ds(block_start, max(cluster_block_m, 64)),
                   ],
                   xs_smem.at[slot],
@@ -576,17 +595,20 @@ def ragged_dot_gpu_quant_x8_blackwell_kernel(
               if is_fp8:
                 plgpu.copy_gmem_to_smem(
                     x_sum_gmem.at[
-                        lax.div(block_k * ki, tile_xk),
+                        mgpu_lib.udiv(ki, tile_xk // block_k),
                         pl.ds(block_start, max(cluster_block_m, 64)),
                     ],
                     x_sum_smem.at[slot],
                     xws_barrier.at[slot],
                 )
 
+            if pdl_weight_prefetch:
+              pl.when(local_index == 0)(plgpu.griddepcontrol_wait)
+
             @pl.loop(0, num_k_iters)
             def _tma_ws_loop(ki):
               global_ki = ki + local_index * num_k_iters
-              slot = lax.rem(global_ki, scale_stages)
+              slot = mgpu_lib.urem(global_ki, scale_stages)
 
               @pl.when(global_ki >= scale_stages)
               def _():
@@ -601,9 +623,9 @@ def ragged_dot_gpu_quant_x8_blackwell_kernel(
             @pl.loop(0, num_k_iters)
             def do_mma(ki):
               global_ki = ki + local_index * num_k_iters
-              x_slot = lax.rem(global_ki, data_stages)
-              w_slot = lax.rem(global_ki, deq_stages)
-              acc_slot = lax.rem(global_ki, acc_stages)
+              x_slot = mgpu_lib.urem(global_ki, data_stages)
+              w_slot = mgpu_lib.urem(global_ki, deq_stages)
+              acc_slot = mgpu_lib.urem(global_ki, acc_stages)
 
               @pl.when(global_ki >= acc_stages)
               def _():
@@ -635,10 +657,7 @@ def ragged_dot_gpu_quant_x8_blackwell_kernel(
                   collective_axis="x" if collective else None,
               )
 
-      @pl.when(wg < _DEQ_WG)
       def _deq_wg():
-        kernel_config.set_max_registers(kernel_config.deq_wg_regs)
-
         tile_offset = local_index * num_k_iters
         # Barrier phases are tracked per thread, so each barrier slot must
         # always be waited on by the same warpgroup. Warpgroup `wg` takes the
@@ -654,8 +673,8 @@ def ragged_dot_gpu_quant_x8_blackwell_kernel(
         def _dequantize(ki):
           with jax.named_scope("indices"):
             global_ki = ki + tile_offset
-            data_slot = lax.rem(global_ki, data_stages)
-            w_slot = lax.rem(global_ki, deq_stages)
+            data_slot = mgpu_lib.urem(global_ki, data_stages)
+            w_slot = mgpu_lib.urem(global_ki, deq_stages)
           with jax.named_scope("wait_w_tma"):
             plgpu.barrier_wait(w_barrier.at[data_slot])
 
@@ -694,9 +713,7 @@ def ragged_dot_gpu_quant_x8_blackwell_kernel(
           with jax.named_scope("arrive"):
             plgpu.barrier_arrive(w_tmem_ready_barrier.at[w_slot])
 
-      @pl.when(wg == _STORE_WG)
       def _store_wg():
-        kernel_config.set_max_registers(kernel_config.store_wg_regs)
         acc_dtype = jnp.float32
         acc_carry = plgpu.layout_cast(
             jnp.zeros((block_n, cluster_block_m), dtype=acc_dtype),
@@ -705,8 +722,8 @@ def ragged_dot_gpu_quant_x8_blackwell_kernel(
 
         def _loop_body(ki, acc_carry):
           global_ki = ki + local_index * num_k_iters
-          scale_slot = lax.rem(global_ki, scale_stages)
-          acc_slot = lax.rem(global_ki, acc_stages)
+          scale_slot = mgpu_lib.urem(global_ki, scale_stages)
+          acc_slot = mgpu_lib.urem(global_ki, acc_stages)
 
           with jax.named_scope("wait_scales"):
             plgpu.barrier_wait(xws_barrier.at[scale_slot])
@@ -738,7 +755,7 @@ def ragged_dot_gpu_quant_x8_blackwell_kernel(
             if is_fp8:
               assert x_sum is not None
               k_iters_per_subchannel = tile_xk // block_k
-              apply_bias = (ki % k_iters_per_subchannel) == 0
+              apply_bias = mgpu_lib.urem(ki, k_iters_per_subchannel) == 0
               apply_bias_coef = lax.broadcast_in_dim(
                   apply_bias.astype(x_sum.dtype), x_sum.shape, ()
               )
@@ -759,6 +776,10 @@ def ragged_dot_gpu_quant_x8_blackwell_kernel(
         acc_carry = lax.fori_loop(0, num_k_iters, _loop_body, acc_carry)
         if activation is not None:
           acc_carry = activation(acc_carry)
+
+        start_within_block = start_within_block_gmem[tid_m]
+        actual_size = actual_size_gmem[tid_m]
+        block_start = pl.multiple_of(block_start_gmem[tid_m], align_tile)
 
         with jax.named_scope("acc -> SMEM"):
           if out_scales_smem is None:
@@ -798,7 +819,7 @@ def ragged_dot_gpu_quant_x8_blackwell_kernel(
             assert out_scales_gmem is not None
             assert out_scales_smem is not None
             # Scatter scales before value TMA to overlap GMEM stores.
-            scale_col = lax.div(
+            scale_col = mgpu_lib.udiv(
                 tid_n * cluster_block_n + cluster_idx * block_n,
                 epilogue_quant_subchannel_size,
             )
@@ -820,6 +841,33 @@ def ragged_dot_gpu_quant_x8_blackwell_kernel(
               ns=slice_n,
               max_rows=min(cluster_block_m, m),
           )
+
+      if wg_id == _MAIN_WG:
+        _mma_tma_wg()
+      elif wg_id == _STORE_WG:
+        _store_wg()
+      else:
+        _deq_wg()
+
+    def run_wg(is_wg: jax.Array, max_regs: int, wg_id: int):
+      @pl.when(is_wg)
+      def _():
+        kernel_config.set_max_registers(max_regs)
+        plgpu.nd_loop((linear_grid,), collective_axes=("sm",))(
+            functools.partial(mn_loop, wg_id=wg_id)
+        )
+
+    # Each warpgroup sets its register budget once and runs its own tile loop.
+    # In a shared loop, warpgroups with different budgets merge at every tile.
+    run_wg(wg == _MAIN_WG, kernel_config.main_wg_regs, _MAIN_WG)
+    # Every dequant warpgroup (`wg < _DEQ_WG`) runs the `_deq_wg` loop.
+    run_wg(wg < _DEQ_WG, kernel_config.deq_wg_regs, 0)
+    run_wg(wg == _STORE_WG, kernel_config.store_wg_regs, _STORE_WG)
+
+    if pdl_weight_prefetch:
+      # The waits above sit inside `warp_map`; this one marks the kernel as a
+      # PDL dependent.
+      plgpu.griddepcontrol_wait()
 
   def kernel_entry(*refs):
     w_tmem = plgpu.TMEM(
@@ -975,7 +1023,7 @@ def ragged_dot_gpu_quant_x8_blackwell_kernel(
       group_info.start_within_block,
       group_info.actual_size,
       group_info.block_start,
-      (group_info.actual_size > 0).sum().astype(jnp.int32),
+      group_info.num_non_empty_blocks,
   )
   if epilogue_quant_dtype is not None:
     qvalue, scales = out

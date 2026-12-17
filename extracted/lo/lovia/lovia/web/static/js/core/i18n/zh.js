@@ -218,6 +218,7 @@ export const ZH = {
   'err.serverToken': '此服务器需要访问令牌——请刷新页面后输入。',
   'err.rateLimit': '模型服务商正在限流——稍等片刻再重试。',
   'err.auth': '模型服务商认证失败——请检查 API key 和 base URL。',
+  'err.notFound': '模型服务商那里没有这个模型或地址——请检查模型 ID 和 base URL（通常以 /v1 结尾）。',
   'err.quota': '服务商报告配额或账单问题——请检查账户。',
   'err.overloaded': '模型服务商当前过载——请稍后再试。',
   'err.timeout': '请求超时——服务商可能响应较慢，重试通常有效。',
@@ -799,8 +800,6 @@ export const ZH = {
   'settings.tabExtensions': '扩展',
 
   // ---- Settings → Extensions
-  'ext.beta': 'Beta',
-  'ext.betaNote': '扩展功能处于 Beta 阶段，安装和运行方式仍可能调整。',
   'ext.placeholder': 'https://github.com/owner/repo',
   'ext.add': '添加',
   'ext.hint': 'GitHub 仓库、PyPI 包名或本地路径（目录、.zip、.whl）',
@@ -1005,7 +1004,8 @@ export const ZH = {
   'cfg.testOk': '端点可达',
   'cfg.testAuth': '认证失败',
   'cfg.testUnreachable': '无法连接',
-  'cfg.testUnverifiable': '无法验证（继续可用）',
+  'cfg.testUnverifiable': '无法验证',
+  'cfg.testUnverifiableHint': '如果对话报错，请检查 Base URL（通常以 /v1 结尾）',
   'cfg.testWindow': '上下文窗口 {n}',
   'cfg.save': '保存',
   'cfg.cancel': '取消',

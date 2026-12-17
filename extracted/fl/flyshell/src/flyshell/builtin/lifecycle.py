@@ -1,6 +1,7 @@
 # src/flyshell/builtin/lifecycle.py
 
 from flyshell import BaseCmd, data, get_ctx, pkgm
+from flyshell.descriptors import confirm, stderr, stdout
 
 import os
 import signal
@@ -13,14 +14,25 @@ class Kill(BaseCmd):
     name = "kill"
     description = "Shut down the Flyshell system"
     min_args = 0
-    options = None
+    options = "'-f'/'--force' to skip confirmation"
     aliases = []
 
-    def execute(self, args: list[str]) -> tuple[int, str]:
-        choice = input("\nAre you sure [y/n]?: ").strip().lower()
-        if choice == "y":
-            return (-1, "\nShutting down...\n")
-        return (1, "\nAction cancelled.\n")
+    def execute(self, args: list[str]) -> int:
+        force = any(arg in ("-f", "--force") for arg in args)
+        invalid = [arg for arg in args if arg not in ("-f", "--force")]
+        if invalid:
+            stderr.err(f"Unknown argument '{invalid[0]}'")
+            return 1
+        try:
+            confirmed = confirm("\nAre you sure", default=False, force=force)
+        except RuntimeError as e:
+            stderr.err(str(e))
+            return 1
+        if confirmed:
+            stdout("\nShutting down...\n")
+            return -1
+        stdout("\nAction cancelled.\n")
+        return 1
 
 
 class Reboot(BaseCmd):
@@ -30,8 +42,8 @@ class Reboot(BaseCmd):
     options = None
     aliases = ["restart"]
 
-    def execute(self, args: list[str]) -> tuple[int, str]:
-        print("\nRestarting Flyshell...\n")
+    def execute(self, args: list[str]) -> int:
+        stdout("\nRestarting Flyshell...\n")
         is_direct_script = (
             sys.argv[0].lower().endswith(".exe")
             or os.path.basename(sys.argv[0]) == "flyshell"
@@ -51,7 +63,7 @@ class Reboot(BaseCmd):
                 signal.signal(signal.SIGINT, old_handler)
         else:
             os.execv(cmd[0], cmd)
-        return (0, "")
+        return 0
 
 
 class Sleep(BaseCmd):
@@ -61,17 +73,17 @@ class Sleep(BaseCmd):
     options = "Duration (secs)"
     aliases = []
 
-    def execute(self, args: list[str]) -> tuple[int, str]:
+    def execute(self, args: list[str]) -> int:
         if not args or not args[0].replace(".", "", 1).isdigit():
-            return (
-                1,
-                f"\nCommand Error: Invalid argument '{args[0] if args else ''}'\n",
-            )
+            stderr.err(f"Invalid argument '{args[0] if args else ''}'")
+            return 1
         secs = float(args[0])
         try:
-            print(f"\nPausing Flyshell for {secs} second(s).")
-            print("Press Ctrl+C to cancel.\n")
+            stdout(f"\nPausing Flyshell for {secs} second(s).")
+            stdout("Press Ctrl+C to cancel.\n")
             time.sleep(secs)
-            return (0, "\nReturning...\n")
+            stdout("\nReturning...\n")
+            return 0
         except KeyboardInterrupt:
-            return (1, "\nSleep cancelled.\n")
+            stderr.err("Sleep cancelled.")
+            return 1

@@ -268,6 +268,9 @@ def create_executor_app() -> FastAPI:
             env = {envvars.check_name(str(k)): envvars.check_value(v) for k, v in env.items()}
         except EnvError as e:
             raise HTTPException(400, f"bad env: {e}") from e
+        run_identity = spec.get("run_identity")
+        if run_identity is not None and not isinstance(run_identity, dict):
+            raise HTTPException(400, "bad run_identity")
         rd.mkdir(parents=True, exist_ok=True)
         req = ExecRequest(
             run_id=run_id,
@@ -282,6 +285,7 @@ def create_executor_app() -> FastAPI:
             partition_by=spec.get("partition_by") if isinstance(spec.get("partition_by"), str) else None,
             partitions=[str(v) for v in spec.get("partitions") or []],
             state=spec.get("state") if isinstance(spec.get("state"), dict) else {},
+            run_identity=run_identity,
             timeout=_timeout(spec.get("timeout")),
         )
         loop = asyncio.get_running_loop()
@@ -326,6 +330,27 @@ def create_executor_app() -> FastAPI:
         path = (results.get(run_id) or {}).get("path")
         if not path or not Path(path).is_file():
             raise HTTPException(404, "no output for this run")
+        from .runner import is_manifest, manifest_part_path, read_manifest
+
+        if is_manifest(path):
+            mpath = Path(path).resolve()
+            bundle = mpath.parent / "output.bundle.zip"
+            if not bundle.is_file():
+                manifest = read_manifest(mpath)
+                with zipfile.ZipFile(bundle, "w", zipfile.ZIP_STORED) as z:
+                    z.write(mpath, mpath.name)
+                    seen_files: set[str] = set()
+                    for entry in manifest["parts"]:
+                        fname = str(entry["file"])
+                        if fname in seen_files:
+                            continue
+                        seen_files.add(fname)
+                        z.write(manifest_part_path(mpath, entry), f"parts/{fname}")
+            return FileResponse(
+                bundle,
+                media_type="application/octet-stream",
+                headers={"X-Exuvia-Format": "manifest-bundle"},
+            )
         return FileResponse(path, media_type="application/octet-stream")
 
     @app.post("/v1/runs/{run_id}/cancel", dependencies=[Depends(auth)])

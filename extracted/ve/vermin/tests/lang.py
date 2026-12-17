@@ -448,7 +448,7 @@ class VerminLanguageTests(VerminTest):
     self.assertTrue(visitor.fstrings_pep701())
     self.assertOnlyIn((3, 12), visitor.minimum_versions())
 
-  @VerminTest.skipUnlessVersion(3, 6)
+  @VerminTest.skipUnlessVersion(3, 7)
   def test_await_in_fstring(self):
     # From 3.7, `await` may be used in expressions within f-strings.
     visitor = self.visit("async def f():\n  return f'{await g()}'")
@@ -461,6 +461,8 @@ class VerminLanguageTests(VerminTest):
     self.assertTrue(visitor.fstrings_await())
     self.assertOnlyIn((3, 7), visitor.minimum_versions())
 
+  @VerminTest.skipUnlessVersion(3, 6)
+  def test_await_without_fstring(self):
     visitor = self.visit("async def f():\n  await g()")
     self.assertFalse(visitor.fstrings_await())
     self.assertOnlyIn((3, 5), visitor.minimum_versions())
@@ -494,15 +496,84 @@ class VerminLanguageTests(VerminTest):
                            "  yield 42\n"
                            "  async def func2():\n"
                            "    await other()")
-      self.assertFalse(visitor.async_generator())
+      self.assertTrue(visitor.async_generator())
+      self.assertOnlyIn((3, 6), visitor.minimum_versions())
 
     # 3.7 = await in comprehension.
     if current_version() >= (3, 7):
       visitor = self.visit("async def func():\n"
                            "  yield 42\n"
                            "  d = [v for v in await other()]")
-      self.assertFalse(visitor.async_generator())
+      self.assertTrue(visitor.async_generator())
       self.assertTrue(visitor.await_in_comprehension())
+      self.assertOnlyIn((3, 7), visitor.minimum_versions())
+
+  @VerminTest.skipUnlessVersion(3, 6)
+  def test_async_generator_without_await(self):
+    visitor = self.visit("async def func():\n  yield 42")
+    self.assertTrue(visitor.async_generator())
+    self.assertOnlyIn((3, 6), visitor.minimum_versions())
+
+  @VerminTest.skipUnlessVersion(3, 6)
+  def test_async_generator_yield_from(self):
+    # `yield from` inside `async def` is a syntax error at compile time, but the AST can still be
+    # parsed.
+    visitor = self.visit("async def func():\n  yield from g()")
+    self.assertTrue(visitor.async_generator())
+    self.assertTrue(visitor.yield_from())
+    self.assertOnlyIn((3, 6), visitor.minimum_versions())
+
+  @VerminTest.skipUnlessVersion(3, 6)
+  def test_async_generator_nested_scopes(self):
+    for body in ("  def inner():\n    yield 1",
+                 "  return lambda: (yield 1)",
+                 "  class C:\n    def method(self):\n      yield 1",
+                 "  class C:\n    value = lambda: (yield 1)"):
+      for await_statement in ("", "  await other()\n"):
+        visitor = self.visit("async def func():\n" + await_statement + body)
+        self.assertFalse(visitor.async_generator())
+        self.assertOnlyIn((3, 5), visitor.minimum_versions())
+
+  @VerminTest.skipUnlessVersion(3, 6)
+  def test_async_generator_nested_defaults_and_decorators(self):
+    for body in ("  inner = lambda x=(yield 1): x",
+                 "  def inner(x=(yield 1)):\n    pass",
+                 "  async def inner(x=(yield 1)):\n    pass",
+                 "  @decorate((yield 1))\n  def inner():\n    pass",
+                 "  @decorate((yield 1))\n  async def inner():\n    pass",
+                 "  class C((yield object)):\n    pass",
+                 "  @decorate((yield 1))\n  class C:\n    pass"):
+      visitor = self.visit("async def func():\n" + body)
+      self.assertTrue(visitor.async_generator())
+      self.assertOnlyIn((3, 6), visitor.minimum_versions())
+
+  @VerminTest.skipUnlessVersion(3, 6)
+  def test_async_generator_nested_annotations(self):
+    for evaluate in (False, True):
+      self.config.set_eval_annotations(evaluate)
+      for signature in ("inner(x: (yield 1))", "inner() -> (yield 1)"):
+        visitor = self.visit("async def func():\n  def " + signature + ":\n    pass")
+        self.assertTrue(visitor.async_generator())
+        self.assertOnlyIn((3, 6), visitor.minimum_versions())
+
+  @VerminTest.skipUnlessVersion(3, 12)
+  def test_async_generator_nested_type_parameter_bound(self):
+    for header in ("def inner[T: (yield 1)]()", "class Inner[T: (yield 1)]"):
+      visitor = self.visit("async def func():\n  " + header + ":\n    pass")
+      self.assertTrue(visitor.async_generator())
+
+  @VerminTest.skipUnlessVersion(3, 13)
+  def test_async_generator_nested_type_parameter_default(self):
+    visitor = self.visit("async def func():\n  def inner[T=(yield 1)]():\n    pass")
+    self.assertTrue(visitor.async_generator())
+
+  @VerminTest.skipUnlessVersion(3, 6)
+  def test_async_generator_excluded_yield(self):
+    for body in ("  yield 1  # novermin",
+                 "  if condition:  # novermin\n    yield 1"):
+      visitor = self.visit("async def func():\n" + body)
+      self.assertFalse(visitor.async_generator())
+      self.assertOnlyIn((3, 5), visitor.minimum_versions())
 
   @VerminTest.skipUnlessVersion(3, 7)
   def test_async_comprehension(self):
@@ -1463,6 +1534,49 @@ for file in ['foo']:
       self.assertTrue(visitor.dict_union_merge(), msg=src)
       self.assertOnlyIn((3, 9), visitor.minimum_versions())
 
+  @VerminTest.parameterized_args([
+    ("import contextvars\ncontextvars.ContextVar[str]",),
+    ("import contextvars as cv\ncv.ContextVar[str]",),
+    ("from contextvars import ContextVar\nContextVar[str]",),
+    ("from contextvars import ContextVar as CV\nCV[str]",),
+    ("import contextvars\ndef test() -> contextvars.ContextVar[str]: pass",),
+  ])
+  def test_contextvar_generic_annotation(self, source):
+    self.config.set_eval_annotations(True)
+    visitor = self.visit(source)
+    self.assertFalse(visitor.builtin_generic_type_annotations(), msg=source)
+    self.assertOnlyIn((3, 7), visitor.minimum_versions(), msg=source)
+
+  @VerminTest.parameterized_args([
+    ("import contextvars\ncontextvars.ContextVar[list[str]]",),
+    ("from contextvars import ContextVar\nContextVar[dict[str, int]]",),
+    ("import contextvars\ncontextvars.Token[str]",),
+  ])
+  def test_contextvar_annotation_requires_newer_nested_type(self, source):
+    self.config.set_eval_annotations(True)
+    visitor = self.visit(source)
+    self.assertTrue(visitor.builtin_generic_type_annotations(), msg=source)
+    self.assertOnlyIn((3, 9), visitor.minimum_versions(), msg=source)
+
+  def test_contextvar_name_rebound_to_builtin_generic(self):
+    self.config.set_eval_annotations(True)
+    visitor = self.visit("from contextvars import ContextVar\nContextVar = list\nContextVar[str]")
+    self.assertTrue(visitor.builtin_generic_type_annotations())
+    self.assertOnlyIn((3, 9), visitor.minimum_versions())
+
+  @VerminTest.parameterized_args([
+    ("import contextvars\ncontextvars.ContextVar = list\ncontextvars.ContextVar[str]",),
+    ("import contextvars as cv\ncv.ContextVar = list\ncv.ContextVar[str]",),
+    ("import contextvars\ncontextvars.ContextVar = dict\ncontextvars.ContextVar[str, int]",),
+    ("import contextvars\ncontextvars.ContextVar = ContextVar = list\n"
+     "contextvars.ContextVar[str]",),
+  ])
+  def test_contextvar_attribute_rebound_to_builtin_generic(self, source):
+    self.config.set_eval_annotations(True)
+    visitor = self.visit(source)
+    self.assertTrue(visitor.builtin_generic_type_annotations(), msg=source)
+    self.assertOnlyIn((3, 9), visitor.minimum_versions(), msg=source)
+
   def test_builtin_generic_type_annotation(self):
     # For each type, either use directly if builtin or import and then use. And the fully-qualified
     # variant.
@@ -1481,6 +1595,11 @@ for file in ['foo']:
     visitor = self.visit("dict[str, list[int]]")
     self.assertFalse(visitor.builtin_generic_type_annotations())
     self.assertEqual([(0, 0), (0, 0)], visitor.minimum_versions())
+
+    visitor = self.visit("from contextvars import Token as TK\nTK[str]")
+    self.assertFalse(visitor.builtin_generic_type_annotations())
+    self.assertTrue(visitor.maybe_annotations())
+    self.assertEqual([None, (3, 7)], visitor.minimum_versions())
 
     # Instruct to eval annotations even though they aren't directly since that is
     # what this test is about.
@@ -1519,6 +1638,36 @@ for file in ['foo']:
     self.assertOnlyIn((3, 9), visitor.minimum_versions())
 
     visitor = self.visit("from collections import ChainMap\nChainMap[str, list[str]]")
+    self.assertTrue(visitor.builtin_generic_type_annotations())
+    self.assertOnlyIn((3, 9), visitor.minimum_versions())
+
+    # Aliased imported generic members are resolved via `module_as_name`.
+    visitor = self.visit("from contextvars import Token as TK\nTK[str]")
+    self.assertTrue(visitor.builtin_generic_type_annotations())
+    self.assertOnlyIn((3, 9), visitor.minimum_versions())
+
+    visitor = self.visit("from collections import deque as D\nD[str]")
+    self.assertTrue(visitor.builtin_generic_type_annotations())
+    self.assertOnlyIn((3, 9), visitor.minimum_versions())
+
+    visitor = self.visit("from collections.abc import Mapping as M\nM[str, int]")
+    self.assertTrue(visitor.builtin_generic_type_annotations())
+    self.assertOnlyIn((3, 9), visitor.minimum_versions())
+
+    visitor = self.visit("from collections import deque as D\nx = D[str]()")
+    self.assertTrue(visitor.builtin_generic_type_annotations())
+    self.assertOnlyIn((3, 9), visitor.minimum_versions())
+
+    # An alias to a non-generic member must not be reported as a generic annotation.
+    visitor = self.visit("from contextvars import Context as C\nC[str]")
+    self.assertFalse(visitor.builtin_generic_type_annotations())
+
+    # Non-catalog full names still fall through to `name_res_type`.
+    visitor = self.visit("from some_module import Thing as T\nT = dict\nT[str]")
+    self.assertTrue(visitor.builtin_generic_type_annotations())
+    self.assertOnlyIn((3, 9), visitor.minimum_versions())
+
+    visitor = self.visit("from some_module import Thing\nThing = dict\nThing[str]")
     self.assertTrue(visitor.builtin_generic_type_annotations())
     self.assertOnlyIn((3, 9), visitor.minimum_versions())
 

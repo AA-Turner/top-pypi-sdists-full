@@ -82,7 +82,11 @@ class CartLineCreate:
             the default; the basket adds an `aged_domain_transfer` fee line at our standard transfer-in price for the TLD,
             which includes a year's renewal) or `code` (the transfer code is sent to you; no fee). A TLD with no transfer
             price is switched to `code` on the next basket read and its line metadata carries `code_only: true`. AGEDORDER
-            r6 (owner 2026-12-14): `registrar` (your own registrar account) is refused with a 422.
+            r6 (owner 2026-12-14): `registrar` (your own registrar account) is refused with a 422. IDDOMAINS (owner
+            2026-12-16): a `.id` name (incl. `.co.id`, `.my.id`, ...) is always `managed` — we hold it for you in our
+            managed account, it shows in your My domains with its DNS, nameservers are changed on request and we renew it
+            (auto-renew on). Any other kind sent for a `.id` name is switched to `managed` on the next basket read (line
+            metadata `managed_only: true`); `managed` for a non-`.id` name is a 422.
         listing_package_id (None | Unset | UUID): Required for a `marketplace_package` line — the package on a **live**
             listing being bought. The price is the seller's and is re-read on every basket read, so a client-sent amount is
             ignored. A paused listing, an inactive package, a currency other than the basket's, or your own Zinn® are each a

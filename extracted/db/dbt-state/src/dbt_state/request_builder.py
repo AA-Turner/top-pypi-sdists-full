@@ -352,13 +352,7 @@ class RequestBuilder:
                 if fqn in last_modified_epoch:
                     last_modified_epoch[fqn] = None
         else:
-            overrides = {}
-            source_freshness_overrides = (
-                self._freshness.resolve_dbt_source_freshness_overrides(node)
-                if isinstance(node, ModelNode)
-                else {}
-            )
-            overrides.update(source_freshness_overrides)
+            overrides = self._freshness.source_freshness_overrides_for(traversal_result.seen_tables)
 
             # populates the table type cache for any not already prefetched (cached ones are not re-fetched)
             # tables with a freshness override are skipped so their override still determines the epoch

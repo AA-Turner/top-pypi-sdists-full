@@ -6,6 +6,7 @@ from typing import Any
 _log = logging.getLogger(__name__)
 
 _step_variables: dict[str, Any] = {}
+_step_db_name = ""  # database the step's DB query ran on
 
 
 def _json_safe(value: Any) -> Any:
@@ -37,3 +38,33 @@ def pop_step_variables() -> dict:
 
 def reset_step_variables() -> None:
     pop_step_variables()
+    pop_step_db_name()
+
+
+def record_db_name(name: str) -> None:
+    """Record the database this step's DB query ran on."""
+    global _step_db_name
+    _step_db_name = name or ""
+
+
+def pop_step_db_name() -> str:
+    """Return and clear the database recorded since the last drain."""
+    global _step_db_name
+    name, _step_db_name = _step_db_name, ""
+    return name
+
+
+_last_db_name = ""  # database the last execute_db ran on; read by the runner for the run's record
+
+
+def set_last_db_name(name: str) -> None:
+    """Record the database the last DB query ran on ("" clears it)."""
+    global _last_db_name
+    _last_db_name = name or ""
+
+
+def pop_last_db_name() -> str:
+    """Return and clear the database the last DB query ran on."""
+    global _last_db_name
+    name, _last_db_name = _last_db_name, ""
+    return name

@@ -22,15 +22,18 @@ class _PendingRow:
 
     Last value per key wins. A numeric point's identity includes its
     dimensions and labels, as a series' does, so two ranks' ``loss`` stay two
-    points; a key logged as a number and then as a string (or back) keeps only
-    the latest. ``wall_clock`` is the latest contributing call's time."""
+    points; a key logged as a number and then as a string, a ``probe.Audio`` /
+    ``probe.Image`` (or back) keeps only the latest. Media upload when the row
+    is written, so a value that replaced one never leaves its file on the run.
+    ``wall_clock`` is the latest contributing call's time."""
 
-    __slots__ = ("step", "points", "other", "wall_clock")
+    __slots__ = ("step", "points", "other", "media", "wall_clock")
 
     def __init__(self, step: int | None) -> None:
         self.step = step
         self.points: dict[tuple[str, str, str], tuple] = {}
         self.other: dict[str, Any] = {}
+        self.media: dict[str, Any] = {}
         self.wall_clock: str | None = None
 
     def merge(
@@ -42,7 +45,16 @@ class _PendingRow:
         span_id: str | None,
         agg: str | None,
         wall_clock: str,
+        media: dict[str, Any] | None = None,
     ) -> None:
+        for key in (*numeric, *other):
+            self.media.pop(key, None)
+        if media:
+            for ident in [i for i in self.points if i[0] in media]:
+                del self.points[ident]
+            for key in media:
+                self.other.pop(key, None)
+            self.media.update(media)
         if other:
             for ident in [i for i in self.points if i[0] in other]:
                 del self.points[ident]
@@ -77,8 +89,11 @@ class PendingRowsMixin:
         wall_clock: str | None,
         strict: bool | None,
         commit: bool | None,
+        media: dict[str, Any] | None = None,
     ):
         """Plan (f)'s buffered path; the rules are in :meth:`log`'s docstring.
+        ``media`` (``probe.Audio`` / ``probe.Image`` values) wait in the row and
+        upload once it is written, at its step (``_write_held``).
 
         A pending row with an omitted step PEEKS the auto counter rather than
         drawing from it, so ``commit=False`` never advances the axis; the row
@@ -119,14 +134,14 @@ class PendingRowsMixin:
                 if row is not None and row.step != target:
                     flush, row = self._pending_rows.pop(kind), None
                 if commit is False:
-                    if numeric or other:
+                    if numeric or other or media:
                         if row is None:
                             row = self._pending_rows[kind] = _PendingRow(target)
-                        row.merge(numeric, other, dims, labs, span_id, agg, stamp)
+                        row.merge(numeric, other, dims, labs, span_id, agg, stamp, media)
                     row = None
                 elif row is not None:
                     del self._pending_rows[kind]
-                    row.merge(numeric, other, dims, labs, span_id, agg, stamp)
+                    row.merge(numeric, other, dims, labs, span_id, agg, stamp, media)
             finally:
                 self._pending_lock.release()
             if flush is not None:
@@ -139,14 +154,24 @@ class PendingRowsMixin:
         if row is None:
             # Nothing was pending at this call's step (a row at another step was
             # just flushed): this call is an ordinary write.
-            if not numeric and not other:
+            if not numeric and not other and not media:
                 return None
             row = _PendingRow(target)
-            row.merge(numeric, other, dims, labs, span_id, agg, stamp)
+            row.merge(numeric, other, dims, labs, span_id, agg, stamp, media)
         self._claim_step(kind, row.step)
-        return self._write_row(
-            kind, row.step, row.point_list(), row.other, row.wall_clock, strict, stacklevel=4
-        )
+        return self._write_held(kind, row, strict, stacklevel=5)
+
+    def _write_held(self, kind: str, row: "_PendingRow", is_strict: bool | None, *, stacklevel: int):
+        """A held row's metrics (none for a row of media alone), then its media at its step."""
+        try:
+            if not row.points and not row.other:
+                return None
+            return self._write_row(
+                kind, row.step, row.point_list(), row.other, row.wall_clock, is_strict, stacklevel=stacklevel
+            )
+        finally:
+            if row.media:
+                send_media(self, row.media, row.step)
 
     def _flush_row(self, kind: str, row: "_PendingRow") -> None:
         """Write a pending row fail-open, and never raise: this runs inside a
@@ -156,11 +181,9 @@ class PendingRowsMixin:
         delivers it."""
         try:
             self._claim_step(kind, row.step)
-            # 5 frames: _write_row <- here <- _log_pending/_flush_pending_rows
+            # 6 frames: _write_row <- _write_held <- here <- _log_pending/_flush_pending_rows
             # <- log/finish <- the caller's line.
-            self._write_row(
-                kind, row.step, row.point_list(), row.other, row.wall_clock, False, stacklevel=5
-            )
+            self._write_held(kind, row, False, stacklevel=6)
         except Exception as exc:  # noqa: BLE001 -- see docstring
             _diagnostics.warn(
                 f"probe.log: could not write the commit=False row for step {row.step} "
@@ -201,4 +224,5 @@ class PendingRowsMixin:
             stacklevel=4,
         )
 from probe.sdk.run.handle import _UNSET  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.run.media.media import send_media  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.run.metrics.values import _log_stamp  # noqa: E402 -- pieces need each other; the front door loads this one first

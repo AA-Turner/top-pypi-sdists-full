@@ -1,4 +1,3 @@
-import datetime
 from http import HTTPStatus
 from typing import Any, cast
 
@@ -12,9 +11,6 @@ from ...types import UNSET, Response, Unset
 
 def _get_kwargs(
     *,
-    start_time: datetime.datetime | Unset = UNSET,
-    end_time: datetime.datetime | Unset = UNSET,
-    resolution_seconds: float | Unset = 60.0,
     resource: str | Unset = UNSET,
     service: str | Unset = UNSET,
     project: str | Unset = UNSET,
@@ -25,18 +21,6 @@ def _get_kwargs(
     region: str | Unset = UNSET,
 ) -> dict[str, Any]:
     params: dict[str, Any] = {}
-
-    json_start_time: str | Unset = UNSET
-    if not isinstance(start_time, Unset):
-        json_start_time = start_time.isoformat()
-    params["startTime"] = json_start_time
-
-    json_end_time: str | Unset = UNSET
-    if not isinstance(end_time, Unset):
-        json_end_time = end_time.isoformat()
-    params["endTime"] = json_end_time
-
-    params["resolutionSeconds"] = resolution_seconds
 
     params["resource"] = resource
 
@@ -81,10 +65,20 @@ def _parse_response(*, client: AuthenticatedClient | Client, response: httpx2.Re
 
         return response_404
 
+    if response.status_code == 429:
+        response_429 = Error.from_dict(response.json())
+
+        return response_429
+
     if response.status_code == 500:
         response_500 = Error.from_dict(response.json())
 
         return response_500
+
+    if response.status_code == 503:
+        response_503 = Error.from_dict(response.json())
+
+        return response_503
 
     if client.raise_on_unexpected_status:
         raise errors.UnexpectedStatus(response.status_code, response.content)
@@ -93,20 +87,26 @@ def _parse_response(*, client: AuthenticatedClient | Client, response: httpx2.Re
 
 
 def _build_response(*, client: AuthenticatedClient | Client, response: httpx2.Response) -> Response[Error | list[str]]:
+    try:
+        parsed = _parse_response(client=client, response=response)
+    except (KeyError, TypeError, ValueError):
+        # An edge proxy can send an error with a body that is not the documented
+        # JSON, such as plain text or HTML. Keep the status and the headers, as
+        # for an undocumented status.
+        if not response.is_error:
+            raise
+        parsed = None
     return Response(
         status_code=HTTPStatus(response.status_code),
         content=response.content,
         headers=response.headers,
-        parsed=_parse_response(client=client, response=response),
+        parsed=parsed,
     )
 
 
 def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
-    start_time: datetime.datetime | Unset = UNSET,
-    end_time: datetime.datetime | Unset = UNSET,
-    resolution_seconds: float | Unset = 60.0,
     resource: str | Unset = UNSET,
     service: str | Unset = UNSET,
     project: str | Unset = UNSET,
@@ -121,9 +121,6 @@ def sync_detailed(
      The path suggestions are based on the most recent 5000 log lines as filtered by the provided filters
 
     Args:
-        start_time (datetime.datetime | Unset):  Example: 2021-06-17T08:15:30Z.
-        end_time (datetime.datetime | Unset):  Example: 2021-06-17T08:30:30Z.
-        resolution_seconds (float | Unset):  Default: 60.0. Example: 60.
         resource (str | Unset):  Example: srv-xxxxx.
         service (str | Unset):  Example: srv-xxxxx.
         project (str | Unset):  Example: prj-xxxxx.
@@ -142,9 +139,6 @@ def sync_detailed(
     """
 
     kwargs = _get_kwargs(
-        start_time=start_time,
-        end_time=end_time,
-        resolution_seconds=resolution_seconds,
         resource=resource,
         service=service,
         project=project,
@@ -165,9 +159,6 @@ def sync_detailed(
 def sync(
     *,
     client: AuthenticatedClient | Client,
-    start_time: datetime.datetime | Unset = UNSET,
-    end_time: datetime.datetime | Unset = UNSET,
-    resolution_seconds: float | Unset = 60.0,
     resource: str | Unset = UNSET,
     service: str | Unset = UNSET,
     project: str | Unset = UNSET,
@@ -182,9 +173,6 @@ def sync(
      The path suggestions are based on the most recent 5000 log lines as filtered by the provided filters
 
     Args:
-        start_time (datetime.datetime | Unset):  Example: 2021-06-17T08:15:30Z.
-        end_time (datetime.datetime | Unset):  Example: 2021-06-17T08:30:30Z.
-        resolution_seconds (float | Unset):  Default: 60.0. Example: 60.
         resource (str | Unset):  Example: srv-xxxxx.
         service (str | Unset):  Example: srv-xxxxx.
         project (str | Unset):  Example: prj-xxxxx.
@@ -204,9 +192,6 @@ def sync(
 
     return sync_detailed(
         client=client,
-        start_time=start_time,
-        end_time=end_time,
-        resolution_seconds=resolution_seconds,
         resource=resource,
         service=service,
         project=project,
@@ -221,9 +206,6 @@ def sync(
 async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
-    start_time: datetime.datetime | Unset = UNSET,
-    end_time: datetime.datetime | Unset = UNSET,
-    resolution_seconds: float | Unset = 60.0,
     resource: str | Unset = UNSET,
     service: str | Unset = UNSET,
     project: str | Unset = UNSET,
@@ -238,9 +220,6 @@ async def asyncio_detailed(
      The path suggestions are based on the most recent 5000 log lines as filtered by the provided filters
 
     Args:
-        start_time (datetime.datetime | Unset):  Example: 2021-06-17T08:15:30Z.
-        end_time (datetime.datetime | Unset):  Example: 2021-06-17T08:30:30Z.
-        resolution_seconds (float | Unset):  Default: 60.0. Example: 60.
         resource (str | Unset):  Example: srv-xxxxx.
         service (str | Unset):  Example: srv-xxxxx.
         project (str | Unset):  Example: prj-xxxxx.
@@ -259,9 +238,6 @@ async def asyncio_detailed(
     """
 
     kwargs = _get_kwargs(
-        start_time=start_time,
-        end_time=end_time,
-        resolution_seconds=resolution_seconds,
         resource=resource,
         service=service,
         project=project,
@@ -280,9 +256,6 @@ async def asyncio_detailed(
 async def asyncio(
     *,
     client: AuthenticatedClient | Client,
-    start_time: datetime.datetime | Unset = UNSET,
-    end_time: datetime.datetime | Unset = UNSET,
-    resolution_seconds: float | Unset = 60.0,
     resource: str | Unset = UNSET,
     service: str | Unset = UNSET,
     project: str | Unset = UNSET,
@@ -297,9 +270,6 @@ async def asyncio(
      The path suggestions are based on the most recent 5000 log lines as filtered by the provided filters
 
     Args:
-        start_time (datetime.datetime | Unset):  Example: 2021-06-17T08:15:30Z.
-        end_time (datetime.datetime | Unset):  Example: 2021-06-17T08:30:30Z.
-        resolution_seconds (float | Unset):  Default: 60.0. Example: 60.
         resource (str | Unset):  Example: srv-xxxxx.
         service (str | Unset):  Example: srv-xxxxx.
         project (str | Unset):  Example: prj-xxxxx.
@@ -320,9 +290,6 @@ async def asyncio(
     return (
         await asyncio_detailed(
             client=client,
-            start_time=start_time,
-            end_time=end_time,
-            resolution_seconds=resolution_seconds,
             resource=resource,
             service=service,
             project=project,

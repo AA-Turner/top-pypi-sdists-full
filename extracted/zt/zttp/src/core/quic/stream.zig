@@ -214,8 +214,9 @@ pub const RecvStream = struct {
         return credited;
     }
 
-    /// Has every byte through the final size been delivered into `ready`?
+    /// Has every byte through the final size been delivered into `ready` (FIN, not reset)?
     pub fn isFinished(self: *const RecvStream) bool {
+        if (self.state == .reset_recvd) return false;
         return if (self.final_size) |fs| self.contiguous >= fs else false;
     }
 
@@ -288,13 +289,14 @@ pub const SendStream = struct {
         return self.base_offset + self.buf.items.len - self.buf_head;
     }
 
-    /// Every written byte (and the FIN, if one was written) has been acknowledged,
-    /// so nothing remains to retransmit and the stream can be dropped. Acked bytes
-    /// are freed off the front, so an empty buffer means all bytes are acked. A reset
-    /// stream is done once its RESET_STREAM is acked (the unsent data is abandoned).
+    /// A normal stream is fully acknowledged once every written byte and its FIN
+    /// are acknowledged; a reset stream is fully acknowledged once its RESET_STREAM
+    /// is acknowledged (unsent data is abandoned). In either case nothing remains to
+    /// send or retransmit and the stream can be dropped. An un-finished stream stays
+    /// alive so later writes continue from its offset instead of restarting at 0.
     pub fn fullyAcked(self: *const SendStream) bool {
         if (self.reset_code != null) return self.reset_acked;
-        return self.buf.items.len == self.buf_head and (!self.fin or self.fin_acked);
+        return self.fin and self.fin_acked and self.buf.items.len == self.buf_head;
     }
 
     /// Abort the sending part with `error_code` (RFC 9000 19.4). The first reset wins;
@@ -340,8 +342,10 @@ pub const SendStream = struct {
     }
 
     /// Whether anything still needs to leave: a lost range, an owed FIN, or new
-    /// bytes past the cursor.
+    /// bytes past the cursor. A reset stream abandons its unsent tail and never
+    /// emits further STREAM frames (RFC 9000 19.4).
     pub fn pending(self: *const SendStream) bool {
+        if (self.reset_code != null) return false;
         if (self.lost.items.len > 0 or self.fin_lost) return true;
         if (self.sent < self.end()) return true;
         return self.finOwedAtEnd();
@@ -351,6 +355,7 @@ pub const SendStream = struct {
     /// This excludes retained unacked bytes and lost retransmit ranges; it is the
     /// queued body pressure an upper layer can surface to integrators.
     pub fn pendingNewBytes(self: *const SendStream) usize {
+        if (self.reset_code != null) return 0;
         if (self.sent >= self.end()) return 0;
         return @intCast(self.end() - self.sent);
     }
@@ -387,7 +392,7 @@ pub const SendStream = struct {
         return .{ .offset = self.sent, .data = self.buf.items[lo .. lo + n], .fin = carries_fin };
     }
 
-    fn finOwedAtEnd(self: *const SendStream) bool {
+    pub fn finOwedAtEnd(self: *const SendStream) bool {
         return self.fin and !self.fin_acked and (!self.fin_sent or self.fin_lost);
     }
 
@@ -782,4 +787,49 @@ test "SendStream re-sends a lost FIN exactly once" {
     try std.testing.expectEqualStrings("hi", r.data);
     s.commit(r.offset, r.data.len, true);
     try std.testing.expect(!s.pending()); // FIN owed exactly once
+}
+
+test "RecvStream.isFinished returns false after reset even at final size" {
+    const gpa = std.testing.allocator;
+    var s = RecvStream.init(gpa);
+    defer s.deinit();
+
+    _ = try s.push(0, "head", false);
+    _ = try s.onReset(0x10c, 4);
+    try std.testing.expectEqual(RecvState.reset_recvd, s.state);
+    try std.testing.expect(!s.isFinished());
+    try std.testing.expect(s.isTerminal());
+}
+
+test "SendStream.fullyAcked stays false until FIN or reset is acked" {
+    const gpa = std.testing.allocator;
+    var s = SendStream.init(gpa);
+    defer s.deinit();
+
+    try s.write("hello", false);
+    const c1 = s.peek(100).?;
+    s.commit(c1.offset, c1.data.len, false);
+    try s.onAck(0, 5, false);
+    try std.testing.expect(!s.fullyAcked());
+    try std.testing.expectEqual(@as(u64, 5), s.base_offset);
+
+    try s.write("world", true);
+    const c2 = s.peek(100).?;
+    try std.testing.expectEqual(@as(u64, 5), c2.offset);
+    try std.testing.expectEqualStrings("world", c2.data);
+    try std.testing.expect(c2.fin);
+    s.commit(c2.offset, c2.data.len, true);
+    try std.testing.expect(!s.fullyAcked());
+    try s.onAck(5, 5, true);
+    try std.testing.expect(s.fullyAcked());
+
+    var reset_stream = SendStream.init(gpa);
+    defer reset_stream.deinit();
+    try reset_stream.write("pending", false);
+    reset_stream.reset(0x10c);
+    try std.testing.expect(!reset_stream.fullyAcked());
+    reset_stream.onResetSent();
+    try std.testing.expect(!reset_stream.fullyAcked());
+    reset_stream.onResetAck();
+    try std.testing.expect(reset_stream.fullyAcked());
 }

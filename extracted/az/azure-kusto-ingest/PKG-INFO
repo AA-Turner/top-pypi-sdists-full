@@ -1,8 +1,8 @@
 Metadata-Version: 2.4
 Name: azure-kusto-ingest
-Version: 6.0.6
-Summary: Kusto Ingest Client
-Keywords: azure,kusto,ingest,data,analytics
+Version: 6.0.7
+Summary: Kusto Ingest Client: ingest data into Azure Data Explorer and Microsoft Fabric Eventhouse
+Keywords: azure,kusto,ingest,data,analytics,azure-data-explorer,adx,kql,eventhouse,fabric,real-time-intelligence
 Author: Microsoft Corporation
 Author-email: Microsoft Corporation <kustalk@microsoft.com>
 License-Expression: MIT
@@ -14,8 +14,8 @@ Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: License :: OSI Approved :: MIT License
 Requires-Dist: azure-kusto-data
-Requires-Dist: azure-storage-blob==12.26.0
-Requires-Dist: azure-storage-queue==12.13.0
+Requires-Dist: azure-storage-blob>=12.26.0,<13
+Requires-Dist: azure-storage-queue>=12.13.0,<13
 Requires-Dist: tenacity>=9.1.2
 Requires-Dist: pandas>=2.3.1 ; extra == 'pandas'
 Requires-Python: >=3.9

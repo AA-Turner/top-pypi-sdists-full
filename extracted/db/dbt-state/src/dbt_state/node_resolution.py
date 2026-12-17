@@ -50,6 +50,7 @@ class NodeResolution:
         self._config = config
         self._run_cache_config = run_cache_config
         self._query_cache_client = query_cache_client
+        self._state_disabled_by: t.Dict[str, t.Optional[str]] = {}
 
     @cached_property
     def selected_resource_ids(self) -> t.Set[str]:
@@ -78,12 +79,52 @@ class NodeResolution:
     def sql(self, expr: exp.Expr, copy: bool = False) -> str:
         return self._adapter_ext._sql(expr, copy=copy)  # noqa: SLF001
 
-    def iter_selected_nodes(self, selected_ids: t.Set[str]) -> t.Iterator[ModelNode | SnapshotNode]:
-        """Yield model/snapshot nodes matching selected_ids"""
+    def state_disabled_by(self, node: ManifestNode) -> t.Optional[str]:
+        """Unique id of the node that disabled state for `node`, or None.
+
+        A node is disabled if its own config disables state or any upstream node is disabled (ignoring selection).
+        Names the topmost disabled node. Upstream nodes cannot be re-enabled downstream.
+        """
+        cache = self._state_disabled_by
+        stack = [node.unique_id]
+        while stack:
+            node_id = stack[-1]
+            if node_id in cache:
+                stack.pop()
+                continue
+            current = self._manifest.nodes.get(node_id)
+            if current is None:
+                cache[node_id] = None
+                stack.pop()
+                continue
+            parents = sorted(
+                p
+                for p in getattr(current.depends_on, "nodes", None) or []
+                if p in self._manifest.nodes
+            )
+            pending = [p for p in parents if p not in cache]
+            if pending:
+                stack.extend(pending)
+                continue
+            stack.pop()
+            if not self._run_cache_config.resolve_state_enabled(
+                current.config  # ty: ignore[invalid-argument-type]
+            ):
+                cache[node_id] = node_id
+            else:
+                cache[node_id] = next((cache[p] for p in parents if cache[p] is not None), None)
+        return cache[node.unique_id]
+
+    def iter_selected_nodes(
+        self, selected_ids: t.Set[str], exclude_state_disabled: bool = False
+    ) -> t.Iterator[ModelNode | SnapshotNode]:
+        """Yield model/snapshot nodes matching selected_ids, optionally skipping those with state disabled"""
         for node in self._manifest.nodes.values():
             if not isinstance(node, (ModelNode, SnapshotNode)):
                 continue
             if selected_ids and node.unique_id not in selected_ids:
+                continue
+            if exclude_state_disabled and self.state_disabled_by(node) is not None:
                 continue
             yield node
 
@@ -115,12 +156,12 @@ class NodeResolution:
         return model_ids, source_ids
 
     def collect_unselected_node_deps(
-        self, selected_ids: t.Set[str]
+        self, selected_ids: t.Set[str], exclude_state_disabled: bool = False
     ) -> t.Tuple[t.Set[str], t.Set[str]]:
         """Collect unselected upstream dep IDs and source IDs for selected_ids."""
         dep_ids: t.Set[str] = set()
         source_ids: t.Set[str] = set()
-        for node in self.iter_selected_nodes(selected_ids):
+        for node in self.iter_selected_nodes(selected_ids, exclude_state_disabled):
             model_node_ids, node_source_ids = self.resolve_deps(node)
             source_ids.update(node_source_ids)
             if selected_ids:
@@ -246,7 +287,7 @@ class NodeResolution:
         """
         return {
             self.node_to_table(node).sql(dialect=self.dialect)
-            for node in self.iter_selected_nodes(selected_ids)
+            for node in self.iter_selected_nodes(selected_ids, exclude_state_disabled=True)
             if node.get_materialization() == "incremental"
             and not is_full_refresh(self._config, node)
             and self._run_cache_config.resolve_compare_selected_columns(node.config)

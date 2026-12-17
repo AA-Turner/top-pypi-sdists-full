@@ -22,6 +22,31 @@ class TestCompileFunction(unittest.TestCase):
         output = compile(StringIO("a { border-width: 2px * 3; }"), minify=True)
         self.assertEqual(output, "a{border-width:6px;}")
 
+    def test_minified_calc_preserves_mixed_units(self):
+        source = StringIO(
+            "a { min-height: calc(100vh - 300px); width: calc((100% - 30px) / 2); }"
+        )
+        self.assertEqual(
+            compile(source, minify=True),
+            "a{min-height:calc(100vh - 300px);width:calc((100% - 30px) / 2);}",
+        )
+
+    def test_universal_selector_whitespace(self):
+        for selector, expected in [
+            ("div.test > *:last-child", "div.test>*:last-child"),
+            ("div.test > * :last-child", "div.test>* :last-child"),
+            ("div *[title]", "div *[title]"),
+            ("*.child", "*.child"),
+            ("*/**/.child", "*.child"),
+            ("*/**/ .child", "* .child"),
+            ("*\n.child", "* .child"),
+        ]:
+            with self.subTest(selector=selector):
+                source = StringIO(selector + " { border-width: 2px * 3; }")
+                self.assertEqual(
+                    compile(source, minify=True), expected + "{border-width:6px;}"
+                )
+
     def test_compile_from_file(self):
         """
         It can compile input from a file object

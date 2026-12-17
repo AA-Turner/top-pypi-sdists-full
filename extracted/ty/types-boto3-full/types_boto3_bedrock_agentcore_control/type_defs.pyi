@@ -1091,6 +1091,7 @@ __all__ = (
     "TokenExchangeGrantTypeConfigTypeOutputTypeDef",
     "TokenExchangeGrantTypeConfigTypeTypeDef",
     "TokenExchangeGrantTypeConfigTypeUnionTypeDef",
+    "TokenRefreshConfigTypeTypeDef",
     "ToolDefinitionOutputTypeDef",
     "ToolDefinitionTypeDef",
     "ToolSchemaOutputTypeDef",
@@ -1713,6 +1714,9 @@ class UserPreferenceExtractionOverrideTypeDef(TypedDict):
 class RecordExpirySpecificationTypeDef(TypedDict):
     recordExpiryDurationDays: NotRequired[int]
     action: NotRequired[Literal["REMOVE"]]
+
+class TokenRefreshConfigTypeTypeDef(TypedDict):
+    refreshBeforeExpirySeconds: int
 
 class LambdaTransformConfigurationTypeDef(TypedDict):
     arn: NotRequired[str]
@@ -5854,6 +5858,7 @@ class CustomOauth2ProviderConfigOutputTypeDef(TypedDict):
     oauthDiscovery: Oauth2DiscoveryOutputTypeDef
     clientId: NotRequired[str]
     onBehalfOfTokenExchangeConfig: NotRequired[OnBehalfOfTokenExchangeConfigTypeOutputTypeDef]
+    tokenRefreshConfig: NotRequired[TokenRefreshConfigTypeTypeDef]
     clientAuthenticationMethod: NotRequired[ClientAuthenticationMethodTypeType]
     privateEndpoint: NotRequired[PrivateEndpointOutputTypeDef]
     privateEndpointOverrides: NotRequired[list[PrivateEndpointOverrideOutputTypeDef]]
@@ -6624,6 +6629,7 @@ class CustomOauth2ProviderConfigInputTypeDef(TypedDict):
     clientSecretConfig: NotRequired[SecretReferenceTypeDef]
     clientSecretSource: NotRequired[SecretSourceTypeType]
     onBehalfOfTokenExchangeConfig: NotRequired[OnBehalfOfTokenExchangeConfigTypeUnionTypeDef]
+    tokenRefreshConfig: NotRequired[TokenRefreshConfigTypeTypeDef]
     clientAuthenticationMethod: NotRequired[ClientAuthenticationMethodTypeType]
     privateKeyJwtConfig: NotRequired[PrivateKeyJwtConfigUnionTypeDef]
     privateEndpoint: NotRequired[PrivateEndpointUnionTypeDef]

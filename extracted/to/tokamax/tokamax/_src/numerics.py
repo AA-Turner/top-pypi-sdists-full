@@ -15,8 +15,11 @@
 """Utilities for numerics."""
 
 import abc
+from collections.abc import Callable
 from concurrent import futures
 import dataclasses
+import functools
+import math
 from typing import Any, cast
 
 import jax
@@ -56,6 +59,40 @@ class DiffSummary:
     return abs(a - b)
 
 
+# Elements per chunk. Each chunk holds a few float64 temporaries at once, so the
+# extra host memory peaks at about 1 GiB.
+_DIFF_CHUNK_SIZE = 16 * 1024 * 1024
+
+
+@functools.partial(jax.jit, static_argnames='size')
+def _device_chunk(
+    x: jax.Array, idx: tuple[int, ...], start: int, size: int
+) -> jax.Array:
+  return jax.lax.dynamic_slice_in_dim(x[idx], start, size)
+
+
+def _host_chunks(x: jax.Array | np.ndarray, chunk_size: int):
+  """Yields `x` flattened, as float64 host chunks of at most `chunk_size`."""
+  if x.size <= chunk_size:
+    yield np.asarray(x, np.float64).ravel()
+    return
+  # Slice along the first axis whose trailing dims fit in a chunk, rather than
+  # by flat index, which can overflow int32 on device.
+  axis = next(
+      a for a in range(x.ndim) if math.prod(x.shape[a + 1 :]) <= chunk_size
+  )
+  step = chunk_size // math.prod(x.shape[axis + 1 :])
+  for idx in np.ndindex(x.shape[:axis]):
+    for start in range(0, x.shape[axis], step):
+      size = min(step, x.shape[axis] - start)
+      if isinstance(x, jax.Array):
+        # Slice on device so only this chunk is copied to host.
+        chunk = _device_chunk(x, idx, start, size)
+      else:
+        chunk = x[idx][start : start + size]
+      yield np.asarray(chunk, np.float64).ravel()
+
+
 # Defaults taken from:
 # https://jax.readthedocs.io/en/latest/_autosummary/jax.numpy.isclose.html
 def array_diff_summary(
@@ -72,44 +109,49 @@ def array_diff_summary(
   if expected.dtype.name != actual.dtype.name:
     raise ValueError('Arrays x and y must have the same dtype.')
 
-  # Calculate statistics with increased precision.
-  expected = np.array(expected).astype(np.float64)
-  actual = np.array(actual).astype(np.float64)
+  # Calculate statistics with increased precision, one chunk at a time so large
+  # arrays never get a full-size host copy.
+  argmax = np.nanargmax if equal_nan else np.argmax
 
-  diff = expected - actual
-  abs_diff = np.abs(diff)
-  l2_diff = float(np.linalg.norm(diff))
-
-  # It's useful logging out the values that caused the max absolute
-  # difference.
-  max_diff_index = np.nanargmax(abs_diff) if equal_nan else np.argmax(abs_diff)
-
-  expected_max_val = float(np.ravel(expected)[max_diff_index])
-  actual_max_val = float(np.ravel(actual)[max_diff_index])
-
-  # Note: this is not symmetric: "For finite values, isclose uses the following
-  # equation to test whether two floating point values are equivalent:
-  # absolute(a - b) <= (atol + rtol * absolute(b)). Unlike the built-in
-  # math.isclose, the above equation is not symmetric in a and b – it assumes
-  # b is the reference value."
-  # https://numpy.org/doc/stable/reference/generated/numpy.isclose.html#numpy.isclose
-  # As allclose calls isclose, the order matters.
-  num_close = np.sum(
-      np.isclose(
-          actual,
-          expected,
-          rtol=rtol,
-          atol=atol,
-          equal_nan=equal_nan,
-      )
+  sum_sq = 0.0
+  num_close = 0
+  chunk_maxima = []  # (abs diff, expected, actual) at each chunk's max.
+  chunks = zip(
+      _host_chunks(expected, _DIFF_CHUNK_SIZE),
+      _host_chunks(actual, _DIFF_CHUNK_SIZE),
+      strict=True,
   )
-  percent_close = num_close / actual.size
+  for exp_chunk, act_chunk in chunks:
+    abs_diff = np.abs(exp_chunk - act_chunk)
+    sum_sq += float(np.sum(abs_diff * abs_diff))
+    # Note: this is not symmetric: "For finite values, isclose uses the
+    # following equation to test whether two floating point values are
+    # equivalent: absolute(a - b) <= (atol + rtol * absolute(b)). Unlike the
+    # built-in math.isclose, the above equation is not symmetric in a and b - it
+    # assumes b is the reference value."
+    # https://numpy.org/doc/stable/reference/generated/numpy.isclose.html#numpy.isclose
+    # As allclose calls isclose, the order matters.
+    num_close += int(
+        np.sum(
+            np.isclose(
+                act_chunk, exp_chunk, rtol=rtol, atol=atol, equal_nan=equal_nan
+            )
+        )
+    )
+    if equal_nan and np.isnan(abs_diff).all():
+      chunk_maxima.append((np.nan, np.nan, np.nan))
+    else:
+      idx = argmax(abs_diff)
+      chunk_maxima.append((abs_diff[idx], exp_chunk[idx], act_chunk[idx]))
 
+  # The same argmax over the chunk maxima keeps its NaN and tie behavior.
+  best = argmax(np.array([m[0] for m in chunk_maxima]))
+  _, expected_max_val, actual_max_val = map(float, chunk_maxima[best])
   return DiffSummary(
       max_absolute_diff_values=(expected_max_val, actual_max_val),
-      percent_close=percent_close,
-      allclose=num_close == actual.size,
-      l2_diff=l2_diff,
+      percent_close=num_close / expected.size,
+      allclose=num_close == expected.size,
+      l2_diff=float(np.sqrt(sum_sq)),
   )
 
 
@@ -158,14 +200,26 @@ class ArrayInitializer(abc.ABC):
 
 
 class RangedArrayInitializer(jax.ShapeDtypeStruct, ArrayInitializer):
-  """A abstract array with a known range."""
+  """An abstract integer array with a known `[minval, maxval)` range."""
 
   def __init__(self, shape, dtype, minval, maxval):
     jax.ShapeDtypeStruct.__init__(self, shape, dtype)
     self.minval = minval
     self.maxval = maxval
 
-  def __call__(self, rng: np.random.Generator) -> np.ndarray:
+  def __call__(self, rng: np.random.Generator) -> np.ndarray | jax.Array:
+    i32 = np.iinfo(np.int32)
+    if (
+        self.size >= _DEVICE_INIT_THRESHOLD
+        and i32.min <= self.minval
+        and self.maxval <= i32.max
+    ):
+      return _run_on_device(
+          rng,
+          lambda k: _int_initializer(
+              k, self.shape, self.dtype, self.minval, self.maxval
+          ),
+      )
     return _int_initializer(
         rng, self.shape, self.dtype, self.minval, self.maxval
     )
@@ -179,7 +233,18 @@ class FloatRangedArrayInitializer(jax.ShapeDtypeStruct, ArrayInitializer):
     self.minval = minval
     self.maxval = maxval
 
-  def __call__(self, rng: np.random.Generator) -> np.ndarray:
+  def __call__(self, rng: np.random.Generator) -> np.ndarray | jax.Array:
+    if self.size >= _DEVICE_INIT_THRESHOLD:
+      return _run_on_device(
+          rng,
+          lambda k: jax.random.uniform(
+              k,
+              self.shape,
+              dtype=_promote_float_dtype(jnp.dtype(self.dtype)),
+              minval=self.minval,
+              maxval=self.maxval,
+          ).astype(self.dtype),
+      )
     return rng.uniform(self.minval, self.maxval, self.shape).astype(self.dtype)
 
 
@@ -188,6 +253,24 @@ class FloatRangedArrayInitializer(jax.ShapeDtypeStruct, ArrayInitializer):
 # Small arrays stay on the host path to avoid per-shape XLA compile overhead
 # across parameterized unit tests.
 _DEVICE_INIT_THRESHOLD = 1024 * 1024
+
+
+def _promote_float_dtype(dtype: jnp.dtype) -> jnp.dtype:
+  try:
+    return jnp.promote_types(dtype, jnp.float32)
+  except jax.dtypes.TypePromotionError:
+    return jnp.dtype(jnp.float32)
+
+
+def _run_on_device(
+    rng: np.random.Generator,
+    init_fn: Callable[[jax.Array], jax.Array],
+    out_sharding: Any = None,
+) -> jax.Array:
+  seed = jnp.int32(rng.integers(0, 2**31))
+  return jax.jit(
+      lambda s: init_fn(jax.random.key(s)), out_shardings=out_sharding
+  )(seed)
 
 
 def _int_initializer(rng, shape, dtype, minval=None, maxval=None):
@@ -214,23 +297,10 @@ def _init_array(
   """Initializes a `ShapeDtypeStruct` on host (small) or device (large)."""
   x = _as_vmap_shape(x)
   dtype = jnp.dtype(x.dtype)
-  try:
-    sharding = x.sharding
-  except AttributeError:
-    sharding = None
-  if sharding is None:
-    out_sharding = None
-  else:
-    try:
-      out_sharding = x.format
-    except AttributeError:
-      out_sharding = None
+  out_sharding = None if x.sharding is None else x.format
 
   if jnp.issubdtype(dtype, jnp.floating):
-    try:
-      dtype_ = jnp.promote_types(dtype, jnp.float32)
-    except jax.dtypes.TypePromotionError:
-      dtype_ = jnp.float32
+    dtype_ = _promote_float_dtype(dtype)
     init_host = lambda: rng.standard_normal(size=x.shape, dtype=dtype_).astype(
         dtype
     )
@@ -247,10 +317,7 @@ def _init_array(
     raise NotImplementedError(f'dtype {dtype.name} not supported.')
 
   if x.size >= _DEVICE_INIT_THRESHOLD:
-    seed = jnp.int32(rng.integers(0, 2**31))
-    return jax.jit(
-        lambda s: init_dev(jax.random.key(s)), out_shardings=out_sharding
-    )(seed)
+    return _run_on_device(rng, init_dev, out_sharding=out_sharding)
   # TODO: Can we consolidate `device_put` into a single call?
   return jax.device_put(init_host(), out_sharding)
 
@@ -280,8 +347,6 @@ def _init_qarray(rng: np.random.Generator, qarray: qwix.QArray) -> qwix.QArray:
   abstract_qvalue = isinstance(qarray.qvalue, jax.ShapeDtypeStruct)
   abstract_scale = isinstance(qarray.scale, jax.ShapeDtypeStruct)
 
-  if not abstract_qvalue and not abstract_scale:
-    return qarray
   if not (abstract_qvalue and abstract_scale):
     raise ValueError(
         '`QArray` values and scales must both be abstract or both concrete.'
@@ -307,12 +372,14 @@ def _init_qarray(rng: np.random.Generator, qarray: qwix.QArray) -> qwix.QArray:
 def _init_leaf(rng: np.random.Generator, leaf: Any) -> Any:
   """Initializes a single abstract array leaf with layout and sharding."""
   if isinstance(leaf, ArrayInitializer):
-    leaf_dict = vars(leaf)
-    sharding = leaf_dict.get('sharding', None)
-    out_sharding = (
-        leaf_dict.get('format', sharding) if sharding is not None else None
-    )
-    return jax.device_put(leaf(rng), out_sharding)
+    if leaf.sharding is None:
+      out_sharding = None
+    else:
+      out_sharding = leaf.format if leaf.format is not None else leaf.sharding
+    arr = leaf(rng)
+    if isinstance(arr, jax.Array) and out_sharding is None:
+      return arr
+    return jax.device_put(arr, out_sharding)
 
   if isinstance(leaf, qwix.QArray):
     return _init_qarray(rng, leaf)

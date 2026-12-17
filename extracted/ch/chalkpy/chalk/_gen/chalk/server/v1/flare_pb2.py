@@ -14,6 +14,7 @@ _sym_db = _symbol_database.Default()
 
 
 from chalk._gen.buf.validate import validate_pb2 as buf_dot_validate_dot_validate__pb2
+from chalk._gen.chalk.auth.v1 import audit_pb2 as chalk_dot_auth_dot_v1_dot_audit__pb2
 from chalk._gen.chalk.auth.v1 import displayagent_pb2 as chalk_dot_auth_dot_v1_dot_displayagent__pb2
 from chalk._gen.chalk.auth.v1 import permissions_pb2 as chalk_dot_auth_dot_v1_dot_permissions__pb2
 from chalk._gen.chalk.utils.v1 import large_pb2 as chalk_dot_utils_dot_v1_dot_large__pb2
@@ -22,7 +23,7 @@ from google.protobuf import timestamp_pb2 as google_dot_protobuf_dot_timestamp__
 
 
 DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(
-    b'\n\x1b\x63halk/server/v1/flare.proto\x12\x0f\x63halk.server.v1\x1a\x1b\x62uf/validate/validate.proto\x1a chalk/auth/v1/displayagent.proto\x1a\x1f\x63halk/auth/v1/permissions.proto\x1a\x1a\x63halk/utils/v1/large.proto\x1a\x1e\x63halk/utils/v1/sensitive.proto\x1a\x1fgoogle/protobuf/timestamp.proto"\x85\x01\n\x05\x46lare\x12\x0e\n\x02id\x18\x01 \x01(\tR\x02id\x12\x31\n\x05\x61gent\x18\x02 \x01(\x0b\x32\x1b.chalk.auth.v1.DisplayAgentR\x05\x61gent\x12\x39\n\ncreated_at\x18\x0b \x01(\x0b\x32\x1a.google.protobuf.TimestampR\tcreatedAt"\x13\n\x11ListFlaresRequest"D\n\x12ListFlaresResponse\x12.\n\x06\x66lares\x18\x01 \x03(\x0b\x32\x16.chalk.server.v1.FlareR\x06\x66lares"6\n\x1bGetFlareDownloadLinkRequest\x12\x17\n\x02id\x18\x01 \x01(\tB\x07\xbaH\x04r\x02\x10\x01R\x02id"C\n\x1cGetFlareDownloadLinkResponse\x12#\n\nsigned_uri\x18\x01 \x01(\tB\x04\xd8\xa1\'\x01R\tsignedUri"4\n\x12UploadFlareRequest\x12\x1e\n\x07\x61rchive\x18\x02 \x01(\x0c\x42\x04\xe8\xa1\'\x01R\x07\x61rchive")\n\x13UploadFlareResponse\x12\x12\n\x04name\x18\x01 \x01(\tR\x04name2\xc3\x02\n\x0c\x46lareService\x12]\n\x0bUploadFlare\x12#.chalk.server.v1.UploadFlareRequest\x1a$.chalk.server.v1.UploadFlareResponse"\x03\x80}\x02\x12Z\n\nListFlares\x12".chalk.server.v1.ListFlaresRequest\x1a#.chalk.server.v1.ListFlaresResponse"\x03\x80}\x0b\x12x\n\x14GetFlareDownloadLink\x12,.chalk.server.v1.GetFlareDownloadLinkRequest\x1a-.chalk.server.v1.GetFlareDownloadLinkResponse"\x03\x80}\x0b\x42\x93\x01\n\x13\x63om.chalk.server.v1B\nFlareProtoP\x01Z\x12server/v1;serverv1\xa2\x02\x03\x43SX\xaa\x02\x0f\x43halk.Server.V1\xca\x02\x0f\x43halk\\Server\\V1\xe2\x02\x1b\x43halk\\Server\\V1\\GPBMetadata\xea\x02\x11\x43halk::Server::V1b\x06proto3'
+    b'\n\x1b\x63halk/server/v1/flare.proto\x12\x0f\x63halk.server.v1\x1a\x1b\x62uf/validate/validate.proto\x1a\x19\x63halk/auth/v1/audit.proto\x1a chalk/auth/v1/displayagent.proto\x1a\x1f\x63halk/auth/v1/permissions.proto\x1a\x1a\x63halk/utils/v1/large.proto\x1a\x1e\x63halk/utils/v1/sensitive.proto\x1a\x1fgoogle/protobuf/timestamp.proto"\x85\x01\n\x05\x46lare\x12\x0e\n\x02id\x18\x01 \x01(\tR\x02id\x12\x31\n\x05\x61gent\x18\x02 \x01(\x0b\x32\x1b.chalk.auth.v1.DisplayAgentR\x05\x61gent\x12\x39\n\ncreated_at\x18\x0b \x01(\x0b\x32\x1a.google.protobuf.TimestampR\tcreatedAt"\x13\n\x11ListFlaresRequest"D\n\x12ListFlaresResponse\x12.\n\x06\x66lares\x18\x01 \x03(\x0b\x32\x16.chalk.server.v1.FlareR\x06\x66lares"6\n\x1bGetFlareDownloadLinkRequest\x12\x17\n\x02id\x18\x01 \x01(\tB\x07\xbaH\x04r\x02\x10\x01R\x02id"C\n\x1cGetFlareDownloadLinkResponse\x12#\n\nsigned_uri\x18\x01 \x01(\tB\x04\xd8\xa1\'\x01R\tsignedUri"4\n\x12UploadFlareRequest\x12\x1e\n\x07\x61rchive\x18\x02 \x01(\x0c\x42\x04\xe8\xa1\'\x01R\x07\x61rchive")\n\x13UploadFlareResponse\x12\x12\n\x04name\x18\x01 \x01(\tR\x04name2\xed\x02\n\x0c\x46lareService\x12]\n\x0bUploadFlare\x12#.chalk.server.v1.UploadFlareRequest\x1a$.chalk.server.v1.UploadFlareResponse"\x03\x80}\x02\x12Z\n\nListFlares\x12".chalk.server.v1.ListFlaresRequest\x1a#.chalk.server.v1.ListFlaresResponse"\x03\x80}\x0b\x12\xa1\x01\n\x14GetFlareDownloadLink\x12,.chalk.server.v1.GetFlareDownloadLinkRequest\x1a-.chalk.server.v1.GetFlareDownloadLinkResponse",\x80}\x0b\x8a\xd3\x0e%\x08\x02\x12\x1fRequested a flare download link\x18\x01\x42\x93\x01\n\x13\x63om.chalk.server.v1B\nFlareProtoP\x01Z\x12server/v1;serverv1\xa2\x02\x03\x43SX\xaa\x02\x0f\x43halk.Server.V1\xca\x02\x0f\x43halk\\Server\\V1\xe2\x02\x1b\x43halk\\Server\\V1\\GPBMetadata\xea\x02\x11\x43halk::Server::V1b\x06proto3'
 )
 
 _globals = globals()
@@ -44,21 +45,23 @@ if _descriptor._USE_C_DESCRIPTORS == False:
     _globals["_FLARESERVICE"].methods_by_name["ListFlares"]._options = None
     _globals["_FLARESERVICE"].methods_by_name["ListFlares"]._serialized_options = b"\200}\013"
     _globals["_FLARESERVICE"].methods_by_name["GetFlareDownloadLink"]._options = None
-    _globals["_FLARESERVICE"].methods_by_name["GetFlareDownloadLink"]._serialized_options = b"\200}\013"
-    _globals["_FLARE"]._serialized_start = 238
-    _globals["_FLARE"]._serialized_end = 371
-    _globals["_LISTFLARESREQUEST"]._serialized_start = 373
-    _globals["_LISTFLARESREQUEST"]._serialized_end = 392
-    _globals["_LISTFLARESRESPONSE"]._serialized_start = 394
-    _globals["_LISTFLARESRESPONSE"]._serialized_end = 462
-    _globals["_GETFLAREDOWNLOADLINKREQUEST"]._serialized_start = 464
-    _globals["_GETFLAREDOWNLOADLINKREQUEST"]._serialized_end = 518
-    _globals["_GETFLAREDOWNLOADLINKRESPONSE"]._serialized_start = 520
-    _globals["_GETFLAREDOWNLOADLINKRESPONSE"]._serialized_end = 587
-    _globals["_UPLOADFLAREREQUEST"]._serialized_start = 589
-    _globals["_UPLOADFLAREREQUEST"]._serialized_end = 641
-    _globals["_UPLOADFLARERESPONSE"]._serialized_start = 643
-    _globals["_UPLOADFLARERESPONSE"]._serialized_end = 684
-    _globals["_FLARESERVICE"]._serialized_start = 687
-    _globals["_FLARESERVICE"]._serialized_end = 1010
+    _globals["_FLARESERVICE"].methods_by_name[
+        "GetFlareDownloadLink"
+    ]._serialized_options = b"\200}\013\212\323\016%\010\002\022\037Requested a flare download link\030\001"
+    _globals["_FLARE"]._serialized_start = 265
+    _globals["_FLARE"]._serialized_end = 398
+    _globals["_LISTFLARESREQUEST"]._serialized_start = 400
+    _globals["_LISTFLARESREQUEST"]._serialized_end = 419
+    _globals["_LISTFLARESRESPONSE"]._serialized_start = 421
+    _globals["_LISTFLARESRESPONSE"]._serialized_end = 489
+    _globals["_GETFLAREDOWNLOADLINKREQUEST"]._serialized_start = 491
+    _globals["_GETFLAREDOWNLOADLINKREQUEST"]._serialized_end = 545
+    _globals["_GETFLAREDOWNLOADLINKRESPONSE"]._serialized_start = 547
+    _globals["_GETFLAREDOWNLOADLINKRESPONSE"]._serialized_end = 614
+    _globals["_UPLOADFLAREREQUEST"]._serialized_start = 616
+    _globals["_UPLOADFLAREREQUEST"]._serialized_end = 668
+    _globals["_UPLOADFLARERESPONSE"]._serialized_start = 670
+    _globals["_UPLOADFLARERESPONSE"]._serialized_end = 711
+    _globals["_FLARESERVICE"]._serialized_start = 714
+    _globals["_FLARESERVICE"]._serialized_end = 1079
 # @@protoc_insertion_point(module_scope)

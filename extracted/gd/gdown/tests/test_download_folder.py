@@ -9,6 +9,8 @@ from typing import Final
 import pytest
 import requests
 
+from gdown.download import DEFAULT_USER_AGENT
+from gdown.download import GoogleDriveFileToDownload
 from gdown.download_folder import _GoogleDriveFile
 from gdown.download_folder import _parse_embedded_folder_view
 from gdown.download_folder import download_folder
@@ -477,7 +479,7 @@ def test_download_folder_resumes_google_native_export_filename(
                 id="root_id", output=str(tmp_path), quiet=True, use_cookies=False
             )
 
-        (part,) = tmp_path.glob("report.v2.pptx*.part")
+        (part,) = tmp_path.glob("report.v2.pptx*.gdown.part")
         files = download_folder(
             id="root_id",
             output=str(tmp_path),
@@ -596,7 +598,7 @@ def test_download_folder_continues_after_truncation_then_resumes(
         if quiet:
             assert stderr == ""
         assert not first_path.exists()
-        (part,) = tmp_path.glob("first.txt*.part")
+        (part,) = tmp_path.glob("first.txt*.gdown.part")
         assert part.read_bytes() == b"data"
         assert second_path.read_bytes() == b"second"
 
@@ -657,7 +659,104 @@ def test_download_folder_preserves_user_agent(
     assert files == [str(tmp_path / "file.txt")]
     assert (tmp_path / "file.txt").read_bytes() == b"data"
     if user_agent is None:
-        assert "Chrome/98" in agents[0]
-        assert "Chrome/39" in agents[1]
+        assert agents == [DEFAULT_USER_AGENT, DEFAULT_USER_AGENT]
     else:
         assert agents == [user_agent, user_agent]
+
+
+def _download_over_existing_ssh_dir(
+    *,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    output: str | None = None,
+    resume: bool = False,
+    clobber: bool = False,
+    skip_download: bool = False,
+) -> list[str] | list[GoogleDriveFileToDownload]:
+    root = _make_folder_root(name=".ssh", child_names=["authorized_keys"])
+    keys_path = tmp_path / ".ssh" / "authorized_keys"
+    keys_path.parent.mkdir()
+    keys_path.write_bytes(b"local")
+    monkeypatch.chdir(tmp_path)
+
+    with (
+        unittest.mock.patch.object(
+            sys.modules["gdown.download_folder"],
+            "_download_and_parse_google_drive_link",
+            return_value=root,
+        ),
+        unittest.mock.patch(
+            "requests.sessions.Session.get",
+            return_value=build_response(
+                headers={
+                    "Content-Disposition": 'attachment; filename="authorized_keys"'
+                },
+                chunks=[b"remote"],
+            ),
+        ),
+    ):
+        return download_folder(
+            id="root_id",
+            output=output,
+            quiet=True,
+            use_cookies=False,
+            resume=resume,
+            clobber=clobber,
+            skip_download=skip_download,
+        )
+
+
+@pytest.mark.parametrize("separator", [None, *filter(None, (osp.sep, osp.altsep))])
+def test_download_folder_refuses_existing_server_named_root(
+    *, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, separator: str | None
+) -> None:
+    with pytest.raises(DownloadError, match="already exists"):
+        _download_over_existing_ssh_dir(
+            tmp_path=tmp_path,
+            monkeypatch=monkeypatch,
+            output=None if separator is None else str(tmp_path) + separator,
+        )
+
+    assert (tmp_path / ".ssh" / "authorized_keys").read_bytes() == b"local"
+
+
+@pytest.mark.parametrize(
+    ("output", "resume", "clobber", "content"),
+    [
+        (None, True, False, b"local"),
+        (None, False, True, b"remote"),
+        (".ssh", False, False, b"remote"),
+    ],
+)
+def test_download_folder_merges_into_existing_root_when_asked(
+    *,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    output: str | None,
+    resume: bool,
+    clobber: bool,
+    content: bytes,
+) -> None:
+    (file,) = _download_over_existing_ssh_dir(
+        tmp_path=tmp_path,
+        monkeypatch=monkeypatch,
+        output=output,
+        resume=resume,
+        clobber=clobber,
+    )
+
+    assert isinstance(file, str)
+    assert Path(file).read_bytes() == content
+    assert (tmp_path / ".ssh" / "authorized_keys").read_bytes() == content
+
+
+def test_download_folder_lists_existing_server_named_root(
+    *, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (listed,) = _download_over_existing_ssh_dir(
+        tmp_path=tmp_path, monkeypatch=monkeypatch, skip_download=True
+    )
+
+    assert not isinstance(listed, str)
+    assert listed.path == "authorized_keys"
+    assert (tmp_path / ".ssh" / "authorized_keys").read_bytes() == b"local"

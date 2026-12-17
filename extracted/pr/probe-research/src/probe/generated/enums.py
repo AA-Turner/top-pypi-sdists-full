@@ -1131,6 +1131,16 @@ class EntityType(StrEnum):
     model = 'model'
 
 
+class EpisodeClock(StrEnum):
+    """
+    Whose clock a task's rows are timed by, one per run: the server's (each step's seal) or the producer's own
+    (`Sample.timestamp`, when the run sent any).
+    """
+
+    server = 'server'
+    producer = 'producer'
+
+
 class EpisodeGrouping(StrEnum):
     """
     How the Episodes tab piles its rows: one row an episode, grouped by environment, or rollouts newest first.
@@ -1167,6 +1177,37 @@ class EpisodeStatus(StrEnum):
     running = 'running'
     completed = 'completed'
     error = 'error'
+
+
+class EpisodeTaskPart(StrEnum):
+    """
+    Which pass a run-wide task read counts: training rollouts or eval (validation) episodes.
+    """
+
+    train = 'train'
+    eval = 'eval'
+
+
+class EpisodeTaskSort(StrEnum):
+    """
+    A run-wide task list's order. `worst` (default): train by learning signal, lowest first, then most
+    episodes; eval failed first (last validation failed, then most failed validations, then lowest pass rate).
+    """
+
+    worst = 'worst'
+    name = 'name'
+    episodes = 'episodes'
+    rate = 'rate'
+    scored_steps = 'scored_steps'
+
+
+class EpisodeTrendAxis(StrEnum):
+    """
+    What a trend point's `at` counts: the trainer's 0-based data pass, or the lineage step.
+    """
+
+    epoch = 'epoch'
+    step = 'step'
 
 
 class ContentType(StrEnum):
@@ -1718,6 +1759,7 @@ class LintRule(StrEnum):
     canvas = 'canvas'
     link = 'link'
     image_source = 'image_source'
+    media_source = 'media_source'
     external_link = 'external_link'
     marked_link = 'marked_link'
     reference = 'reference'
@@ -2238,6 +2280,7 @@ class PaneErrorCode(StrEnum):
     run_not_found = 'run_not_found'
     too_many_panes = 'too_many_panes'
     pane_refused = 'pane_refused'
+    each_run_on_run = 'each_run_on_run'
 
 
 class PanePartialReason(StrEnum):
@@ -2249,6 +2292,7 @@ class PanePartialReason(StrEnum):
     cells = 'cells'
     points = 'points'
     time = 'time'
+    unavailable = 'unavailable'
 
 
 class PanePreviewMode(StrEnum):
@@ -2284,6 +2328,7 @@ class PaneRule(StrEnum):
     run_not_found = 'run_not_found'
     too_many_panes = 'too_many_panes'
     failed_in_browser = 'failed_in_browser'
+    each_run_on_run = 'each_run_on_run'
     daemon_preview_only = 'daemon_preview_only'
     project_previews_off = 'project_previews_off'
     not_a_project = 'not_a_project'
@@ -2295,6 +2340,15 @@ class PaneRule(StrEnum):
     text_small = 'text_small'
 
 
+class PaneShowsOn(StrEnum):
+    """
+    Which page lists a pane: its own, or each of its runs'.
+    """
+
+    page = 'page'
+    each_run = 'each_run'
+
+
 class PaneSourceState(StrEnum):
     """
     A resolved entry's `state`.
@@ -2303,6 +2357,15 @@ class PaneSourceState(StrEnum):
     ok = 'ok'
     partial = 'partial'
     too_large = 'too_large'
+
+
+class PaneWidth(StrEnum):
+    """
+    How much of the middle column a pane takes.
+    """
+
+    half = 'half'
+    full = 'full'
 
 
 class PaneWriterKind(StrEnum):

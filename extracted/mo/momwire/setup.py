@@ -345,6 +345,9 @@ _ACCEL_HEADERS = [
     "src/momwire/_exact_kernel_coaxial_cross_inline.h",
     # momwire#2291: the line key plan both cross rows classes read.
     "src/momwire/_exact_kernel_line_plan_inline.h",
+    # The geometry-keyed plan store: the line plans, the reuse plans and the
+    # razor2p and bs2 crossing serves' plans.
+    "src/momwire/_plan_cache.h",
     "src/momwire/_bspline_static_moments_inline.h",
     "src/momwire/_bspline_ek_moments_inline.h",
     "src/momwire/_contour_engine_inline.h",
@@ -421,6 +424,8 @@ _ACCEL_HEADERS = [
     # The printout's served notes (momwire#2186): the printout cores read
     # it, the fill cores record into it.
     "src/momwire/_served_note.h",
+    # Python's repr of a float / str (the refusals' and argument errors' text).
+    "src/momwire/_py_text.h",
     "src/momwire/_mw_binding.h",
     "src/momwire/_razor_core.h",
     "src/momwire/_razor_solve_core.h",
@@ -511,7 +516,6 @@ _ACCEL_HEADERS = [
     # bs2's close off-edge pairs (momwire#2296), included by
     # `_accel_bspline.cpp` and `_nec5_bspline_printout_core.cpp`.
     "src/momwire/_bspline_close_pairs_inline.h",
-    "src/momwire/_bspline_transmitted_core.h",
     "src/momwire/_bspline_crossing_core.h",
     "src/momwire/_nec5_bspline_printout_core.h",
     "src/momwire/_nec5_printout_core.h",
@@ -794,9 +798,6 @@ _ACCEL_SOURCES = [
     "src/momwire/_nec5_bspline_seam_core.cpp",
     "src/momwire/_bspline_front_core.cpp",
     "src/momwire/_bspline_fill_core.cpp",
-    # momwire#1718 S12: bs2's transmitted blocks, its own TU so the fill core's
-    # kernels keep their codegen.
-    "src/momwire/_bspline_transmitted_core.cpp",
     "src/momwire/_bspline_crossing_core.cpp",
     "src/momwire/_nec5_bspline_printout_core.cpp",
     # The run half and the printout writer (unit 3a): deck text to the

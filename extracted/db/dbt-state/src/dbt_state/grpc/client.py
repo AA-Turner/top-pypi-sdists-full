@@ -46,6 +46,7 @@ from dbt_state.errors import (
     RecoverableAuthenticationError,
 )
 from dbt_state.grpc.interceptors import (
+    ClientTypeInterceptor,
     InvocationInfoInterceptor,
     OrgIdInterceptor,
     RequestIdInterceptor,
@@ -123,6 +124,7 @@ class QueryCacheGrpcClient:
             self._server_unavailable_interceptor,
             SessionIdInterceptor(session_id=self._session_id),
             SubmittedAtEpochInterceptor(),
+            ClientTypeInterceptor(),
             SystemInfoInterceptor(system_user_id=system_user_id, os_name=os_name),
             InvocationInfoInterceptor(invocation_id=invocation_id, cloud_run_id=cloud_run_id),
         ]
@@ -492,9 +494,12 @@ class QueryCacheGrpcClient:
         response = self.client_validation_stub.ValidateClientVersion(
             request.to_proto(), timeout=self.timeout
         )
-        return client_validation_service_models.ValidateClientVersionResponse.from_proto(
-            response
-        ).is_supported
+        result = client_validation_service_models.ValidateClientVersionResponse.from_proto(response)
+
+        for warning in result.warnings:
+            events.fire_warn_event(warning)
+
+        return result.is_supported
 
     def get_explain_messages(
         self, request: explain_service_models.GetExplainMessagesRequest

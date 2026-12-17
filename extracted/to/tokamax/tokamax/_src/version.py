@@ -17,10 +17,10 @@
 
 from typing import Final
 
-TOKAMAX_VERSION: Final[str] = "0.0.18"
+TOKAMAX_VERSION: Final[str] = "0.0.19"
 
 # Stamped at build time by the release workflow; empty in a source checkout.
-TOKAMAX_GIT_REVISION: Final[str] = "ac843999718721fa64fda169c57733ab5c768286"
+TOKAMAX_GIT_REVISION: Final[str] = "f3f3ed68d26daeea39a855c1fc64f46fa2810e19"
 
 
 def _version_as_tuple(version_str: str) -> tuple[int, int, int]:

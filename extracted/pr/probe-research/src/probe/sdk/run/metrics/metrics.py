@@ -19,6 +19,7 @@ from ...values.unstorable import STEP_MIN as _STEP_MIN
 from ...values.unstorable import key_too_long as _key_too_long
 from ....models import MetricPointIn
 from probe.sdk.run.handle import _UNSET
+from probe.sdk.run.media import send_media, split_media
 from probe.sdk.run.metrics.values import (
     _FLATTEN_MAX_DEPTH,
     _NESTED_KEY_BUDGET,
@@ -147,6 +148,10 @@ class MetricsMixin:
         keeps the time it was logged; pass it only for an event that happened
         earlier. ``log_derived*`` sends none, and the server then stamps arrival.
 
+        A ``probe.Audio`` or ``probe.Image`` value uploads as the file
+        ``media/<key>/<step>.<ext>`` at this call's step, its sample rate,
+        caption and word timings in the file's ``meta``; it is never a point.
+
         Nested dicts flatten to ``/`` keys, the separator the run page sections
         panels by: ``log({"eval": {"acc": 0.9, "note": "ok"}})`` writes the point
         ``eval/acc`` and puts ``eval/note`` in the step record, all at ONE step.
@@ -190,6 +195,8 @@ class MetricsMixin:
             # Plan (d): only a Mapping value (and any DictConfig) flattens to `/` keys (DESIGN.md).
             if _is_omegaconf(metrics) or any(isinstance(value, Mapping) for value in metrics.values()):
                 metrics = self._flatten_metrics(metrics)
+            # `probe.Audio` / `probe.Image` values upload as files at this call's step, never as points (P5a).
+            media, metrics = split_media(metrics)
             numeric: dict[str, float] = {}
             other: dict[str, Any] = {}
             for key, value in metrics.items():
@@ -210,11 +217,11 @@ class MetricsMixin:
             if commit is False or kind in self._pending_rows:
                 return self._log_pending(
                     kind, step, numeric, other, dimensions, labels, span_id, agg,
-                    wall_clock, strict, commit,
+                    wall_clock, strict, commit, media,
                 )
 
             # Split BEFORE drawing a step: a call with nothing to write consumes no index (DESIGN.md).
-            if not numeric and not other:
+            if not numeric and not other and not media:
                 return None
 
             if step is _UNSET:
@@ -230,6 +237,10 @@ class MetricsMixin:
                 # Plan 1.4: stamp when the loop LOGGED the points, frozen into the journaled body (DESIGN.md).
                 wall_clock = _log_stamp()
             points = [(key, value, dims, labs, span_id, agg) for key, value in numeric.items()]
+            if media:
+                send_media(self, media, step)
+            if not numeric and not other:
+                return None
             return self._write_row(kind, step, points, other, wall_clock, strict, stacklevel=3)
 
     @contextlib.contextmanager

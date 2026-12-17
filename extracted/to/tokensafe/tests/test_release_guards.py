@@ -4,6 +4,8 @@ the measured eval gate reads the harness verdict instead of guessing."""
 import importlib.util
 import json
 import os
+import shutil
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -32,6 +34,18 @@ class DirtyGuardTest(unittest.TestCase):
     def test_rename_reports_the_destination(self):
         status = "R  old.py -> new.py\n"
         self.assertEqual(release._unexpected_dirty(status, []), ["R  old.py -> new.py"])
+
+    def test_bytecode_caches_do_not_block(self):
+        status = (
+            " M internal/__pycache__/__init__.cpython-313.pyc\n"
+            "?? internal/qa/__pycache__/test_x.cpython-313-pytest-9.2.0.pyc\n"
+            " M tokensafe/mod.pyc\n"
+        )
+        self.assertEqual(release._unexpected_dirty(status, release.VERSION_FILES), [])
+
+    def test_a_source_file_is_not_mistaken_for_a_cache(self):
+        status = " M tokensafe/pycache_loader.py\n"
+        self.assertEqual(release._unexpected_dirty(status, []), [" M tokensafe/pycache_loader.py"])
 
 
 class EvalGateTest(unittest.TestCase):
@@ -72,6 +86,94 @@ class EvalGateTest(unittest.TestCase):
             source = handle.read()
         self.assertIn("if not run_eval_gate():", source)
         self.assertIn("'TOKENSAFE_EVAL_GATE'", source)
+
+
+class PackageCompletenessTest(unittest.TestCase):
+    """setuptools silently drops a subpackage directory that has no __init__.py;
+    5.16.x shipped without tokensafe.format_parsers.compiler_errors because of it."""
+
+    def _tree(self, files):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        for rel in files:
+            path = os.path.join(tmp, rel)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write("x = 1\n")
+        return tmp
+
+    def test_regular_subpackage_passes(self):
+        tmp = self._tree([
+            "tokensafe/__init__.py",
+            "tokensafe/a.py",
+            "tokensafe/format_parsers/__init__.py",
+            "tokensafe/format_parsers/compiler_errors.py",
+        ])
+        ok, problems = release.verify_package_completeness(tmp)
+        self.assertTrue(ok, problems)
+
+    def test_subpackage_without_init_is_reported(self):
+        tmp = self._tree([
+            "tokensafe/__init__.py",
+            "tokensafe/format_parsers/compiler_errors.py",
+        ])
+        ok, problems = release.verify_package_completeness(tmp)
+        self.assertFalse(ok)
+        self.assertTrue(any("format_parsers" in p and "__init__.py" in p for p in problems), problems)
+
+    def test_real_tree_is_complete(self):
+        ok, problems = release.verify_package_completeness(REPO)
+        self.assertTrue(ok, problems)
+
+
+class McpServerVersionTest(unittest.TestCase):
+    """The MCP handshake version must be the canonical one.
+
+    After the monolith split, SERVER_INFO in tokensafe/mcp/_shared.py carried
+    a literal that stayed at 5.16.10 while the facade in mcp_server.py was
+    bumped by the release; hosts were told the stale version and the preflight
+    check only watched the facade."""
+
+    def test_handshake_version_matches_canonical(self):
+        from tokensafe.mcp._shared import SERVER_INFO
+        from tokensafe.version_checker import CURRENT_VERSION
+        self.assertEqual(SERVER_INFO["version"], CURRENT_VERSION)
+
+    def test_facade_reexports_the_same_server_info(self):
+        import tokensafe.mcp_server as facade
+        from tokensafe.mcp._shared import SERVER_INFO
+        self.assertIs(facade.SERVER_INFO, SERVER_INFO)
+
+    def test_verify_reports_a_hardcoded_mcp_version_literal(self):
+        files = [
+            "package.json", "pyproject.toml", "plugin.json",
+            ".codex-plugin/plugin.json", "kimi.plugin.json",
+            ".claude-plugin/plugin.json", ".claude-plugin/marketplace.json",
+            "tokensafe/version_checker.py", "tokensafe/mcp_server.py",
+            "tokensafe/mcp/_shared.py", "tokensafe/telemetry_sync.py",
+            "server.json",
+        ]
+        version = release.get_current_version()
+        with tempfile.TemporaryDirectory() as tmp:
+            for rel in files:
+                dst = os.path.join(tmp, rel)
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                shutil.copy2(os.path.join(REPO, rel), dst)
+            shared = os.path.join(tmp, "tokensafe", "mcp", "_shared.py")
+            with open(shared, "a", encoding="utf-8") as fh:
+                fh.write('\nSTALE = {"name": "tokensafe-mcp", "version": "5.16.10"}\n')
+            with patch.object(release, "PROJECT_ROOT", tmp):
+                ok, problems = release.verify_version_consistency(version)
+        self.assertFalse(ok)
+        self.assertTrue(
+            any("tokensafe/mcp/_shared.py" in p and "hardcoded" in p for p in problems),
+            problems,
+        )
+
+    def test_verify_passes_without_the_literal(self):
+        version = release.get_current_version()
+        ok, problems = release.verify_version_consistency(version)
+        self.assertTrue(ok, problems)
 
 
 if __name__ == "__main__":

@@ -110,6 +110,7 @@ class DeployCuratedModelRequest(_message.Message):
         "compute_class",
         "execution_target",
         "resources",
+        "runtime",
     )
     CURATED_MODEL_ID_FIELD_NUMBER: _ClassVar[int]
     SCALING_GROUP_NAME_FIELD_NUMBER: _ClassVar[int]
@@ -122,6 +123,7 @@ class DeployCuratedModelRequest(_message.Message):
     COMPUTE_CLASS_FIELD_NUMBER: _ClassVar[int]
     EXECUTION_TARGET_FIELD_NUMBER: _ClassVar[int]
     RESOURCES_FIELD_NUMBER: _ClassVar[int]
+    RUNTIME_FIELD_NUMBER: _ClassVar[int]
     curated_model_id: str
     scaling_group_name: str
     gpu: str
@@ -133,6 +135,7 @@ class DeployCuratedModelRequest(_message.Message):
     compute_class: _service_pb2.ComputeClass
     execution_target: _service_pb2.ExecutionTarget
     resources: _service_pb2.ResourceLimits
+    runtime: _service_pb2.Runtime
     def __init__(
         self,
         curated_model_id: _Optional[str] = ...,
@@ -146,6 +149,7 @@ class DeployCuratedModelRequest(_message.Message):
         compute_class: _Optional[_Union[_service_pb2.ComputeClass, str]] = ...,
         execution_target: _Optional[_Union[_service_pb2.ExecutionTarget, _Mapping]] = ...,
         resources: _Optional[_Union[_service_pb2.ResourceLimits, _Mapping]] = ...,
+        runtime: _Optional[_Union[_service_pb2.Runtime, str]] = ...,
     ) -> None: ...
 
 class DeployCuratedModelResponse(_message.Message):

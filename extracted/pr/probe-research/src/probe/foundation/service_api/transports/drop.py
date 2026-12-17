@@ -41,7 +41,8 @@ from .. import paths, procid
 from ..service_api import AnswerTimeout, ServiceError
 from ..wire import MAX_LINE_BYTES, Method, build_hello, request
 from .folder_watch import FolderWatch
-from .transport import INTERACTIVE_NEEDS_TERMINAL, Channel, FdsUnsupportedError, Transport
+from .transport import (INTERACTIVE_NEEDS_TERMINAL, Channel, DeadlinePassed, FdsUnsupportedError, Transport,
+                        get_answer_deadline, set_answer_deadline)
 
 DROP_V = 1
 REQUEST_SUFFIX = ".req.json"
@@ -146,7 +147,8 @@ class DropChannel(Channel):
             write_all(fd, memoryview(make_request_body(messages, token)))
             os.rename(temp, asked)
             return read_answer_body(_wait_for(answer, asked, deadline, watch, take_by,
-                                              _make_progress_check(self.progress_path)), ident)
+                                              _make_progress_check(self.progress_path),
+                                              until=get_answer_deadline()), ident)
         finally:
             os.close(fd)  # held until now: the service names the writer by this open file
             with contextlib.suppress(OSError):
@@ -164,6 +166,29 @@ class DropTransport(Transport):
         for each in (folder, paths.get_drop_requests_dir(), paths.get_drop_answers_dir()):
             paths.require_private(each)
         return DropChannel(str(folder), timeout, client, client_version, hello)
+
+    def ask_hello(self, hello: dict, *, client: str, client_version: str) -> object:
+        """The service's answer to `hello` alone. With no caller's deadline it has the whole take window, as any
+        request's (a service the OS starts for it may take over 10 s); under one (`set_answer_deadline`) it is a side
+        ask, and takes at most DROP_TIMEOUT_S and half the time left, so the caller's own request keeps its time.
+        None when nothing answered it in that whole window: none took it, or one took it and hung (a frozen home).
+        Raises when that is unknown: `NotTaken` with `is_cut`, or `DeadlinePassed` (the deadline ended it sooner)."""
+        until = get_answer_deadline()
+        if until is not None:
+            now = time.monotonic()
+            until = now + min(DROP_TIMEOUT_S, max(0.0, until - now) / 2)
+        try:
+            with set_answer_deadline(until):
+                return self.connect(TAKE_TIMEOUT_S + DROP_TIMEOUT_S, client=client, client_version=client_version,
+                                    hello=hello).call(Method.HELLO)
+        except NotTaken as exc:
+            if exc.is_cut:
+                raise
+            return None
+        except DeadlinePassed:
+            raise
+        except AnswerTimeout:
+            return None
 
 
 # -- body files (N1-3) ------------------------------------------------------------------
@@ -287,14 +312,37 @@ def _make_progress_check(path: str | None):
     return is_progressing
 
 
+class NotTaken(ConnectionRefusedError):
+    """No service took the request: it was withdrawn after `untaken_s` seconds in the folder; `is_cut`: by the caller's
+    deadline (`set_answer_deadline`), before its own take window ran out."""
+
+    def __init__(self, untaken_s: float, *, is_cut: bool = False) -> None:
+        super().__init__(f"no Probe service took the request in {untaken_s:.1f}s")
+        self.untaken_s = untaken_s
+        self.is_cut = is_cut
+
+    @property
+    def is_silent(self) -> bool:
+        """Did the service have time to start and take it (`DROP_TIMEOUT_S`), whoever's deadline withdrew it? A
+        wait a caller's short deadline cut is that caller's clock, never a silent service."""
+        return self.untaken_s >= DROP_TIMEOUT_S
+
+
 def _wait_for(answer: str, asked: str, deadline: float, watch: FolderWatch | None,
-              take_by: float | None = None, is_progressing=None) -> bytes:
-    """The answer's bytes once it is there; ConnectionRefusedError when the request was not taken
-    by `take_by` (or the deadline; it is withdrawn), AnswerTimeout when it was and no answer came by
+              take_by: float | None = None, is_progressing=None, *, until: float | None = None) -> bytes:
+    """The answer's bytes once it is there; `NotTaken` when the request was not taken
+    by `take_by` (or the deadline; it is withdrawn), AnswerTimeout when it was and no answer came by (`DeadlinePassed`
+    when `until` cut that wait short)
     the deadline, unless `is_progressing()` (its answer's body file grew since the last look: the wait
-    starts again). The service removes a request once it reads it: taken is `asked` gone."""
-    span = deadline - time.monotonic()
+    starts again). Never past `until`, the caller's own deadline: a request still not taken then is withdrawn.
+    The service removes a request once it reads it: taken is `asked` gone."""
+    asked_at = time.monotonic()
+    span = deadline - asked_at
+    own_deadline = deadline  # the answer's own wait, which progress renews; `until` may cut it sooner
     take_by = deadline if take_by is None else min(take_by, deadline)
+    is_cut = until is not None and until < take_by  # the caller's deadline withdraws it before its own window
+    deadline = deadline if until is None else min(deadline, until)
+    take_by = min(take_by, deadline)
     while True:
         raw = _take(answer)
         if raw is not None:
@@ -306,11 +354,16 @@ def _wait_for(answer: str, asked: str, deadline: float, watch: FolderWatch | Non
             except FileNotFoundError:
                 take_by = None  # taken: its answer may take until the deadline
             else:
-                raise ConnectionRefusedError("no Probe service took the request in time")
+                raise NotTaken(now - asked_at, is_cut=is_cut)
         left = deadline - now
-        if left <= 0 and take_by is None and is_progressing is not None and is_progressing():
-            deadline, left = now + span, span
+        if (left <= 0 and take_by is None and is_progressing is not None and (until is None or now < until)
+                and is_progressing()):
+            own_deadline = now + span
+            deadline = own_deadline if until is None else min(own_deadline, until)
+            left = deadline - now
         if left <= 0:
+            if until is not None and until < own_deadline:
+                raise DeadlinePassed("the caller's deadline passed before the Probe service answered")
             raise AnswerTimeout("the Probe service took the request and did not answer in time")
         wait = left if take_by is None else max(0.0, min(left, take_by - now))
         if watch is not None:

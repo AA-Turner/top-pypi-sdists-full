@@ -1,13 +1,13 @@
 Metadata-Version: 2.4
 Name: mujoco-studio
-Version: 4.1.0
+Version: 4.2.0
 Summary: MuJoCo Studio and Filament Rendering Bindings
 Author-email: Google DeepMind <mujoco@deepmind.com>
 License-Expression: Apache-2.0
 Project-URL: Homepage, https://github.com/google-deepmind/mujoco
-Project-URL: Documentation, https://mujoco.readthedocs.io/en/4.1.0
+Project-URL: Documentation, https://mujoco.readthedocs.io/en/4.2.0
 Project-URL: Repository, https://github.com/google-deepmind/mujoco
-Project-URL: Changelog, https://mujoco.readthedocs.io/en/4.1.0/changelog.html
+Project-URL: Changelog, https://mujoco.readthedocs.io/en/4.2.0/changelog.html
 Classifier: Development Status :: 5 - Production/Stable
 Classifier: Intended Audience :: Developers
 Classifier: Intended Audience :: Science/Research
@@ -23,8 +23,8 @@ Requires-Python: >=3.11
 Description-Content-Type: text/markdown
 License-File: LICENSE
 License-File: LICENSES_THIRD_PARTY.md
-Requires-Dist: mujoco-core==4.1.0
-Requires-Dist: mujoco-studio-wasm==4.1.0
+Requires-Dist: mujoco-core==4.2.0
+Requires-Dist: mujoco-studio-wasm==4.2.0
 Requires-Dist: numpy
 Requires-Dist: websockets>=13
 Dynamic: description

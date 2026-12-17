@@ -12,6 +12,7 @@
 """Base class for integration setup commands (Slack, Teams, etc.)."""
 
 import argparse
+import getpass
 import os
 import re
 from abc import ABC, abstractmethod
@@ -26,7 +27,7 @@ from ..service_docker_setup import ServiceDockerSetupCommand
 from ...config.config_validation import ConfigValidator, ValidationError
 from ...docker import (
     SetupResult, DockerSetupPrinter, DockerSetupConstants,
-    ServiceConfig, DockerComposeBuilder, DockerSetupBase, ApprovalsConfig,
+    ServiceConfig, DockerComposeBuilder, DockerSetupBase, ApprovalsConfig, write_compose_file,
 )
 from .approvals_setup import ApprovalsChannelProfile, collect_approvals_config, is_valid_keeper_uid
 from .approvals_sync import merge_approvals_custom_fields, run_approvals_sync_down
@@ -492,8 +493,7 @@ class IntegrationSetupCommand(Command, DockerSetupBase, ABC):
                 ports=self.get_integration_service_ports(config)
             ).build()
 
-            with open(compose_file, 'w') as f:
-                f.write(yaml_content)
+            write_compose_file(compose_file, yaml_content)
 
             DockerSetupPrinter.print_success(
                 "docker-compose.yml regenerated successfully" if compose_exists else "docker-compose.yml created successfully"
@@ -585,9 +585,12 @@ class IntegrationSetupCommand(Command, DockerSetupBase, ABC):
             profile=profile,
         )
 
-    def _prompt_with_validation(self, prompt: str, validator, error_msg: str) -> str:
+    def _prompt_with_validation(
+        self, prompt: str, validator, error_msg: str, hide_input: bool = False
+    ) -> str:
+        prompt_func = getpass.getpass if hide_input else input
         while True:
-            value = input(f"{bcolors.OKBLUE}{prompt}{bcolors.ENDC} ").strip()
+            value = prompt_func(f"{bcolors.OKBLUE}{prompt}{bcolors.ENDC} ").strip()
             if validator(value):
                 return value
             print(f"{bcolors.FAIL}Error: {error_msg}{bcolors.ENDC}")

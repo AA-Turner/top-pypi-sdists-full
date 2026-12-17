@@ -16,9 +16,9 @@
 # under the License.
 
 message(STATUS "Building using CMake version: ${CMAKE_VERSION}")
-cmake_minimum_required(VERSION 3.14)
+cmake_minimum_required(VERSION 3.18)
 
-set(NANOARROW_VERSION "0.9.0")
+set(NANOARROW_VERSION "0.10.0")
 string(REGEX MATCH "^[0-9]+\\.[0-9]+\\.[0-9]+" NANOARROW_BASE_VERSION
              "${NANOARROW_VERSION}")
 project(nanoarrow VERSION "${NANOARROW_BASE_VERSION}")
@@ -37,7 +37,7 @@ option(NANOARROW_IPC "Build IPC extension" OFF)
 option(NANOARROW_FLATCC_ROOT_DIR "Root directory for flatcc include and lib directories"
        OFF)
 option(NANOARROW_FLATCC_INCLUDE_DIR "Include directory for flatcc includes" OFF)
-option(NANOARROW_FLATCC_LIB_DIR "Library directory that contains libflatccrt.a" OFF)
+option(NANOARROW_FLATCC_LIB_DIR "Library directory that contains the flatcc runtime" OFF)
 option(NANOARROW_IPC_WITH_ZSTD "Build nanoarrow with ZSTD compression support built in"
        OFF)
 option(NANOARROW_IPC_WITH_LZ4 "Build nanoarrow with LZ4 compression support built in" OFF)
@@ -95,8 +95,8 @@ if(NANOARROW_CODE_COVERAGE)
 endif()
 
 # Avoids a warning about timestamps on downloaded files (prefer new policy
-# if available))
-if(${CMAKE_VERSION} VERSION_GREATER_EQUAL "3.23")
+# if available).
+if(POLICY CMP0135)
   cmake_policy(SET CMP0135 NEW)
 endif()
 
@@ -216,28 +216,51 @@ if(NANOARROW_IPC)
             RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
             LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
             ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
+    add_library(nanoarrow::flatccrt ALIAS flatccrt)
 
   elseif(NOT NANOARROW_FLATCC_ROOT_DIR)
-    add_library(flatccrt STATIC IMPORTED)
-    set_target_properties(flatccrt
-                          PROPERTIES IMPORTED_LOCATION
-                                     "${NANOARROW_FLATCC_LIB_DIR}/${CMAKE_STATIC_LIBRARY_PREFIX}flatccrt${CMAKE_STATIC_LIBRARY_SUFFIX}"
+    # Prefer a static flatccrt but fall back to a shared one
+    find_library(NANOARROW_FLATCC_LIBRARY
+                 NAMES "${CMAKE_STATIC_LIBRARY_PREFIX}flatccrt${CMAKE_STATIC_LIBRARY_SUFFIX}"
+                       flatccrt
+                 PATHS "${NANOARROW_FLATCC_LIB_DIR}"
+                 NO_DEFAULT_PATH REQUIRED)
+    add_library(nanoarrow::flatccrt UNKNOWN IMPORTED)
+    set_target_properties(nanoarrow::flatccrt
+                          PROPERTIES IMPORTED_LOCATION "${NANOARROW_FLATCC_LIBRARY}"
                                      INTERFACE_INCLUDE_DIRECTORIES
                                      "${NANOARROW_FLATCC_INCLUDE_DIR}")
 
   elseif(NOT NANOARROW_FLATCC_INCLUDE_DIR)
     set(NANOARROW_FLATCC_INCLUDE_DIR "${NANOARROW_FLATCC_ROOT_DIR}/include")
-    add_library(flatccrt STATIC IMPORTED)
-    set_target_properties(flatccrt
-                          PROPERTIES IMPORTED_LOCATION
-                                     "${NANOARROW_FLATCC_ROOT_DIR}/lib/${CMAKE_STATIC_LIBRARY_PREFIX}flatccrt${CMAKE_STATIC_LIBRARY_SUFFIX}"
-                                     IMPORTED_LOCATION_DEBUG
-                                     "${NANOARROW_FLATCC_ROOT_DIR}/debug/lib/${CMAKE_STATIC_LIBRARY_PREFIX}flatccrt_d${CMAKE_STATIC_LIBRARY_SUFFIX}"
+    # Prefer a static flatccrt but fall back to a shared one
+    find_library(NANOARROW_FLATCC_LIBRARY
+                 NAMES "${CMAKE_STATIC_LIBRARY_PREFIX}flatccrt${CMAKE_STATIC_LIBRARY_SUFFIX}"
+                       flatccrt
+                 PATHS "${NANOARROW_FLATCC_ROOT_DIR}/lib"
+                 NO_DEFAULT_PATH REQUIRED)
+    find_library(NANOARROW_FLATCC_LIBRARY_DEBUG
+                 NAMES "${CMAKE_STATIC_LIBRARY_PREFIX}flatccrt_d${CMAKE_STATIC_LIBRARY_SUFFIX}"
+                       flatccrt_d
+                       "${CMAKE_STATIC_LIBRARY_PREFIX}flatccrt${CMAKE_STATIC_LIBRARY_SUFFIX}"
+                       flatccrt
+                 PATHS "${NANOARROW_FLATCC_ROOT_DIR}/debug/lib"
+                 NO_DEFAULT_PATH)
+    add_library(nanoarrow::flatccrt UNKNOWN IMPORTED)
+    set_target_properties(nanoarrow::flatccrt
+                          PROPERTIES IMPORTED_LOCATION "${NANOARROW_FLATCC_LIBRARY}"
                                      IMPORTED_LOCATION_RELEASE
-                                     "${NANOARROW_FLATCC_ROOT_DIR}/lib/${CMAKE_STATIC_LIBRARY_PREFIX}flatccrt${CMAKE_STATIC_LIBRARY_SUFFIX}"
+                                     "${NANOARROW_FLATCC_LIBRARY}"
                                      INTERFACE_INCLUDE_DIRECTORIES
                                      "${NANOARROW_FLATCC_INCLUDE_DIR}")
+    if(NANOARROW_FLATCC_LIBRARY_DEBUG)
+      set_target_properties(nanoarrow::flatccrt
+                            PROPERTIES IMPORTED_LOCATION_DEBUG
+                                       "${NANOARROW_FLATCC_LIBRARY_DEBUG}")
+    endif()
   endif()
+
+  get_target_property(NANOARROW_FLATCC_EXTERNAL nanoarrow::flatccrt IMPORTED)
 
   if(NANOARROW_IPC_WITH_ZSTD)
     find_package(zstd REQUIRED)
@@ -247,8 +270,21 @@ if(NANOARROW_IPC)
     # This could be configurable if shared zstd is a must
     if(TARGET zstd::libzstd_static)
       set(NANOARROW_IPC_EXTRA_LIBS zstd::libzstd_static)
-    else()
+    elseif(TARGET zstd::libzstd)
       set(NANOARROW_IPC_EXTRA_LIBS zstd::libzstd)
+    else()
+      set(NANOARROW_IPC_EXTRA_LIBS zstd::libzstd_shared)
+    endif()
+
+    # A static libzstd from a system package manager is usually not built with -fPIC
+    # and can't be linked into a shared object, so the shared nanoarrow_ipc library
+    # links the shared libzstd instead
+    if(TARGET zstd::libzstd_shared)
+      set(NANOARROW_IPC_EXTRA_LIBS_SHARED zstd::libzstd_shared)
+    elseif(TARGET zstd::libzstd)
+      set(NANOARROW_IPC_EXTRA_LIBS_SHARED zstd::libzstd)
+    else()
+      set(NANOARROW_IPC_EXTRA_LIBS_SHARED zstd::libzstd_static)
     endif()
   endif()
 
@@ -276,6 +312,7 @@ if(NANOARROW_IPC)
 
     set(NANOARROW_IPC_EXTRA_FLAGS ${NANOARROW_IPC_EXTRA_FLAGS} "-DNANOARROW_IPC_WITH_LZ4")
     set(NANOARROW_IPC_EXTRA_LIBS ${NANOARROW_IPC_EXTRA_LIBS} lz4::lz4)
+    set(NANOARROW_IPC_EXTRA_LIBS_SHARED ${NANOARROW_IPC_EXTRA_LIBS_SHARED} lz4::lz4)
   endif()
 
   if(NOT NANOARROW_BUNDLE)
@@ -289,12 +326,12 @@ if(NANOARROW_IPC)
 
   add_library(nanoarrow_ipc_static STATIC ${NANOARROW_IPC_BUILD_SOURCES})
   target_link_libraries(nanoarrow_ipc_static
-                        PRIVATE flatccrt ${NANOARROW_IPC_EXTRA_LIBS}
+                        PRIVATE nanoarrow::flatccrt ${NANOARROW_IPC_EXTRA_LIBS}
                         PUBLIC nanoarrow_static nanoarrow_coverage_config)
 
   add_library(nanoarrow_ipc_shared SHARED ${NANOARROW_IPC_BUILD_SOURCES})
   target_link_libraries(nanoarrow_ipc_shared
-                        PRIVATE flatccrt ${NANOARROW_IPC_EXTRA_LIBS}
+                        PRIVATE nanoarrow::flatccrt ${NANOARROW_IPC_EXTRA_LIBS_SHARED}
                         PUBLIC nanoarrow_shared nanoarrow_coverage_config)
 
   install(FILES src/nanoarrow/nanoarrow_ipc.h src/nanoarrow/nanoarrow_ipc.hpp
@@ -329,7 +366,7 @@ if(NANOARROW_IPC AND (NANOARROW_BUILD_INTEGRATION_TESTS OR NANOARROW_BUILD_TESTS
   target_link_libraries(nanoarrow_ipc_integration
                         PRIVATE nanoarrow_testing_static
                                 nanoarrow_ipc_static
-                                flatccrt
+                                nanoarrow::flatccrt
                                 nanoarrow_coverage_config
                                 ${NANOARROW_IPC_EXTRA_LIBS})
 endif()
@@ -746,7 +783,7 @@ if(NANOARROW_BUILD_TESTS)
                             nanoarrow_coverage_config)
 
       if(NOT (name MATCHES "_hpp_"))
-        target_link_libraries(nanoarrow_ipc_${name}_test flatccrt)
+        target_link_libraries(nanoarrow_ipc_${name}_test nanoarrow::flatccrt)
       endif()
 
       if(Arrow_FOUND)

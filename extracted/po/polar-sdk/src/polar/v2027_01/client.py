@@ -1,6 +1,7 @@
 import typing
 
 from polar.actor import ActorBase, validate_actor
+from polar.auth import WorkloadIdentity
 from polar.base import (
     OutpostOptions,
     PolarAsyncBase,
@@ -8,7 +9,9 @@ from polar.base import (
     RequestTimeout,
     _DefaultEventQueue,
     resolve_base_url,
+    resolve_organization,
 )
+from polar.benefit import GrantedBenefit
 from polar.metering.meter import CustomerMeter
 from polar.metering.queue import EventQueue, OnAck, OnRejected
 from polar.v2027_01.services.benefit_grants import BenefitGrantsAsync, BenefitGrantsSync
@@ -50,6 +53,7 @@ from polar.v2027_01.services.products import ProductsAsync, ProductsSync
 from polar.v2027_01.services.refunds import RefundsAsync, RefundsSync
 from polar.v2027_01.services.subscriptions import SubscriptionsAsync, SubscriptionsSync
 from polar.v2027_01.services.webhooks import WebhooksAsync, WebhooksSync
+from polar.v2027_01.webhooks import WebhookPayload, validate_event
 
 Environment = typing.Literal["production", "sandbox"]
 SERVERS: typing.Final[dict[Environment, str]] = {
@@ -61,17 +65,45 @@ SERVERS: typing.Final[dict[Environment, str]] = {
 class Polar(PolarSyncBase):
     version: str = "2027-01"
 
+    @typing.overload
     def __init__(
         self,
-        access_token: str,
+        access_token: str | WorkloadIdentity[str],
         *,
         environment: Environment = "production",
         base_url: str | None = None,
         timeout: RequestTimeout | None = 5.0,
         organization_id: str | None = None,
+        organization_external_id: None = None,
+    ) -> None: ...
+    @typing.overload
+    def __init__(
+        self,
+        access_token: str | WorkloadIdentity[str],
+        *,
+        environment: Environment = "production",
+        base_url: str | None = None,
+        timeout: RequestTimeout | None = 5.0,
+        organization_id: None = None,
+        organization_external_id: str | None = None,
+    ) -> None: ...
+    def __init__(
+        self,
+        access_token: str | WorkloadIdentity[str],
+        *,
+        environment: Environment = "production",
+        base_url: str | None = None,
+        timeout: RequestTimeout | None = 5.0,
+        organization_id: str | None = None,
+        organization_external_id: str | None = None,
     ) -> None:
         resolved_base_url = resolve_base_url(SERVERS, environment, base_url)
-        super().__init__(resolved_base_url, access_token, timeout, organization_id)
+        super().__init__(
+            resolved_base_url,
+            access_token,
+            timeout,
+            resolve_organization(organization_id, organization_external_id),
+        )
         self.events = EventsSync(self._client)
         self.customer_portal = CustomerPortalSync(self._client)
         self.customers = CustomersSync(self._client)
@@ -110,18 +142,68 @@ class Actor(ActorBase):
     async def meter(self, **selectors: str) -> CustomerMeter | None:
         return await self._meter(**selectors)
 
+    @typing.overload
+    async def benefit(self, *, benefit_id: str) -> GrantedBenefit | None: ...
+
+    @typing.overload
+    async def benefit(self, *, external_benefit_id: str) -> GrantedBenefit | None: ...
+
+    async def benefit(
+        self, *, benefit_id: str | None = None, external_benefit_id: str | None = None
+    ) -> GrantedBenefit | None:
+        """The benefit this customer holds, with its metadata, or None. With a member, a
+        grant to that member or to the customer counts."""
+        return await self._benefit(
+            benefit_id=benefit_id, external_benefit_id=external_benefit_id
+        )
+
 
 class PolarAsync(PolarAsyncBase):
     version: str = "2027-01"
 
+    @typing.overload
     def __init__(
         self,
-        access_token: str,
+        access_token: str | WorkloadIdentity[str | typing.Awaitable[str]],
         *,
         environment: Environment = "production",
         base_url: str | None = None,
         timeout: RequestTimeout | None = 5.0,
         organization_id: str | None = None,
+        organization_external_id: None = None,
+        event_queue: EventQueue
+        | None
+        | typing.Literal[_DefaultEventQueue.MEMORY] = _DefaultEventQueue.MEMORY,
+        on_event_ack: OnAck | None = None,
+        on_event_rejected: OnRejected | None = None,
+        outpost: OutpostOptions | None = None,
+    ) -> None: ...
+    @typing.overload
+    def __init__(
+        self,
+        access_token: str | WorkloadIdentity[str | typing.Awaitable[str]],
+        *,
+        environment: Environment = "production",
+        base_url: str | None = None,
+        timeout: RequestTimeout | None = 5.0,
+        organization_id: None = None,
+        organization_external_id: str | None = None,
+        event_queue: EventQueue
+        | None
+        | typing.Literal[_DefaultEventQueue.MEMORY] = _DefaultEventQueue.MEMORY,
+        on_event_ack: OnAck | None = None,
+        on_event_rejected: OnRejected | None = None,
+        outpost: OutpostOptions | None = None,
+    ) -> None: ...
+    def __init__(
+        self,
+        access_token: str | WorkloadIdentity[str | typing.Awaitable[str]],
+        *,
+        environment: Environment = "production",
+        base_url: str | None = None,
+        timeout: RequestTimeout | None = 5.0,
+        organization_id: str | None = None,
+        organization_external_id: str | None = None,
         event_queue: EventQueue
         | None
         | typing.Literal[_DefaultEventQueue.MEMORY] = _DefaultEventQueue.MEMORY,
@@ -134,7 +216,7 @@ class PolarAsync(PolarAsyncBase):
             resolved_base_url,
             access_token,
             timeout,
-            organization_id,
+            resolve_organization(organization_id, organization_external_id),
             event_queue=event_queue,
             on_event_ack=on_event_ack,
             on_event_rejected=on_event_rejected,
@@ -227,6 +309,55 @@ class PolarAsync(PolarAsyncBase):
     async def meter(self, **selectors: str) -> CustomerMeter | None:
         """Read a customer meter from Outpost or the Polar API."""
         return await self._meter(**selectors)
+
+    @typing.overload
+    async def benefit(
+        self, *, customer_id: str, member_id: str | None = None, benefit_id: str
+    ) -> GrantedBenefit | None: ...
+
+    @typing.overload
+    async def benefit(
+        self,
+        *,
+        customer_id: str,
+        member_id: str | None = None,
+        external_benefit_id: str,
+    ) -> GrantedBenefit | None: ...
+
+    @typing.overload
+    async def benefit(
+        self,
+        *,
+        external_customer_id: str,
+        external_member_id: str | None = None,
+        benefit_id: str,
+    ) -> GrantedBenefit | None: ...
+
+    @typing.overload
+    async def benefit(
+        self,
+        *,
+        external_customer_id: str,
+        external_member_id: str | None = None,
+        external_benefit_id: str,
+    ) -> GrantedBenefit | None: ...
+
+    async def benefit(self, **selectors: str | None) -> GrantedBenefit | None:
+        """The benefit a customer holds, with its metadata, or None, from Outpost or the
+        Polar API. With a member, a grant to that member or to the customer counts."""
+        return await self._benefit(**selectors)
+
+    async def validate_event(
+        self, body: str | bytes, headers: dict[str, str], secret: str
+    ) -> WebhookPayload:
+        """Verify a raw Polar webhook request and load its typed payload, like
+        `validate_event`. With Outpost, a `customer.state_changed` also updates the
+        customer's benefits before the next pull; while Redis is out of reach, the pull
+        catches up. Raises ValueError for a `customer.state_changed` from an API version
+        before 2027-01."""
+        event = validate_event(body, headers, secret)
+        await self._apply(event)
+        return event
 
 
 __all__ = ["Actor", "Environment", "Polar", "PolarAsync"]

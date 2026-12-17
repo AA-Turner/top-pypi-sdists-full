@@ -365,8 +365,8 @@ class BaseAdapterExtension(abc.ABC):
 
         Args:
             tables: A list of table names
-            table_overrides: A mapping of table names -> custom last_modified_epoch() functions
-                Every table name present in :table_overrides is also present in :tables.
+            table_overrides: A mapping of normalized fqns -> custom last_modified_epoch() functions
+                Only overrides of tables present in :tables are called.
                 Implementations should check for overrides and call them instead of the default behaviour.
 
         Returns:
@@ -379,7 +379,11 @@ class BaseAdapterExtension(abc.ABC):
         table_overrides = table_overrides or {}
 
         table_map = {self._sql(fqn): fqn for fqn in [self._to_fqn(t) for t in tables]}
-        override_map = {self._to_fqn(fqn): override for fqn, override in table_overrides.items()}
+        override_map = {
+            table_map[fqn]: override
+            for fqn, override in table_overrides.items()
+            if fqn in table_map
+        }
 
         # we dont need to incur a db hit for system metadata tables since they arent tables that we can track modifications to
         system_metadata_table_fqns = {
@@ -599,7 +603,8 @@ class BaseAdapterExtension(abc.ABC):
 
         Args:
             table_fqns: Fully qualified, quoted table name strings to prefetch.
-            table_overrides: Map of fqn -> custom last_modified function. All fqns in this are present in :table_fqns
+            table_overrides: Map of normalized fqn -> custom last_modified function. May contain fqns that are
+                not in :table_fqns; implementations must not fetch those
 
         Returns:
             A Future that completes when the prefetch is done.

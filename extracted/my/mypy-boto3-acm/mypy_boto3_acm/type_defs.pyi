@@ -76,6 +76,7 @@ from .literals import (
     KeyAlgorithmType,
     KeyUsageNameType,
     LifecycleManagementStatusType,
+    PrevalidationTypeType,
     PrivateCaCertificateAuthorityRelationshipType,
     PrivateCaCertificateAuthorityStatusType,
     PrivateCaCertificateAuthorityTypeType,
@@ -1408,7 +1409,7 @@ class AcmeDomainValidationSummaryTypeDef(TypedDict):
     AcmeDomainValidationArn: NotRequired[str]
     AcmeEndpointArn: NotRequired[str]
     DomainName: NotRequired[str]
-    PrevalidationType: NotRequired[Literal["DNS_PREVALIDATION"]]
+    PrevalidationType: NotRequired[PrevalidationTypeType]
     PrevalidationDetails: NotRequired[PrevalidationDetailsTypeDef]
     Status: NotRequired[AcmeDomainValidationStatusType]
     FailureDetails: NotRequired[FailureDetailsTypeDef]
@@ -1419,7 +1420,7 @@ class AcmeDomainValidationTypeDef(TypedDict):
     AcmeDomainValidationArn: NotRequired[str]
     AcmeEndpointArn: NotRequired[str]
     DomainName: NotRequired[str]
-    PrevalidationType: NotRequired[Literal["DNS_PREVALIDATION"]]
+    PrevalidationType: NotRequired[PrevalidationTypeType]
     PrevalidationDetails: NotRequired[PrevalidationDetailsTypeDef]
     Status: NotRequired[AcmeDomainValidationStatusType]
     FailureDetails: NotRequired[FailureDetailsTypeDef]

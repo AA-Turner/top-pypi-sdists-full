@@ -1,4 +1,5 @@
 from chalk._gen.chalk.argo.v1 import workflow_pb2 as _workflow_pb2
+from chalk._gen.chalk.auth.v1 import audit_pb2 as _audit_pb2
 from chalk._gen.chalk.auth.v1 import permissions_pb2 as _permissions_pb2
 from chalk._gen.chalk.common.v1 import log_pb2 as _log_pb2
 from chalk._gen.chalk.container.v1 import service_pb2 as _service_pb2
@@ -496,22 +497,58 @@ class GetCustomImageRequest(_message.Message):
     build_id: str
     def __init__(self, build_id: _Optional[str] = ...) -> None: ...
 
+class BuildFailure(_message.Message):
+    __slots__ = ("category", "message", "build_id", "step_index", "step_kind", "exit_code")
+    class Category(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+        __slots__ = ()
+        CATEGORY_UNSPECIFIED: _ClassVar[BuildFailure.Category]
+        CATEGORY_CUSTOMER_STEP: _ClassVar[BuildFailure.Category]
+        CATEGORY_INTERNAL: _ClassVar[BuildFailure.Category]
+
+    CATEGORY_UNSPECIFIED: BuildFailure.Category
+    CATEGORY_CUSTOMER_STEP: BuildFailure.Category
+    CATEGORY_INTERNAL: BuildFailure.Category
+    CATEGORY_FIELD_NUMBER: _ClassVar[int]
+    MESSAGE_FIELD_NUMBER: _ClassVar[int]
+    BUILD_ID_FIELD_NUMBER: _ClassVar[int]
+    STEP_INDEX_FIELD_NUMBER: _ClassVar[int]
+    STEP_KIND_FIELD_NUMBER: _ClassVar[int]
+    EXIT_CODE_FIELD_NUMBER: _ClassVar[int]
+    category: BuildFailure.Category
+    message: str
+    build_id: str
+    step_index: int
+    step_kind: str
+    exit_code: int
+    def __init__(
+        self,
+        category: _Optional[_Union[BuildFailure.Category, str]] = ...,
+        message: _Optional[str] = ...,
+        build_id: _Optional[str] = ...,
+        step_index: _Optional[int] = ...,
+        step_kind: _Optional[str] = ...,
+        exit_code: _Optional[int] = ...,
+    ) -> None: ...
+
 class GetCustomImageResponse(_message.Message):
-    __slots__ = ("build_id", "status", "image", "error")
+    __slots__ = ("build_id", "status", "image", "error", "failure")
     BUILD_ID_FIELD_NUMBER: _ClassVar[int]
     STATUS_FIELD_NUMBER: _ClassVar[int]
     IMAGE_FIELD_NUMBER: _ClassVar[int]
     ERROR_FIELD_NUMBER: _ClassVar[int]
+    FAILURE_FIELD_NUMBER: _ClassVar[int]
     build_id: str
     status: str
     image: str
     error: str
+    failure: BuildFailure
     def __init__(
         self,
         build_id: _Optional[str] = ...,
         status: _Optional[str] = ...,
         image: _Optional[str] = ...,
         error: _Optional[str] = ...,
+        failure: _Optional[_Union[BuildFailure, _Mapping]] = ...,
     ) -> None: ...
 
 class GetOrBuildCustomImageRequest(_message.Message):
@@ -557,37 +594,42 @@ class StreamCustomImageBuildUpdatesRequest(_message.Message):
     def __init__(self, build_id: _Optional[str] = ...) -> None: ...
 
 class StreamCustomImageBuildUpdatesResponse(_message.Message):
-    __slots__ = ("status", "image", "error", "message")
+    __slots__ = ("status", "image", "error", "message", "failure")
     STATUS_FIELD_NUMBER: _ClassVar[int]
     IMAGE_FIELD_NUMBER: _ClassVar[int]
     ERROR_FIELD_NUMBER: _ClassVar[int]
     MESSAGE_FIELD_NUMBER: _ClassVar[int]
+    FAILURE_FIELD_NUMBER: _ClassVar[int]
     status: str
     image: str
     error: str
     message: str
+    failure: BuildFailure
     def __init__(
         self,
         status: _Optional[str] = ...,
         image: _Optional[str] = ...,
         error: _Optional[str] = ...,
         message: _Optional[str] = ...,
+        failure: _Optional[_Union[BuildFailure, _Mapping]] = ...,
     ) -> None: ...
 
 class CustomImageBuildSummary(_message.Message):
-    __slots__ = ("content_hash", "image_ref", "created_at", "build_id", "status", "base_image")
+    __slots__ = ("content_hash", "image_ref", "created_at", "build_id", "status", "base_image", "names")
     CONTENT_HASH_FIELD_NUMBER: _ClassVar[int]
     IMAGE_REF_FIELD_NUMBER: _ClassVar[int]
     CREATED_AT_FIELD_NUMBER: _ClassVar[int]
     BUILD_ID_FIELD_NUMBER: _ClassVar[int]
     STATUS_FIELD_NUMBER: _ClassVar[int]
     BASE_IMAGE_FIELD_NUMBER: _ClassVar[int]
+    NAMES_FIELD_NUMBER: _ClassVar[int]
     content_hash: str
     image_ref: str
     created_at: _timestamp_pb2.Timestamp
     build_id: str
     status: str
     base_image: str
+    names: _containers.RepeatedScalarFieldContainer[str]
     def __init__(
         self,
         content_hash: _Optional[str] = ...,
@@ -596,7 +638,59 @@ class CustomImageBuildSummary(_message.Message):
         build_id: _Optional[str] = ...,
         status: _Optional[str] = ...,
         base_image: _Optional[str] = ...,
+        names: _Optional[_Iterable[str]] = ...,
     ) -> None: ...
+
+class PublishImageTagsRequest(_message.Message):
+    __slots__ = ("content_hash", "image_ref", "names")
+    CONTENT_HASH_FIELD_NUMBER: _ClassVar[int]
+    IMAGE_REF_FIELD_NUMBER: _ClassVar[int]
+    NAMES_FIELD_NUMBER: _ClassVar[int]
+    content_hash: str
+    image_ref: str
+    names: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(
+        self,
+        content_hash: _Optional[str] = ...,
+        image_ref: _Optional[str] = ...,
+        names: _Optional[_Iterable[str]] = ...,
+    ) -> None: ...
+
+class PublishImageTagsResponse(_message.Message):
+    __slots__ = ("names", "content_hash")
+    NAMES_FIELD_NUMBER: _ClassVar[int]
+    CONTENT_HASH_FIELD_NUMBER: _ClassVar[int]
+    names: _containers.RepeatedScalarFieldContainer[str]
+    content_hash: str
+    def __init__(self, names: _Optional[_Iterable[str]] = ..., content_hash: _Optional[str] = ...) -> None: ...
+
+class ImageTagToRemove(_message.Message):
+    __slots__ = ("name", "expected_content_hash")
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    EXPECTED_CONTENT_HASH_FIELD_NUMBER: _ClassVar[int]
+    name: str
+    expected_content_hash: str
+    def __init__(self, name: _Optional[str] = ..., expected_content_hash: _Optional[str] = ...) -> None: ...
+
+class ImageTagsToRemove(_message.Message):
+    __slots__ = ("tags",)
+    TAGS_FIELD_NUMBER: _ClassVar[int]
+    tags: _containers.RepeatedCompositeFieldContainer[ImageTagToRemove]
+    def __init__(self, tags: _Optional[_Iterable[_Union[ImageTagToRemove, _Mapping]]] = ...) -> None: ...
+
+class RemoveImageTagsRequest(_message.Message):
+    __slots__ = ("tags", "name")
+    TAGS_FIELD_NUMBER: _ClassVar[int]
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    tags: ImageTagsToRemove
+    name: str
+    def __init__(
+        self, tags: _Optional[_Union[ImageTagsToRemove, _Mapping]] = ..., name: _Optional[str] = ...
+    ) -> None: ...
+
+class RemoveImageTagsResponse(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...
 
 class ListCustomImageBuildsRequest(_message.Message):
     __slots__ = ("limit", "cursor", "filters")
@@ -614,21 +708,38 @@ class ListCustomImageBuildsRequest(_message.Message):
     ) -> None: ...
 
 class ListCustomImageBuildsFilters(_message.Message):
-    __slots__ = ("content_hash", "content_hash_contains", "content_hash_prefix", "base_images")
+    __slots__ = (
+        "content_hash",
+        "content_hash_contains",
+        "content_hash_prefix",
+        "base_images",
+        "names",
+        "image_ref_contains",
+        "has_names",
+    )
     CONTENT_HASH_FIELD_NUMBER: _ClassVar[int]
     CONTENT_HASH_CONTAINS_FIELD_NUMBER: _ClassVar[int]
     CONTENT_HASH_PREFIX_FIELD_NUMBER: _ClassVar[int]
     BASE_IMAGES_FIELD_NUMBER: _ClassVar[int]
+    NAMES_FIELD_NUMBER: _ClassVar[int]
+    IMAGE_REF_CONTAINS_FIELD_NUMBER: _ClassVar[int]
+    HAS_NAMES_FIELD_NUMBER: _ClassVar[int]
     content_hash: str
     content_hash_contains: str
     content_hash_prefix: str
     base_images: _containers.RepeatedScalarFieldContainer[str]
+    names: _containers.RepeatedScalarFieldContainer[str]
+    image_ref_contains: str
+    has_names: bool
     def __init__(
         self,
         content_hash: _Optional[str] = ...,
         content_hash_contains: _Optional[str] = ...,
         content_hash_prefix: _Optional[str] = ...,
         base_images: _Optional[_Iterable[str]] = ...,
+        names: _Optional[_Iterable[str]] = ...,
+        image_ref_contains: _Optional[str] = ...,
+        has_names: bool = ...,
     ) -> None: ...
 
 class ListCustomImageBuildsResponse(_message.Message):
@@ -654,23 +765,30 @@ class ListImageFacetsResponse(_message.Message):
     def __init__(self, base_images: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class GetCustomImageBuildRequest(_message.Message):
-    __slots__ = ("content_hash", "build_id")
+    __slots__ = ("content_hash", "build_id", "published_name")
     CONTENT_HASH_FIELD_NUMBER: _ClassVar[int]
     BUILD_ID_FIELD_NUMBER: _ClassVar[int]
+    PUBLISHED_NAME_FIELD_NUMBER: _ClassVar[int]
     content_hash: str
     build_id: str
-    def __init__(self, content_hash: _Optional[str] = ..., build_id: _Optional[str] = ...) -> None: ...
+    published_name: str
+    def __init__(
+        self, content_hash: _Optional[str] = ..., build_id: _Optional[str] = ..., published_name: _Optional[str] = ...
+    ) -> None: ...
 
 class GetCustomImageBuildResponse(_message.Message):
-    __slots__ = ("build", "image_spec")
+    __slots__ = ("build", "image_spec", "failure")
     BUILD_FIELD_NUMBER: _ClassVar[int]
     IMAGE_SPEC_FIELD_NUMBER: _ClassVar[int]
+    FAILURE_FIELD_NUMBER: _ClassVar[int]
     build: CustomImageBuildSummary
     image_spec: ImageSpec
+    failure: BuildFailure
     def __init__(
         self,
         build: _Optional[_Union[CustomImageBuildSummary, _Mapping]] = ...,
         image_spec: _Optional[_Union[ImageSpec, _Mapping]] = ...,
+        failure: _Optional[_Union[BuildFailure, _Mapping]] = ...,
     ) -> None: ...
 
 class GetCustomImageBuildLogsRequest(_message.Message):

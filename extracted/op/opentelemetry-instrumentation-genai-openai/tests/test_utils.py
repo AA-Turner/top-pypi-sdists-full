@@ -48,6 +48,11 @@ _REAL_PNG_BYTES = base64.b64decode(_REAL_PNG_B64)
 DEFAULT_MODEL = "gpt-4o-mini"
 DEFAULT_EMBEDDING_MODEL = "text-embedding-3-small"
 REASONING_MODEL = "gpt-5.1"
+# Chat models such as DEFAULT_MODEL are not served on /v1/completions.
+COMPLETION_MODEL = "gpt-3.5-turbo-instruct"
+TEXT_COMPLETION_OPERATION_NAME = (
+    GenAIAttributes.GenAiOperationNameValues.TEXT_COMPLETION.value
+)
 FETCH_RESPONSE_OPERATION_NAME = "fetch_response"
 # TODO: use the semconv constant once released in
 # opentelemetry-semantic-conventions. Added to the GenAI semantic conventions
@@ -58,6 +63,8 @@ GEN_AI_CONVERSATION_COMPACTED = "gen_ai.conversation.compacted"
 # in https://github.com/open-telemetry/semantic-conventions-genai/pull/353.
 GEN_AI_REQUEST_STREAM_CURSOR = "gen_ai.request.stream_cursor"
 GEN_AI_RESPONSE_STATUS = "gen_ai.response.status"
+GEN_AI_REQUEST_SERVICE_TIER = "gen_ai.request.service_tier"
+GEN_AI_RESPONSE_SERVICE_TIER = "gen_ai.response.service_tier"
 GEN_AI_USAGE_CACHE_CREATION_INPUT_TOKENS = (
     "gen_ai.usage.cache_creation.input_tokens"
 )
@@ -73,6 +80,7 @@ CACHEABLE_MESSAGES = [
     {"role": "user", "content": "Reply with OK only."},
 ]
 USER_ONLY_PROMPT = [{"role": "user", "content": "Say this is a test"}]
+COMPLETION_PROMPT = USER_ONLY_PROMPT[0]["content"]
 COMPACTED_INPUT = [
     *USER_ONLY_PROMPT,
     {
@@ -107,13 +115,12 @@ USER_ONLY_EXPECTED_INPUT_MESSAGES = [
                 "content": USER_ONLY_PROMPT[0]["content"],
             }
         ],
-        "name": None,
     }
 ]
-# Canonical base64, so the payloads round-trip unchanged through the span
-# attribute (the GenAI JSON encoder re-encodes blob bytes).
 _WAV_B64 = "ZmFrZSB3YXYgYnl0ZXM="  # b"fake wav bytes"
+_WAV_BYTES = base64.b64decode(_WAV_B64)
 _PDF_B64 = "JVBERi0xLjQK"  # b"%PDF-1.4\n"
+_PDF_BYTES = base64.b64decode(_PDF_B64)
 AUDIO_AND_FILE_PROMPT = [
     {
         "role": "user",
@@ -146,11 +153,10 @@ AUDIO_AND_FILE_EXPECTED_INPUT_MESSAGES = [
                 "type": "blob",
                 "mime_type": "audio/wav",
                 "modality": "audio",
-                "content": _WAV_B64,
+                "content": _WAV_BYTES,
             },
             {
                 "type": "file",
-                "mime_type": None,
                 "modality": "document",
                 "file_id": "file-123",
             },
@@ -158,10 +164,9 @@ AUDIO_AND_FILE_EXPECTED_INPUT_MESSAGES = [
                 "type": "blob",
                 "mime_type": "application/pdf",
                 "modality": "document",
-                "content": _PDF_B64,
+                "content": _PDF_BYTES,
             },
         ],
-        "name": None,
     }
 ]
 
@@ -190,11 +195,10 @@ MULTIMODAL_EXPECTED_INPUT_MESSAGES = [
             {
                 "mime_type": "image/png",
                 "modality": "image",
-                "content": _REAL_PNG_B64,
+                "content": _REAL_PNG_BYTES,
                 "type": "blob",
             },
         ],
-        "name": None,
     }
 ]
 WEATHER_TOOL_PROMPT = [
@@ -213,7 +217,6 @@ WEATHER_TOOL_EXPECTED_INPUT_MESSAGES = [
                 "content": WEATHER_TOOL_PROMPT[0]["content"],
             }
         ],
-        "name": None,
     },
     {
         "role": "user",
@@ -223,7 +226,6 @@ WEATHER_TOOL_EXPECTED_INPUT_MESSAGES = [
                 "content": WEATHER_TOOL_PROMPT[1]["content"],
             }
         ],
-        "name": None,
     },
 ]
 
@@ -461,26 +463,11 @@ def assert_all_attributes(
     if server_port != 443 and server_port > 0:
         assert server_port == span.attributes[ServerAttributes.SERVER_PORT]
 
-    request_service_tier_attr_name = (
-        OpenAIAttributes.OPENAI_REQUEST_SERVICE_TIER
-        if latest_experimental_enabled
-        else GenAIAttributes.GEN_AI_OPENAI_REQUEST_SERVICE_TIER
+    _assert_optional_attribute(
+        span, GEN_AI_REQUEST_SERVICE_TIER, request_service_tier
     )
     _assert_optional_attribute(
-        span,
-        request_service_tier_attr_name,
-        request_service_tier,
-    )
-
-    response_service_tier_attr_name = (
-        OpenAIAttributes.OPENAI_RESPONSE_SERVICE_TIER
-        if latest_experimental_enabled
-        else GenAIAttributes.GEN_AI_OPENAI_RESPONSE_SERVICE_TIER
-    )
-    _assert_optional_attribute(
-        span,
-        response_service_tier_attr_name,
-        response_service_tier,
+        span, GEN_AI_RESPONSE_SERVICE_TIER, response_service_tier
     )
 
 
@@ -491,6 +478,7 @@ def assert_fetch_response_attributes(
     response_model: str | None = None,
     response_status: str | None = None,
     finish_reasons: tuple | None = None,
+    request_stream: bool | None = None,
     stream_cursor: str | None = None,
     response_service_tier: str | None = None,
     server_address: str = "api.openai.com",
@@ -498,8 +486,8 @@ def assert_fetch_response_attributes(
     """Assert a ``gen_ai.fetch_response.client`` span matches the semconv.
 
     Fetching a stored response performs no inference, so the span must carry
-    neither request-side attributes nor any token usage from the fetched
-    response — those counts belong to the original generation.
+    neither inference-only request attributes nor any token usage from the
+    fetched response — those counts belong to the original generation.
     """
     # The response id is high cardinality, so it stays out of the span name.
     assert span.name == FETCH_RESPONSE_OPERATION_NAME
@@ -523,7 +511,17 @@ def assert_fetch_response_attributes(
     assert GenAIAttributes.GEN_AI_USAGE_OUTPUT_TOKENS not in span.attributes
     assert GenAIAttributes.GEN_AI_REQUEST_MODEL not in span.attributes
     assert GenAIAttributes.GEN_AI_INPUT_MESSAGES not in span.attributes
-    assert GenAIAttributes.GEN_AI_REQUEST_STREAM not in span.attributes
+
+    if request_stream is None:
+        assert GenAIAttributes.GEN_AI_REQUEST_STREAM not in span.attributes
+    else:
+        assert (
+            span.attributes[GenAIAttributes.GEN_AI_REQUEST_STREAM]
+            is request_stream
+        )
+        assert isinstance(
+            span.attributes[GenAIAttributes.GEN_AI_REQUEST_STREAM], bool
+        )
 
     _assert_optional_attribute(
         span, GenAIAttributes.GEN_AI_RESPONSE_MODEL, response_model
@@ -536,9 +534,7 @@ def assert_fetch_response_attributes(
         span, GEN_AI_REQUEST_STREAM_CURSOR, stream_cursor
     )
     _assert_optional_attribute(
-        span,
-        OpenAIAttributes.OPENAI_RESPONSE_SERVICE_TIER,
-        response_service_tier,
+        span, GEN_AI_RESPONSE_SERVICE_TIER, response_service_tier
     )
 
 
@@ -606,7 +602,6 @@ EXPECTED_TOOL_LOOP_INPUT_MESSAGES = [
     {
         "role": "user",
         "parts": [{"type": "text", "content": TOOL_LOOP_PROMPT}],
-        "name": None,
     },
     {
         "role": "assistant",
@@ -618,7 +613,6 @@ EXPECTED_TOOL_LOOP_INPUT_MESSAGES = [
                 "arguments": {"location": "Seattle, WA"},
             }
         ],
-        "name": None,
     },
     {
         "role": "tool",
@@ -629,7 +623,6 @@ EXPECTED_TOOL_LOOP_INPUT_MESSAGES = [
                 "response": TOOL_LOOP_OUTPUT,
             }
         ],
-        "name": None,
     },
 ]
 
@@ -685,7 +678,6 @@ EXPECTED_CUSTOM_TOOL_INPUT_MESSAGES = [
                 "arguments": CUSTOM_TOOL_INPUT,
             }
         ],
-        "name": None,
     },
     {
         "role": "tool",
@@ -696,7 +688,6 @@ EXPECTED_CUSTOM_TOOL_INPUT_MESSAGES = [
                 "response": CUSTOM_TOOL_OUTPUT,
             }
         ],
-        "name": None,
     },
 ]
 
@@ -781,7 +772,10 @@ def assert_completion_attributes(
 
 
 def assert_messages_attribute(actual, expected):
-    assert json.loads(actual) == expected
+    from opentelemetry.test_util_genai.content import _to_json_like
+
+    assert isinstance(actual, tuple)
+    assert _to_json_like(actual, "messages") == expected
 
 
 def format_simple_expected_output_message(
@@ -797,8 +791,15 @@ def format_simple_expected_output_message(
                 }
             ],
             "finish_reason": finish_reason,
-            "name": None,
         }
+    ]
+
+
+def format_text_output_messages(*texts: str):
+    # Finish reasons are reported in gen_ai.response.finish_reasons only.
+    return [
+        {"role": "assistant", "parts": [{"type": "text", "content": text}]}
+        for text in texts
     ]
 
 
@@ -859,6 +860,18 @@ def assert_reasoning_attributes(span, usage, *, require_reasoning=False):
             assert type(emitted) is int
 
 
+def assert_inference_event_without_content(logs):
+    (log,) = logs
+    assert (
+        log.log_record.event_name
+        == "gen_ai.client.inference.operation.details"
+    )
+    attributes = log.log_record.attributes or {}
+    assert GenAIAttributes.GEN_AI_INPUT_MESSAGES not in attributes
+    assert GenAIAttributes.GEN_AI_OUTPUT_MESSAGES not in attributes
+    assert GenAIAttributes.GEN_AI_SYSTEM_INSTRUCTIONS not in attributes
+
+
 def assert_message_in_logs(log, event_name, expected_content, parent_span):
     assert log.log_record.event_name == event_name
     assert (
@@ -900,10 +913,64 @@ def assert_embedding_attributes(
         hasattr(span, "attributes")
         and "gen_ai.embeddings.dimension.count" in span.attributes
     ):
-        # If dimensions were specified, verify that they match the actual dimensions
-        assert span.attributes["gen_ai.embeddings.dimension.count"] == len(
-            response.data[0].embedding
+        embedding = response.data[0].embedding
+        if isinstance(embedding, str):
+            # OpenAI base64 embeddings contain four bytes per float32 value.
+            embedding_bytes = base64.b64decode(embedding, validate=True)
+            assert len(embedding_bytes) % 4 == 0
+            expected_dimensions = len(embedding_bytes) // 4
+        else:
+            expected_dimensions = len(embedding)
+        assert (
+            span.attributes["gen_ai.embeddings.dimension.count"]
+            == expected_dimensions
         )
+
+
+class ErrorInjectingStreamDelegate:
+    def __init__(self, inner, error, *, fail_after=1):
+        self._inner = inner
+        self._error = error
+        self._fail_after = fail_after
+        self._count = 0
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        if self._count == self._fail_after:
+            raise self._error
+        self._count += 1
+        return next(self._inner)
+
+    def close(self):
+        return self._inner.close()
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
+
+
+class AsyncErrorInjectingStreamDelegate:
+    def __init__(self, inner, error, *, fail_after=1):
+        self._inner = inner
+        self._error = error
+        self._fail_after = fail_after
+        self._count = 0
+
+    def __aiter__(self):
+        return self
+
+    async def __anext__(self):
+        if self._count == self._fail_after:
+            raise self._error
+        self._count += 1
+        return await self._inner.__anext__()
+
+    async def close(self):
+        return await self._inner.close()
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
 
 
 def test_prepare_input_messages_reduces_tool_content_to_data():

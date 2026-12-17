@@ -17,7 +17,7 @@
 
 import dataclasses
 import enum
-from typing import Annotated, Any
+from typing import Annotated, Any, TYPE_CHECKING
 
 import jax
 from jax import lax
@@ -76,7 +76,7 @@ class Config:
     return None if v is None else jnp.dtype(v).name
 
 
-@dataclasses.dataclass(frozen=True, slots=True)
+@dataclasses.dataclass(frozen=True)
 class GroupInfo:
   """Information regarding the group being processed in a block."""
 
@@ -86,6 +86,32 @@ class GroupInfo:
   actual_end: jax.Array
   start_within_block: jax.Array
   actual_size: jax.Array
+  # Kept out of dataclass fields (and __slots__) so dataclasses.astuple() stays
+  # a 6-tuple; dataclasses.replace() resets it to None unless passed explicitly.
+  precomputed_num_non_empty_blocks: dataclasses.InitVar[jax.Array | None] = None
+  if TYPE_CHECKING:
+    _precomputed_num_non_empty_blocks: jax.Array | None = dataclasses.field(
+        init=False, repr=False, compare=False
+    )
+
+  def __post_init__(
+      self, precomputed_num_non_empty_blocks: jax.Array | None
+  ) -> None:
+    object.__setattr__(
+        self,
+        "_precomputed_num_non_empty_blocks",
+        precomputed_num_non_empty_blocks,
+    )
+
+  @property
+  def cached_num_non_empty_blocks(self) -> jax.Array | None:
+    return self._precomputed_num_non_empty_blocks
+
+  @property
+  def num_non_empty_blocks(self) -> jax.Array:
+    if self._precomputed_num_non_empty_blocks is not None:
+      return self._precomputed_num_non_empty_blocks.reshape(())
+    return (self.actual_size > 0).sum().astype(jnp.int32)
 
   @classmethod
   def create_aligned(
@@ -122,11 +148,15 @@ class GroupInfo:
     group_sizes = lax.max(jnp.zeros_like(group_sizes), group_sizes)
     group_sizes = group_sizes.astype(jnp.int32)
     group_starts = jnp.cumulative_sum(group_sizes, include_initial=True)
-    group_starts_aligned = lax.div(group_starts[:-1], align_tile) * align_tile
+    group_starts_aligned = (
+        mgpu_lib.udiv(group_starts[:-1], align_tile) * align_tile
+    )
     # We could use `group_starts[1:]`, but XLA fuses this better.
     group_ends = group_starts[:-1] + group_sizes
     group_num_blocks = jnp.where(
-        group_sizes == 0, 0, pl.cdiv(group_ends - group_starts_aligned, tile)
+        group_sizes == 0,
+        0,
+        mgpu_lib.ucdiv(group_ends - group_starts_aligned, tile),
     )
     group_start_tasks = jnp.cumulative_sum(
         group_num_blocks, include_initial=True

@@ -25,11 +25,16 @@ else:
 __all__ = (
     "AIBenchmarkJobStatusType",
     "AICapacityReservationPreferenceType",
+    "AIRecommendationCurrencyType",
     "AIRecommendationInferenceFrameworkType",
     "AIRecommendationInstanceTypeType",
     "AIRecommendationJobStatusType",
     "AIRecommendationMetricType",
     "AIRecommendationOptimizationTypeType",
+    "AIRecommendationRoutingStrategyType",
+    "AIRecommendationStatType",
+    "AIRecommendationTargetEvaluationMetricType",
+    "AIRecommendationTargetResultType",
     "AccessControlStatusType",
     "AccountDefaultStatusType",
     "ActionStatusType",
@@ -561,6 +566,7 @@ __all__ = (
 
 AIBenchmarkJobStatusType = Literal["Completed", "Failed", "InProgress", "Stopped", "Stopping"]
 AICapacityReservationPreferenceType = Literal["capacity-reservations-only"]
+AIRecommendationCurrencyType = Literal["USD"]
 AIRecommendationInferenceFrameworkType = Literal["LMI", "VLLM"]
 AIRecommendationInstanceTypeType = Literal[
     "ml.g5.12xlarge",
@@ -611,8 +617,27 @@ AIRecommendationInstanceTypeType = Literal[
     "ml.p6-b200.48xlarge",
 ]
 AIRecommendationJobStatusType = Literal["Completed", "Failed", "InProgress", "Stopped", "Stopping"]
-AIRecommendationMetricType = Literal["cost", "throughput", "ttft-ms"]
+AIRecommendationMetricType = Literal[
+    "cost",
+    "cost-per-million-tokens",
+    "request-latency-ms",
+    "requests-per-second",
+    "throughput",
+    "ttft-ms",
+]
 AIRecommendationOptimizationTypeType = Literal["KernelTuning", "SpeculativeDecoding"]
+AIRecommendationRoutingStrategyType = Literal["LEAST_OUTSTANDING_REQUESTS", "RANDOM"]
+AIRecommendationStatType = Literal["average", "max", "min", "p50", "p90", "p95", "p99"]
+AIRecommendationTargetEvaluationMetricType = Literal[
+    "concurrency",
+    "cost",
+    "cost-per-million-tokens",
+    "request-latency-ms",
+    "requests-per-second",
+    "throughput",
+    "ttft-ms",
+]
+AIRecommendationTargetResultType = Literal["MET", "NOT_MET"]
 AccessControlStatusType = Literal["DISABLED", "ENABLED"]
 AccountDefaultStatusType = Literal["DISABLED", "ENABLED"]
 ActionStatusType = Literal["Completed", "Failed", "InProgress", "Stopped", "Stopping", "Unknown"]

@@ -1,6 +1,6 @@
-Metadata-Version: 2.4
+Metadata-Version: 2.5
 Name: slack-types
-Version: 1.2.6
+Version: 1.2.7
 Summary: Slack API Types in Python
 Project-URL: Homepage, https://github.com/warrenseine/slack-types
 Project-URL: Bug Tracker, https://github.com/warrenseine/slack-types/issues

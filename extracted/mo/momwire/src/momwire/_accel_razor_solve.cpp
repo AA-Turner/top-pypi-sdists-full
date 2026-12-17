@@ -1136,6 +1136,21 @@ bool razor_crossing_cheb_in_scope(darr z_lo, darr z_hi, darr seg_h, darr radius,
                                              ground_z);
 }
 
+py::dict razor_row_plan_counts(bool reset) {
+    const mw::razor::RowPlanCounts c = mw::razor::row_plan_counts(reset);
+    py::dict d;
+    d["sites_built"] = c.sites_built;
+    d["sites_kept"] = c.sites_kept;
+    d["fallbacks"] = c.fallbacks;
+    d["mismatches"] = c.mismatches;
+    d["plans_kept"] = c.plans_kept;
+    d["rows_asked"] = c.rows_asked;
+    d["rows_read"] = c.rows_read;
+    d["cached_plans"] = c.cached_plans;
+    d["cached_bytes"] = c.cached_bytes;
+    return d;
+}
+
 py::dict crossing_cheb_counts(bool reset) {
     const ni_eval::CrossingChebCounts c = ni_eval::crossing_cheb_counts(reset);
     py::dict d;
@@ -1955,6 +1970,27 @@ bool bspline_share_two_radius_main(bool on) { return mw::bspline::set_share_two_
 // family); returns the previous setting.
 bool bspline_keyed_cross(bool on) { return mw::bspline::set_keyed_cross(on); }
 
+// TEST HOOK (momwire#2380): the C++ crossing serve's bookkeeping counters
+// (`mw::bspline::ServeBookkeeping`), per process; `reset` zeroes them after
+// reading.
+py::dict bspline_serve_bookkeeping(bool reset) {
+    const mw::bspline::ServeBookkeeping r = mw::bspline::serve_bookkeeping(reset);
+    py::dict d;
+    d["plan_hits"] = r.plan_hits;
+    d["plan_recorded"] = r.plan_recorded;
+    d["plan_stored"] = r.plan_stored;
+    d["plan_evicted"] = r.plan_evicted;
+    d["plan_oversize"] = r.plan_oversize;
+    d["plan_ineligible"] = r.plan_ineligible;
+    d["plans_held"] = r.plans_held;
+    d["plan_bytes"] = r.plan_bytes;
+    d["plan_budget"] = r.plan_budget;
+    d["team_groups"] = r.team_groups;
+    d["team_end_sums"] = r.team_end_sums;
+    d["team"] = r.team;
+    return d;
+}
+
 // TEST HOOK (momwire#2291): the line key plans of the core TU's coaxial cross
 // rows (`mw::ek::cross_plan_routes`), which the C++ bs2 route's exact
 // correction reads; `reset` zeroes them after reading.
@@ -2096,8 +2132,8 @@ py::list bspline_buried_stages(py::bytes latin1, std::vector<uintptr_t> blas, bo
         mw::bspline::FillParams fp;
         fp.k = fr.k;
         fp.degree = fr.basis.degree;
-        // `BURIED_N_QP_PAIR` / `BURIED_PAIR_ORDER_LADDER` (momwire#1752 S2)
-        fp.n_qp_pair = 8;
+        // `BURIED_PAIR_ORDER_LADDER` (momwire#1752 S2); the order is the free-space 8
+        // (`DEFAULT_N_QP_PAIR`, one for every deck since momwire#2374)
         fp.ladder = {{4.0, 4}};
         fp.n_qp_same_edge = 4;
         fp.extended_kernel = fr.extended_kernel;
@@ -2477,6 +2513,13 @@ void register_razor_solve(py::module_ &m) {
           "(basis row -> its row of Z, -1 off the kept rows), Z then (m, n_basis) of any strides.");
     m.attr("razor_crossing_cheb_rows_2323") = true;
     m.attr("razor_crossing_cheb_rows_noreplay") = true;
+    m.def("razor_row_plan_counts", &razor_row_plan_counts, py::arg("reset") = false,
+          "TEST HOOK (momwire#2379): what razor2p's table row plans did, per process, and the plans held.");
+    m.def("razor_row_plan_set", &mw::razor::row_plan_set, py::arg("on"),
+          "TEST HOOK (momwire#2379): False makes every later razor2p table fill read every row (the "
+          "shipped reads). Returns the previous setting.");
+    m.def("razor_row_plan_clear", &mw::razor::row_plan_clear,
+          "TEST HOOK (momwire#2379): drops every kept razor2p table row plan.");
     m.def("crossing_cheb_counts", &crossing_cheb_counts, py::arg("reset") = false,
           "TEST HOOK (crossing_cheb): what the crossing tables did, per process.");
     m.def("crossing_cheb_set_depth_cache", &ni_eval::crossing_cheb_set_depth_cache, py::arg("on"),
@@ -2550,6 +2593,19 @@ void register_razor_solve(py::module_ &m) {
     m.def("bspline_cross_triple_routes", &bspline_cross_triple_routes, py::arg("reset") = false,
           "TEST HOOK (momwire#2237 step 6): the C++ crossing serve's keyed main sandwiches and their "
           "counters, per process.");
+    m.def("bspline_serve_bookkeeping", &bspline_serve_bookkeeping, py::arg("reset") = false,
+          "TEST HOOK (momwire#2380): the C++ crossing serve's split plans and teams, per process.");
+    m.def("bspline_clear_split_plans", &mw::bspline::clear_split_plans,
+          "TEST HOOK (momwire#2380): drop every stored split plan.");
+    m.def("bspline_split_plans", &mw::bspline::set_split_plans, py::arg("on"),
+          "TEST HOOK (momwire#2380): take and store split plans (TEST-ONLY off); returns the previous "
+          "setting.");
+    m.def("bspline_split_plan_budget", &mw::bspline::set_split_plan_budget, py::arg("bytes"),
+          "TEST HOOK (momwire#2380): the split plan store's budget in bytes (negative: the shipped one); "
+          "returns the previous budget.");
+    m.def("bspline_serve_team", &mw::bspline::set_serve_team, py::arg("on"),
+          "TEST HOOK (momwire#2380): the crossing serve's bookkeeping by a team (TEST-ONLY off: the shipped "
+          "serial code); returns the previous setting.");
     m.def("bspline_share_two_radius_main", &bspline_share_two_radius_main, py::arg("on"),
           "TEST HOOK (momwire#2237 step 1b): share the one-radius two-radius main (TEST-ONLY off); "
           "returns the previous setting.");

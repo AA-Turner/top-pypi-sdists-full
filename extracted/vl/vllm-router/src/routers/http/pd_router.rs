@@ -13,7 +13,7 @@ use crate::core::{
     Worker, WorkerRegistry, WorkerResult, WorkerType,
 };
 use crate::policies::WorkerTokenInputs;
-use crate::policies::{kv_aware_ops, LoadBalancingPolicy, PolicyRegistry};
+use crate::policies::{cache_aware_policy, kv_aware_ops, LoadBalancingPolicy, PolicyRegistry};
 use crate::routers::header_utils;
 use async_trait::async_trait;
 use axum::{
@@ -30,6 +30,78 @@ use std::sync::Arc;
 use std::time::Duration;
 use tracing::{debug, error, info, warn};
 
+/// Whether a decode policy can be re-run at dispatch and still produce a
+/// meaningful answer.
+///
+/// The policy owns the answer — kv_aware reads live occupancy, KV events and
+/// affinity; cache_aware re-runs from the prepared prefix selection the caller
+/// carries into the commitment — so this router-side helper only forwards the
+/// one input the policy cannot see.
+fn decode_policy_can_defer(
+    policy: &dyn LoadBalancingPolicy,
+    context: &PdRequestContext<'_>,
+) -> bool {
+    context.worker_pairs.is_none()
+        && policy.can_redecide_at_dispatch(context.decode_cache.is_some())
+}
+
+/// Stage eligibility shared by admission and the deferred commitment.
+///
+/// Admission must not switch an endpoint between aggregate and per-rank
+/// accounting while requests are live, so existing granularities are indexed
+/// once instead of rescanning every load key for every candidate. Both entry
+/// points filter through this type, so the two cannot drift apart.
+struct Eligibility<'a, 'b> {
+    active_granularities: HashSet<(Stage, &'a str, bool)>,
+    context: &'a PdRequestContext<'b>,
+}
+
+impl<'a, 'b> Eligibility<'a, 'b> {
+    fn new(loads: &'a Loads, context: &'a PdRequestContext<'b>) -> Self {
+        let active_granularities = loads
+            .keys()
+            .map(|(stage, endpoint)| {
+                (
+                    *stage,
+                    endpoint.http_url.as_str(),
+                    endpoint.dp_rank.is_some(),
+                )
+            })
+            .collect();
+        Self {
+            active_granularities,
+            context,
+        }
+    }
+
+    fn is_eligible(&self, stage: Stage, worker: &dyn Worker, endpoint: &PdEndpoint) -> bool {
+        let granularity_matches = !self.active_granularities.contains(&(
+            stage,
+            endpoint.http_url.as_str(),
+            endpoint.dp_rank.is_none(),
+        ));
+        worker.is_available()
+            && granularity_matches
+            && model_eligible(worker, self.context.model_id)
+    }
+
+    /// Eligible worker indices for `stage`, with their endpoints in pool order.
+    fn pool(&self, stage: Stage, workers: &[Arc<dyn Worker>]) -> (Vec<PdEndpoint>, Vec<usize>) {
+        let endpoints: Vec<_> = workers
+            .iter()
+            .map(|worker| PdEndpoint::for_worker(worker.as_ref()))
+            .collect();
+        let indices = workers
+            .iter()
+            .zip(&endpoints)
+            .enumerate()
+            .filter(|(_, (worker, endpoint))| self.is_eligible(stage, worker.as_ref(), endpoint))
+            .map(|(index, _)| index)
+            .collect();
+        (endpoints, indices)
+    }
+}
+
 /// Admission decision over the supplied load snapshot. Legacy policies
 /// retain their own selection semantics and text/header inputs.
 pub(super) fn select_pd_pair(
@@ -39,51 +111,19 @@ pub(super) fn select_pd_pair(
     prefill_policy: &dyn LoadBalancingPolicy,
     decode_policy: &dyn LoadBalancingPolicy,
     context: &PdRequestContext<'_>,
+    bind_decode: bool,
 ) -> Option<PdSelection> {
-    // Admission must not switch an endpoint between aggregate and per-rank
-    // accounting while requests are live. Index existing granularities once
-    // instead of rescanning every load key for every candidate.
-    let active_granularities: HashSet<(Stage, &str, bool)> = loads
-        .keys()
-        .map(|(stage, endpoint)| {
-            (
-                *stage,
-                endpoint.http_url.as_str(),
-                endpoint.dp_rank.is_some(),
-            )
-        })
-        .collect();
-    let eligible = |stage: Stage, worker: &dyn Worker, endpoint: &PdEndpoint| {
-        let granularity_matches = !active_granularities.contains(&(
-            stage,
-            endpoint.http_url.as_str(),
-            endpoint.dp_rank.is_none(),
-        ));
-        worker.is_available()
-            && granularity_matches
-            && context
-                .model_id
-                .is_none_or(|model| worker.model_id() == "unknown" || worker.model_id() == model)
-    };
-    let prefill_endpoints: Vec<_> = prefill_workers
-        .iter()
-        .map(|worker| PdEndpoint::for_worker(worker.as_ref()))
-        .collect();
-    let decode_endpoints: Vec<_> = decode_workers
-        .iter()
-        .map(|worker| PdEndpoint::for_worker(worker.as_ref()))
-        .collect();
-    let eligible_indices = |stage, workers: &[Arc<dyn Worker>], endpoints: &[PdEndpoint]| {
-        workers
-            .iter()
-            .zip(endpoints)
-            .enumerate()
-            .filter(|(_, (worker, endpoint))| eligible(stage, worker.as_ref(), endpoint))
-            .map(|(index, _)| index)
-            .collect::<Vec<_>>()
-    };
-    let prefill_indices = eligible_indices(Stage::Prefill, prefill_workers, &prefill_endpoints);
-    let decode_indices = eligible_indices(Stage::Decode, decode_workers, &decode_endpoints);
+    let eligibility = Eligibility::new(loads, context);
+    let (prefill_endpoints, mut prefill_indices) =
+        eligibility.pool(Stage::Prefill, prefill_workers);
+    let (decode_endpoints, mut decode_indices) = eligibility.pool(Stage::Decode, decode_workers);
+    if let Some(pairs) = context.worker_pairs {
+        prefill_indices.retain(|&p| {
+            decode_indices.iter().any(|&d| {
+                pairs.contains(&(prefill_endpoints[p].clone(), decode_endpoints[d].clone()))
+            })
+        });
+    }
     if prefill_indices.is_empty() || decode_indices.is_empty() {
         return None;
     }
@@ -96,17 +136,93 @@ pub(super) fn select_pd_pair(
         prefill_policy,
         context,
     )?;
-    let decode = select_stage(
+    if let Some(pairs) = context.worker_pairs {
+        decode_indices
+            .retain(|&d| pairs.contains(&(prefill.endpoint.clone(), decode_endpoints[d].clone())));
+    }
+    let decode = if bind_decode {
+        select_stage(
+            loads,
+            Stage::Decode,
+            decode_workers,
+            &decode_endpoints,
+            &decode_indices,
+            decode_policy,
+            context,
+        )?
+    } else {
+        // The deferred pickup is provisional: it only seeds the request identity
+        // and the Prefill KV parameters. Scoring it through the policy would
+        // consume the decode tie cursor, so the commitment - which advances the
+        // cursor itself - would start one tick late and break the tie rotation.
+        provisional_decode(loads, &decode_endpoints, &decode_indices)?
+    };
+
+    Some(PdSelection { prefill, decode })
+}
+
+/// Deterministic stand-in for a decode decision that will be taken later.
+///
+/// Uses the lowest projected occupancy, first index on a tie, and consults no
+/// policy state, so a pick that may be discarded cannot bias later decisions.
+fn provisional_decode(
+    loads: &Loads,
+    endpoints: &[PdEndpoint],
+    indices: &[usize],
+) -> Option<StageDecision> {
+    let (worker_index, endpoint) = indices
+        .iter()
+        .map(|&index| (index, endpoints[index].clone()))
+        .min_by_key(|(_, endpoint)| {
+            loads
+                .get(&(Stage::Decode, endpoint.clone()))
+                .copied()
+                .unwrap_or_default()
+                .occupancy(Stage::Decode)
+        })?;
+    Some(StageDecision {
+        fallback_reason: None,
+        credited_prefix_tokens: None,
+        worker_index,
+        endpoint,
+        score: None,
+        new_prefill_tokens: None,
+        affinity_outcome: None,
+        affinity: None,
+    })
+}
+
+/// Re-select the decode stage against a live load snapshot.
+///
+/// Used by the deferred commitment: the request has already been admitted for
+/// Prefill, and the decode target is chosen when the decode request is about to
+/// be sent.
+pub(super) fn select_decode_stage(
+    loads: &Loads,
+    decode_workers: &[Arc<dyn Worker>],
+    decode_policy: &dyn LoadBalancingPolicy,
+    context: &PdRequestContext<'_>,
+) -> Option<StageDecision> {
+    let (endpoints, indices) = Eligibility::new(loads, context).pool(Stage::Decode, decode_workers);
+    if indices.is_empty() {
+        return None;
+    }
+    select_stage(
         loads,
         Stage::Decode,
         decode_workers,
-        &decode_endpoints,
-        &decode_indices,
+        &endpoints,
+        &indices,
         decode_policy,
         context,
-    )?;
+    )
+}
 
-    Some(PdSelection { prefill, decode })
+/// Whether a worker can serve this request model: the part of candidate eligibility that
+/// does not depend on live load. Selection and pricing both use it, so a worker that cannot
+/// be chosen cannot deny credit to the ones that can.
+pub(super) fn model_eligible(worker: &dyn Worker, model_id: Option<&str>) -> bool {
+    model_id.is_none_or(|model| worker.model_id() == "unknown" || worker.model_id() == model)
 }
 
 fn select_stage(
@@ -124,16 +240,27 @@ fn select_stage(
     // order, which is the --prefill / --decode order. Sorting by endpoint URL
     // made round-robin follow port text instead of that order.
     let selected_indices = indices.to_vec();
+    // Decode ranks by the logical context it would hold, when every eligible
+    // candidate can supply it: one unknown prompt length mixes units across the
+    // pool, so the whole stage falls back to request counts instead.
+    let decode_tokens_known = stage == Stage::Decode
+        && kv_aware
+        && selected_indices.iter().all(|&index| {
+            loads
+                .get(&(stage, endpoints[index].clone()))
+                .is_none_or(|load| load.decode_tokens().is_some())
+        });
     let projected: Vec<Arc<dyn Worker>> = selected_indices
         .iter()
         .map(|&index| {
             let inner = workers[index].clone();
             let endpoint = endpoints[index].clone();
-            let load = loads
-                .get(&(stage, endpoint))
-                .copied()
-                .unwrap_or_default()
-                .occupancy(stage);
+            let load = loads.get(&(stage, endpoint)).copied().unwrap_or_default();
+            let load = if decode_tokens_known {
+                load.decode_tokens().unwrap_or(0) as usize
+            } else {
+                load.occupancy(stage)
+            };
             Arc::new(PolicyWorker { inner, load }) as Arc<dyn Worker>
         })
         .collect();
@@ -151,14 +278,14 @@ fn select_stage(
                 Some((
                     input,
                     input.prompts.as_deref()?,
-                    *input.work_by_rank.get(&worker.dp_rank())?,
+                    context.prefill_work(worker.url())?,
                 ))
             })
             .collect();
         // Token costs and request counts have different units. If any
         // eligible P has unknown work, compare the whole pool by occupancy.
         if let Some(inputs) = inputs {
-            let work: Vec<_> = inputs.iter().map(|(_, _, work)| *work).collect();
+            let work: Vec<_> = inputs.iter().map(|(_, _, work)| work).collect();
             let costs: Vec<_> = selected_indices
                 .iter()
                 .zip(&work)
@@ -178,7 +305,7 @@ fn select_stage(
             // P follows actual token work across the full eligible pool;
             // decode session affinity must never filter or pin prefill.
             if let Some(picked) = kv.pick_prefill(&costs, &occupancy) {
-                let (input, tokens, _) = inputs[picked];
+                let (input, tokens, _) = &inputs[picked];
                 let estimate = work[picked];
                 let new_tokens = estimate.new_prefill_tokens;
                 let outcome = if !estimate.placement_verified {
@@ -216,15 +343,35 @@ fn select_stage(
             );
         }
     }
+    let mut decode_prices_used = false;
     let (picked, affinity_outcome, affinity_binding) = if stage == Stage::Decode && kv_aware {
         // Decode never queries placement or applies the P temperature:
         // deterministic minimum occupancy with rotating equal-load ties, and
         // the optional decode session binding on top.
         let kv = kv_aware_ops(policy)?;
+        // `select_decode` itself discards a table that misses any eligible
+        // candidate; this mirror exists so `decode_prices_used` reports what the
+        // selector actually acted on.
+        //
+        // The table is keyed by `Worker::url()`, not `base_url()`: DP ranks of
+        // one engine have independent KV caches, so rank `@0` must not consume
+        // rank `@1`'s price.
+        let decode_prices = if !decode_tokens_known {
+            None
+        } else {
+            context.marginal_decode_context().filter(|prices| {
+                projected
+                    .iter()
+                    .all(|worker| prices.contains_key(worker.url()))
+            })
+        };
+        decode_prices_used = decode_prices.is_some();
         let pick = kv.select_decode(
             &projected,
             context.affinity_key.as_ref(),
+            context.lora_name,
             context.cache_salt,
+            decode_prices,
         )?;
         (
             pick.index,
@@ -273,12 +420,21 @@ fn select_stage(
         } else {
             "decode"
         };
+        // Recorded once, here, for every KV-aware decision: what a Decode
+        // decision ranked by is part of the answer, not a debugging detail.
         let outcome = if affinity_outcome == Some("sticky_hit") {
             "sticky_hit"
         } else if stage == Stage::Prefill {
             "load_fallback"
         } else {
-            "occupancy"
+            // Report what the selector actually used, not whether a table merely
+            // existed: a table that failed the completeness filter above fell back
+            // to occupancy even though prepared prices existed.
+            match (decode_tokens_known, decode_prices_used) {
+                (true, true) => "context_tokens_marginal",
+                (true, false) => "context_tokens",
+                (false, _) => "occupancy_unknown_tokens",
+            }
         };
         crate::metrics::RouterMetrics::record_prefix_routing_decision("kv_aware", phase, outcome);
     }
@@ -291,15 +447,16 @@ fn select_stage(
         }
         return None;
     };
-    let selected_tokens = (stage == Stage::Prefill)
-        .then(|| {
-            context
-                .prefill_inputs
-                .and_then(|inputs| inputs.get(worker.base_url()))
-                .and_then(|input| input.prompts.as_ref())
-                .map(|prompts| prompts.iter().map(|ids| ids.len() as u64).sum())
-        })
-        .flatten();
+    let selected_input = if stage == Stage::Prefill {
+        context
+            .prefill_inputs
+            .and_then(|inputs| inputs.get(worker.base_url()))
+    } else {
+        None
+    };
+    let selected_tokens = selected_input
+        .and_then(|input| input.prompts.as_ref())
+        .map(|prompts| prompts.iter().map(|ids| ids.len() as u64).sum());
     Some(StageDecision {
         fallback_reason: if stage == Stage::Prefill && kv_aware {
             Some(if unknown_backlog {
@@ -321,11 +478,22 @@ fn select_stage(
         credited_prefix_tokens: selected_tokens.map(|_| 0),
         worker_index,
         endpoint: endpoints[worker_index].clone(),
-        // Unknown P token work falls back to occupancy; D includes the
-        // incoming request, which does not change candidate ranking.
+        // Unknown P token work falls back to occupancy; Decode records the
+        // occupancy plus the same marginal context the selector compared.
         score: kv_aware.then_some(match stage {
             Stage::Prefill => worker.load() as f64,
-            Stage::Decode => (worker.load() + 1) as f64,
+            Stage::Decode => {
+                let additional = if decode_prices_used {
+                    context
+                        .marginal_decode_context()
+                        .and_then(|prices| prices.get(worker.url()))
+                        .copied()
+                        .unwrap_or(0)
+                } else {
+                    0
+                };
+                (worker.load() as u64).saturating_add(additional) as f64
+            }
         }),
         new_prefill_tokens: selected_tokens,
         affinity_outcome,
@@ -333,7 +501,14 @@ fn select_stage(
     })
 }
 
-/// Selection-only view: load is an immutable sample from the admission lock.
+/// Worker whose [`Worker::load`] reports a sampled occupancy instead of the
+/// object-local counter. Program prefill uses this because discovery rebuilds
+/// the worker on every turn.
+pub(super) fn with_sampled_load(inner: Arc<dyn Worker>, load: usize) -> Arc<dyn Worker> {
+    Arc::new(PolicyWorker { inner, load })
+}
+
+/// Selection-only view: load is an immutable sample from the load ledger.
 /// Worker identity, availability, metadata and policy inputs are preserved.
 #[derive(Debug)]
 struct PolicyWorker {
@@ -408,6 +583,7 @@ pub struct PdRouterBase {
     pub load_monitor_handle: Option<Arc<tokio::task::JoinHandle<()>>>,
     pub client: Client,
     api_key: Option<String>,
+    prefix_preparation_timeout: Duration,
     pub circuit_breaker_config: CircuitBreakerConfig,
     // Fallback DP size for servers that report no engine metrics
     pub dp_size: usize,
@@ -420,13 +596,16 @@ fn build_dp_workers(
     worker_type: WorkerType,
     circuit_breaker_config: &CircuitBreakerConfig,
     health_config: Option<&HealthConfig>,
-) -> Vec<Arc<dyn Worker>> {
-    let (base_url, pinned_rank) = dp_utils::parse_worker_url(url);
+    api_key: Option<&str>,
+) -> Result<Vec<Arc<dyn Worker>>, String> {
+    let (base_url, _) = dp_utils::parse_worker_url(url);
+    let api_key = api_key.map(Arc::<str>::from);
 
     // DPAwareWorker strips the @rank suffix in endpoint_url(), preventing
     // IPv6+DP URL corruption where HTTP clients read @N as userinfo (RFC 3986).
     let dp_worker = |rank: usize| -> Arc<dyn Worker> {
         let worker = DPAwareWorker::new(base_url.clone(), rank, dp_size, worker_type.clone())
+            .with_worker_api_key(api_key.clone())
             .with_circuit_breaker_config(circuit_breaker_config.clone());
         let worker = match health_config {
             Some(config) => worker.with_health_config(config.clone()),
@@ -435,12 +614,13 @@ fn build_dp_workers(
         Arc::new(worker)
     };
 
-    dp_utils::expand_dp_ranks(pinned_rank, dp_size)
+    Ok(dp_utils::expand_dp_ranks(url, dp_size)?
         .into_iter()
         .map(|rank| match rank {
             Some(rank) => dp_worker(rank),
             None => {
                 let worker = BasicWorker::new(url.to_string(), worker_type.clone())
+                    .with_worker_api_key(api_key.clone())
                     .with_dp_size(dp_size)
                     .with_circuit_breaker_config(circuit_breaker_config.clone());
                 let worker = match health_config {
@@ -450,12 +630,12 @@ fn build_dp_workers(
                 Arc::new(worker) as Arc<dyn Worker>
             }
         })
-        .collect()
+        .collect())
 }
 
 impl PdRouterBase {
-    /// `router_prompts` are the router's token ids for `grpc://` pools. HTTP
-    /// pools pass `None` and each backend renders the request itself.
+    /// Prepare Prefill inputs for the cache_aware/no-KV path. KV-aware pools use
+    /// `PdKvState::prepare_stages`, which shares one hash cache across stages.
     pub(super) async fn prepare_prefill_inputs(
         &self,
         workers: &[Arc<dyn Worker>],
@@ -465,15 +645,7 @@ impl PdRouterBase {
         router_prompts: Option<&Arc<[Vec<u32>]>>,
     ) -> Option<HashMap<String, super::pd_types::PdPrefillInput>> {
         let policy = self.policy_registry.get_prefill_policy();
-        if kv_aware_ops(policy.as_ref()).is_some() {
-            return Some(
-                self.kv_state
-                    .as_ref()?
-                    .prepare(workers, &policy, request, route, headers, router_prompts)
-                    .await,
-            );
-        }
-        if policy.name() != "cache_aware" {
+        if kv_aware_ops(policy.as_ref()).is_some() || policy.name() != "cache_aware" {
             return None;
         }
         let results = self
@@ -491,7 +663,7 @@ impl PdRouterBase {
                         base,
                         PdPrefillInput {
                             prompts,
-                            work_by_rank: HashMap::new(),
+                            image: None,
                             allow_credit: false,
                             fallback_reason: reason,
                         },
@@ -551,11 +723,22 @@ impl PdRouterBase {
                     route,
                     headers,
                     self.api_key.as_deref(),
-                    Duration::from_secs(1),
+                    self.prefix_preparation_timeout,
+                    false,
                 )
                 .await
             }
         }
+    }
+
+    /// Whether the shared KV state is needed at all: it exists for whichever
+    /// stage ranks by KV, and a mixed policy needs it as much as a KV-aware
+    /// prefill does.
+    pub(super) fn needs_kv_state(
+        prefill_policy: &dyn LoadBalancingPolicy,
+        decode_policy: &dyn LoadBalancingPolicy,
+    ) -> bool {
+        kv_aware_ops(prefill_policy).is_some() || kv_aware_ops(decode_policy).is_some()
     }
 
     /// Shared entry point for static and discovered P/D pools. Selection and
@@ -566,24 +749,73 @@ impl PdRouterBase {
         decode_workers: &[Arc<dyn Worker>],
         context: &PdRequestContext<'_>,
     ) -> Option<(PdSelection, PdAttempt)> {
+        self.select_and_admit_with(prefill_workers, decode_workers, context, false)
+    }
+
+    /// Admission with a deferred decode commitment.
+    ///
+    /// `defer_decode` says the deployment can defer (see
+    /// `VllmPDRouter::decode_commit_can_defer`); the policy then decides whether
+    /// a dispatch-time re-selection is still meaningful. kv_aware reads live
+    /// occupancy and affinity, and cache_aware re-runs from the prepared prefix
+    /// selection, so both can decide at dispatch without re-rendering token
+    /// inputs. Policies that need the admission-time request text keep the
+    /// commitment they made.
+    pub(super) fn select_and_admit_with(
+        &self,
+        prefill_workers: &[Arc<dyn Worker>],
+        decode_workers: &[Arc<dyn Worker>],
+        context: &PdRequestContext<'_>,
+        defer_decode: bool,
+    ) -> Option<(PdSelection, PdAttempt)> {
         let prefill_policy = self.policy_registry.get_prefill_policy();
         let decode_policy = self.policy_registry.get_decode_policy();
-        let admitted = self.pd_load.admit(|loads| {
-            if let Some(kv) =
-                kv_aware_ops(decode_policy.as_ref()).filter(|kv| kv.session_affinity_enabled())
-            {
-                kv.reconcile_decode_workers(decode_workers);
-            }
-            select_pd_pair(
-                loads,
-                prefill_workers,
-                decode_workers,
-                prefill_policy.as_ref(),
-                decode_policy.as_ref(),
-                context,
-            )
-        });
+        let pairs = self
+            .kv_state
+            .as_ref()
+            .and_then(|state| state.allowed_worker_pairs(prefill_workers, decode_workers));
+        let mut context = context.clone();
+        context.worker_pairs = pairs.as_ref();
+        // Deferred selection has no prefill pair. When any hybrid pairs are
+        // configured, commit decode at admission for the entire pool.
+        let defer = defer_decode && decode_policy_can_defer(decode_policy.as_ref(), &context);
+        let admitted = {
+            // Keep the source guards until admission has committed the selection.
+            let mut prefill_validated = None;
+            let mut decode_validated = None;
+            let select = |loads: &Loads| {
+                let context = PdRequestContext {
+                    prefill_pricing: context
+                        .prefill_pricing
+                        .map(|prices| prices.validate(prefill_workers, &mut prefill_validated)),
+                    decode_pricing: if !defer && !context.probe {
+                        context
+                            .decode_pricing
+                            .map(|prices| prices.validate(decode_workers, &mut decode_validated))
+                    } else {
+                        None
+                    },
+                    ..context.clone()
+                };
+                let selection = select_pd_pair(
+                    loads,
+                    prefill_workers,
+                    decode_workers,
+                    prefill_policy.as_ref(),
+                    decode_policy.as_ref(),
+                    &context,
+                    !defer,
+                )?;
+                let prediction = (!context.probe)
+                    .then(|| prefill_workers.get(selection.prefill.worker_index))
+                    .flatten()
+                    .and_then(|worker| context.prefill_prediction(worker.url()));
+                Some((selection, prediction))
+            };
+            self.pd_load.admit_with(select, !defer && !context.probe)
+        };
         if let Some((selection, attempt)) = &admitted {
+            let deferred = attempt.decode_pending_commit();
             if kv_aware_ops(prefill_policy.as_ref()).is_some() {
                 crate::metrics::RouterMetrics::record_pd_kv_decision(
                     selection.prefill.new_prefill_tokens,
@@ -591,8 +823,12 @@ impl PdRouterBase {
                     selection.prefill.fallback_reason,
                 );
             }
-            if let Some(outcome) = selection.decode.affinity_outcome {
-                crate::metrics::RouterMetrics::record_pd_affinity_decision("decode", outcome);
+            // A deferred decode decision is provisional, so its affinity
+            // outcome is recorded by the commit, not here.
+            if !deferred {
+                if let Some(outcome) = selection.decode.affinity_outcome {
+                    crate::metrics::RouterMetrics::record_pd_affinity_decision("decode", outcome);
+                }
             }
             // Selection indices come from these same slices, so the lookups
             // cannot fail today. If future filtering ever makes them fail,
@@ -602,17 +838,21 @@ impl PdRouterBase {
             // accounting of record); discovery pools rebuild their workers
             // per request, so for them the counters are write-only until
             // those workers are persisted.
-            if let (Some(prefill_worker), Some(decode_worker)) = (
-                prefill_workers.get(selection.prefill.worker_index),
-                decode_workers.get(selection.decode.worker_index),
-            ) {
-                attempt.attach_workers(prefill_worker.clone(), decode_worker.clone());
+            if let Some(prefill_worker) = prefill_workers.get(selection.prefill.worker_index) {
+                if deferred {
+                    attempt.attach_prefill_worker(prefill_worker.clone());
+                } else if let Some(decode_worker) =
+                    decode_workers.get(selection.decode.worker_index)
+                {
+                    attempt.attach_workers(prefill_worker.clone(), decode_worker.clone());
+                }
             }
             debug!(
                 version = 1,
                 route = context.route,
                 prefill_policy = prefill_policy.name(),
                 decode_policy = decode_policy.name(),
+                decode_deferred = deferred,
                 fallback = ?selection.prefill.fallback_reason,
                 new_prefill_tokens = ?selection.prefill.new_prefill_tokens,
                 credited_prefix_tokens = ?selection.prefill.credited_prefix_tokens,
@@ -632,6 +872,7 @@ impl PdRouterBase {
             &[url.to_string()],
             self.worker_startup_timeout_secs,
             self.worker_startup_check_interval_secs,
+            self.api_key.as_deref(),
         )
         .await
         .map_err(|_| PDRouterError::HealthCheckFailed {
@@ -848,7 +1089,9 @@ impl PdRouterBase {
             worker_type,
             &self.circuit_breaker_config,
             None,
-        );
+            self.api_key.as_deref(),
+        )
+        .map_err(|reason| PDRouterError::InvalidConfiguration { reason })?;
 
         if workers
             .iter()
@@ -875,52 +1118,113 @@ impl PdRouterBase {
         self.worker_registry.register(worker_arc.clone());
         let model_id = worker_arc.model_id();
         let policy = self.policy_registry.on_worker_added(model_id, None);
-        if policy.name() == "cache_aware" {
-            if let Some(cache_aware) = policy
-                .as_any()
-                .downcast_ref::<crate::policies::CacheAwarePolicy>()
-            {
-                let model_workers = self.worker_registry.get_by_model_fast(model_id);
-                cache_aware.init_workers(&model_workers);
-            }
+        if let Some(cache_aware) = cache_aware_policy(policy.as_ref()) {
+            let model_workers = self.worker_registry.get_by_model_fast(model_id);
+            cache_aware.init_workers(&model_workers);
+        }
+
+        // An add/remove interleave can briefly re-register a just-removed
+        // worker; the stale tenant self-heals on the next miss when
+        // choose_from_affinity prunes tenants it cannot place.
+        match worker_arc.worker_type() {
+            WorkerType::Prefill { .. } => self.add_prefill_role_tenant(worker_arc.as_ref()),
+            WorkerType::Decode => self.add_decode_role_tenant(worker_arc.as_ref()),
+            // Only Prefill and Decode track role-specific policy trees;
+            // Regular workers register through the general per-model
+            // policy refreshed above.
+            _ => {}
+        }
+    }
+
+    /// Registers exactly this worker as a root tenant in the prefill role
+    /// policy, without re-walking the pool.
+    fn add_prefill_role_tenant(&self, worker: &dyn Worker) {
+        self.add_role_policy_tenant(self.policy_registry.get_prefill_policy().as_ref(), worker);
+    }
+
+    /// Same as [`Self::add_prefill_role_tenant`] for the decode role
+    /// policy instance.
+    fn add_decode_role_tenant(&self, worker: &dyn Worker) {
+        self.add_role_policy_tenant(self.policy_registry.get_decode_policy().as_ref(), worker);
+    }
+
+    fn add_role_policy_tenant(&self, policy: &dyn LoadBalancingPolicy, worker: &dyn Worker) {
+        if let Some(cache_aware) = cache_aware_policy(policy) {
+            cache_aware.add_worker(worker);
+        }
+    }
+
+    /// Evicts a removed prefill server's tenants from the prefill role policy.
+    fn evict_prefill_role_tenants(&self, url: &str) {
+        self.evict_role_policy_tenants(self.policy_registry.get_prefill_policy().as_ref(), url);
+    }
+
+    /// Evicts a removed decode server's tenants from the decode role policy.
+    fn evict_decode_role_tenants(&self, url: &str) {
+        self.evict_role_policy_tenants(self.policy_registry.get_decode_policy().as_ref(), url);
+    }
+
+    /// Role-tree eviction for a removed worker. The role tree is keyed by the
+    /// request's model (`CacheAwarePolicy::prepare_selection`), which the
+    /// removed worker's own label never predicts: P/D-native workers carry
+    /// the default label while their requests seed trees under every model
+    /// the requests name. The tenant's identity is the URL, and once the
+    /// worker is gone every entry under that URL is stale, so this sweeps
+    /// every model tree — mirroring the general-policy eviction above.
+    fn evict_role_policy_tenants(&self, policy: &dyn LoadBalancingPolicy, url: &str) {
+        if let Some(cache_aware) = cache_aware_policy(policy) {
+            cache_aware.remove_worker_by_url(url);
+        }
+    }
+
+    async fn unregister_kv_worker(&self, url: &str, decode: bool) {
+        let policy = if decode {
+            self.policy_registry.get_decode_policy()
+        } else {
+            self.policy_registry.get_prefill_policy()
+        };
+        let Some(kv) = kv_aware_ops(policy.as_ref()) else {
+            return;
+        };
+        match self.kv_state.as_ref() {
+            Some(state) => state.unregister_worker(url, kv).await,
+            None => kv.unregister_worker(url),
         }
     }
 
     pub async fn remove_prefill_server(&self, url: &str) -> Result<String, PDRouterError> {
         // A bare URL that is not registered as-is was expanded per DP rank.
         if !url.contains('@') && self.worker_registry.get_by_url(url).is_none() {
-            return self.remove_dp_expanded_workers(url, "prefill");
+            return self.remove_dp_expanded_workers(url, "prefill").await;
         }
 
-        // Exact URL match (with @rank or dp_size==1)
-        let model_id = match self.worker_registry.get_by_url(url) {
-            Some(worker) => worker.model_id().to_string(),
-            None => {
-                return Err(PDRouterError::WorkerNotFound {
-                    url: url.to_string(),
-                });
-            }
-        };
-
-        let removed = self.worker_registry.remove_by_url(url);
-
-        if removed.is_some() {
+        // Exact URL match (with @rank or dp_size==1). The registry takes
+        // its locks per call, so on the multithreaded runtime a concurrent
+        // same-URL registration on another worker thread can replace the
+        // worker between registry calls — the KV unregistration, the model
+        // bookkeeping and the role eviction below therefore derive from
+        // the worker remove_by_url returns, mirroring the DP-family path.
+        if let Some(removed) = self.worker_registry.remove_by_url(url) {
+            let model_id = removed.model_id().to_string();
+            let decode = matches!(removed.worker_type(), WorkerType::Decode);
+            self.unregister_kv_worker(url, decode).await;
             self.policy_registry.on_worker_removed(&model_id);
             if let Some(policy) = self.policy_registry.get_policy(&model_id) {
-                if policy.name() == "cache_aware" {
-                    if let Some(cache_aware) = policy
-                        .as_any()
-                        .downcast_ref::<crate::policies::CacheAwarePolicy>()
-                    {
-                        cache_aware.remove_worker_by_url(url);
-                    }
+                if let Some(cache_aware) = cache_aware_policy(policy.as_ref()) {
+                    cache_aware.remove_worker_by_url(url);
                 }
             }
-        }
-
-        if removed.is_some() {
-            info!("Removed prefill server: {}", url);
-            Ok(format!("Successfully removed prefill server: {}", url))
+            let removed_role = if decode { "decode" } else { "prefill" };
+            info!("Removed {} server: {}", removed_role, url);
+            match removed.worker_type() {
+                WorkerType::Prefill { .. } => self.evict_prefill_role_tenants(url),
+                WorkerType::Decode => self.evict_decode_role_tenants(url),
+                _ => {}
+            }
+            Ok(format!(
+                "Successfully removed {} server: {}",
+                removed_role, url
+            ))
         } else {
             Err(PDRouterError::WorkerNotFound {
                 url: url.to_string(),
@@ -930,43 +1234,31 @@ impl PdRouterBase {
 
     pub async fn remove_decode_server(&self, url: &str) -> Result<String, PDRouterError> {
         if !url.contains('@') && self.worker_registry.get_by_url(url).is_none() {
-            return self.remove_dp_expanded_workers(url, "decode");
+            return self.remove_dp_expanded_workers(url, "decode").await;
         }
 
-        let model_id = match self.worker_registry.get_by_url(url) {
-            Some(worker) => worker.model_id().to_string(),
-            None => {
-                return Err(PDRouterError::WorkerNotFound {
-                    url: url.to_string(),
-                });
-            }
-        };
-
-        let removed = self.worker_registry.remove_by_url(url);
-
-        if removed.is_some() {
-            if let Some(kv) = kv_aware_ops(self.policy_registry.get_decode_policy().as_ref()) {
-                kv.unregister_worker(url);
-            }
-            // Notify PolicyRegistry about the removed worker
+        // Same binding as remove_prefill_server above.
+        if let Some(removed) = self.worker_registry.remove_by_url(url) {
+            let model_id = removed.model_id().to_string();
+            let decode = matches!(removed.worker_type(), WorkerType::Decode);
+            self.unregister_kv_worker(url, decode).await;
             self.policy_registry.on_worker_removed(&model_id);
-
-            // Get the policy for this model to update cache-aware if needed
             if let Some(policy) = self.policy_registry.get_policy(&model_id) {
-                if policy.name() == "cache_aware" {
-                    if let Some(cache_aware) = policy
-                        .as_any()
-                        .downcast_ref::<crate::policies::CacheAwarePolicy>()
-                    {
-                        cache_aware.remove_worker_by_url(url);
-                    }
+                if let Some(cache_aware) = cache_aware_policy(policy.as_ref()) {
+                    cache_aware.remove_worker_by_url(url);
                 }
             }
-        }
-
-        if removed.is_some() {
-            info!("Removed decode server: {}", url);
-            Ok(format!("Successfully removed decode server: {}", url))
+            let removed_role = if decode { "decode" } else { "prefill" };
+            info!("Removed {} server: {}", removed_role, url);
+            match removed.worker_type() {
+                WorkerType::Prefill { .. } => self.evict_prefill_role_tenants(url),
+                WorkerType::Decode => self.evict_decode_role_tenants(url),
+                _ => {}
+            }
+            Ok(format!(
+                "Successfully removed {} server: {}",
+                removed_role, url
+            ))
         } else {
             Err(PDRouterError::WorkerNotFound {
                 url: url.to_string(),
@@ -977,31 +1269,38 @@ impl PdRouterBase {
     /// Remove all DP-expanded workers for a bare URL by prefix match.
     /// When a bare URL like "http://host:8000" was expanded into
     /// "http://host:8000@0", "@1", ..., "@N-1", this removes all of them.
-    fn remove_dp_expanded_workers(&self, url: &str, role: &str) -> Result<String, PDRouterError> {
+    async fn remove_dp_expanded_workers(
+        &self,
+        url: &str,
+        role: &str,
+    ) -> Result<String, PDRouterError> {
         let prefix = format!("{}@", url);
         let all_workers = self.worker_registry.get_all();
         let mut removed_count = 0;
         for w in all_workers.iter() {
             if w.url().starts_with(&prefix) {
-                let model_id = w.model_id().to_string();
-                if self.worker_registry.remove_by_url(w.url()).is_some() {
-                    if role == "decode" {
-                        if let Some(kv) =
-                            kv_aware_ops(self.policy_registry.get_decode_policy().as_ref())
-                        {
-                            kv.unregister_worker(w.url());
-                        }
-                    }
+                if let Some(removed) = self.worker_registry.remove_by_url(w.url()) {
+                    // A snapshot URL can be re-registered under a different
+                    // role or model mid-sweep, so all cleanup below follows
+                    // the worker remove_by_url returns (same returned-worker
+                    // invariant as the exact-URL paths).
+                    let model_id = removed.model_id().to_string();
+                    let decode = matches!(removed.worker_type(), WorkerType::Decode);
+                    self.unregister_kv_worker(removed.url(), decode).await;
                     self.policy_registry.on_worker_removed(&model_id);
                     if let Some(policy) = self.policy_registry.get_policy(&model_id) {
-                        if policy.name() == "cache_aware" {
-                            if let Some(cache_aware) = policy
-                                .as_any()
-                                .downcast_ref::<crate::policies::CacheAwarePolicy>(
-                            ) {
-                                cache_aware.remove_worker_by_url(w.url());
-                            }
+                        if let Some(cache_aware) = cache_aware_policy(policy.as_ref()) {
+                            cache_aware.remove_worker_by_url(removed.url());
                         }
+                    }
+                    match removed.worker_type() {
+                        WorkerType::Prefill { .. } => {
+                            self.evict_prefill_role_tenants(removed.url());
+                        }
+                        WorkerType::Decode => {
+                            self.evict_decode_role_tenants(removed.url());
+                        }
+                        _ => {}
                     }
                     removed_count += 1;
                 }
@@ -1046,6 +1345,7 @@ impl PdRouterBase {
                     urls,
                     ctx.router_config.worker_startup_timeout_secs,
                     ctx.router_config.worker_startup_check_interval_secs,
+                    ctx.router_config.api_key.as_deref(),
                 )
                 .await?;
             }
@@ -1077,9 +1377,20 @@ impl PdRouterBase {
                 worker_type,
                 &core_cb_config,
                 Some(&health_config),
-            ) {
+                ctx.router_config.api_key.as_deref(),
+            )? {
                 ctx.worker_registry.register(worker);
             }
+        }
+
+        if let Some(config) = &ctx.router_config.epd {
+            super::epd::EncoderStage::validate_consumers(
+                config,
+                ctx.worker_registry
+                    .get_prefill_workers()
+                    .iter()
+                    .map(|worker| worker.url()),
+            )?;
         }
 
         // Get all workers from registry for load monitoring
@@ -1134,14 +1445,28 @@ impl PdRouterBase {
         // Note: Health checking is now handled centrally by RouterManager
         // Individual routers no longer need to manage health checkers
 
-        let kv_state = if kv_aware_ops(prefill_policy.as_ref()).is_some() {
+        // Either stage may be the KV-aware one. Bind at construction through the
+        // same entry point as refresh so startup and periodic reconciliation
+        // cannot disagree about membership.
+        let kv_state = if Self::needs_kv_state(prefill_policy.as_ref(), decode_policy.as_ref()) {
             Some(
                 PdKvState::start(
                     ctx.client.clone(),
                     ctx.router_config.api_key.clone(),
+                    ctx.router_config.prefix_preparation_timeout(),
                     ctx.router_config.pd_kv_event_sources.clone(),
-                    ctx.worker_registry.get_prefill_workers(),
-                    prefill_policy.clone(),
+                    ctx.router_config.kv_connector,
+                    ctx.router_config.pd_worker_pairs.clone(),
+                    Arc::clone(&ctx.worker_registry),
+                    kv_aware_ops(prefill_policy.as_ref())
+                        .is_some()
+                        .then(|| prefill_policy.clone()),
+                    kv_aware_ops(decode_policy.as_ref())
+                        .is_some()
+                        .then(|| decode_policy.clone()),
+                    ctx.router_config.kv_event_strict_recovery,
+                    ctx.router_config.program_scheduling.is_none(),
+                    ctx.router_config.epd.is_none(),
                 )
                 .await,
             )
@@ -1161,6 +1486,7 @@ impl PdRouterBase {
             load_monitor_handle,
             client: ctx.client.clone(),
             api_key: ctx.router_config.api_key.clone(),
+            prefix_preparation_timeout: ctx.router_config.prefix_preparation_timeout(),
             circuit_breaker_config: core_cb_config,
             dp_size: fallback_dp_size,
         })
@@ -1342,6 +1668,7 @@ impl PdRouterBase {
         decode_workers: &[Arc<dyn Worker>],
     ) -> Response {
         let context = PdRequestContext {
+            worker_pairs: None,
             prefill_inputs: None,
             model_id: None,
             legacy_policy_input: None,
@@ -1349,8 +1676,12 @@ impl PdRouterBase {
             decode_cache: None,
             headers: None,
             affinity_key: None,
+            lora_name: None,
             cache_salt: None,
+            prefill_pricing: None,
+            decode_pricing: None,
             route: "/health_generate",
+            probe: true,
         };
         let (selection, _attempt) =
             match self.select_and_admit(prefill_workers, decode_workers, &context) {
@@ -1668,9 +1999,11 @@ impl PdRouterBase {
 }
 
 #[cfg(all(test, feature = "cpu", feature = "ready"))]
+#[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
     use super::*;
     use crate::core::{BasicWorker, DPAwareWorker, Worker, WorkerFactory, WorkerType};
+    use crate::policies::{KvAwareOps, KvRequestTokens};
 
     fn create_test_pd_router() -> PdRouterBase {
         let worker_registry = Arc::new(WorkerRegistry::new());
@@ -1688,6 +2021,7 @@ mod tests {
             load_monitor_handle: None,
             client: Client::new(),
             api_key: None,
+            prefix_preparation_timeout: Duration::from_secs(1),
             circuit_breaker_config: CircuitBreakerConfig::default(),
             dp_size: 1,
         }
@@ -1709,6 +2043,7 @@ mod tests {
             load_monitor_handle: None,
             client: Client::new(),
             api_key: None,
+            prefix_preparation_timeout: Duration::from_secs(1),
             circuit_breaker_config: CircuitBreakerConfig::default(),
             dp_size,
         }
@@ -1871,6 +2206,7 @@ mod tests {
         let prefill_workers = router.worker_registry.get_prefill_workers();
         let decode_workers = router.worker_registry.get_decode_workers();
         let context = PdRequestContext {
+            worker_pairs: None,
             prefill_inputs: None,
             model_id: None,
             legacy_policy_input: None,
@@ -1878,8 +2214,12 @@ mod tests {
             decode_cache: None,
             headers: None,
             affinity_key: None,
+            lora_name: None,
             cache_salt: None,
+            prefill_pricing: None,
+            decode_pricing: None,
             route: "/health_generate",
+            probe: true,
         };
         let (selection, attempt) = router
             .select_and_admit(&prefill_workers, &decode_workers, &context)
@@ -1899,6 +2239,7 @@ mod tests {
 
         let empty: Vec<Arc<dyn Worker>> = Vec::new();
         let context = PdRequestContext {
+            worker_pairs: None,
             prefill_inputs: None,
             model_id: None,
             legacy_policy_input: None,
@@ -1906,8 +2247,12 @@ mod tests {
             decode_cache: None,
             headers: None,
             affinity_key: None,
+            lora_name: None,
             cache_salt: None,
+            prefill_pricing: None,
+            decode_pricing: None,
             route: "/health_generate",
+            probe: true,
         };
         assert!(router.select_and_admit(&empty, &empty, &context).is_none());
         assert!(router.pd_load.snapshot().is_empty());
@@ -1978,6 +2323,721 @@ mod tests {
         let received = router.worker_loads.borrow().clone();
         assert_eq!(received.get("http://worker1"), Some(&10));
         assert_eq!(received.get("http://worker2"), Some(&5));
+    }
+
+    fn create_test_pd_router_with_cache_aware_roles() -> PdRouterBase {
+        let router = create_test_pd_router();
+        // CacheAwarePolicy::new() spawns a background eviction thread that
+        // never stops (Drop only drops the handle), so pin
+        // eviction_interval_secs: 0 like the in-crate cache_aware fixtures
+        // and do not leak a thread per test.
+        let prefill_policy: Arc<dyn LoadBalancingPolicy> = Arc::new(
+            crate::policies::CacheAwarePolicy::with_config(crate::policies::CacheAwareConfig {
+                eviction_interval_secs: 0,
+                ..Default::default()
+            }),
+        );
+        let decode_policy: Arc<dyn LoadBalancingPolicy> = Arc::new(
+            crate::policies::CacheAwarePolicy::with_config(crate::policies::CacheAwareConfig {
+                eviction_interval_secs: 0,
+                ..Default::default()
+            }),
+        );
+        router.policy_registry.set_prefill_policy(prefill_policy);
+        router.policy_registry.set_decode_policy(decode_policy);
+        router
+    }
+
+    fn prefill_test_worker(name: &str) -> Arc<dyn Worker> {
+        Arc::new(BasicWorker::new(
+            format!("http://{}:8000", name),
+            WorkerType::Prefill {
+                bootstrap_port: None,
+            },
+        ))
+    }
+
+    fn decode_test_worker(name: &str) -> Arc<dyn Worker> {
+        Arc::new(BasicWorker::new(
+            format!("http://{}:8000", name),
+            WorkerType::Decode,
+        ))
+    }
+
+    /// Affinity credit `tenant` holds for `text` in a role policy's trees,
+    /// via CacheAwarePolicy's test-only read API.
+    fn role_policy_credit(
+        policy: &Arc<dyn LoadBalancingPolicy>,
+        text: &str,
+        tenant: &str,
+    ) -> usize {
+        policy
+            .as_any()
+            .downcast_ref::<crate::policies::CacheAwarePolicy>()
+            .expect("these fixtures inject CacheAwarePolicy role policies")
+            .tenant_prefix_credit(text, tenant)
+    }
+
+    fn create_test_pd_router_with_kv_aware_roles() -> PdRouterBase {
+        let router = create_test_pd_router();
+        let prefill_policy: Arc<dyn LoadBalancingPolicy> = Arc::new(
+            crate::policies::KvAwarePolicy::new(crate::policies::CostParams::default()),
+        );
+        let decode_policy: Arc<dyn LoadBalancingPolicy> = Arc::new(
+            crate::policies::KvAwarePolicy::new(crate::policies::CostParams::default()),
+        );
+        router.policy_registry.set_prefill_policy(prefill_policy);
+        router.policy_registry.set_decode_policy(decode_policy);
+        router
+    }
+
+    /// The KvAwarePolicy injected into a role policy slot.
+    fn kv_role_policy(policy: &Arc<dyn LoadBalancingPolicy>) -> &crate::policies::KvAwarePolicy {
+        policy
+            .as_any()
+            .downcast_ref::<crate::policies::KvAwarePolicy>()
+            .expect("these fixtures inject KvAwarePolicy role policies")
+    }
+
+    #[test]
+    fn test_registration_initializes_role_policy_trees() {
+        let router = create_test_pd_router_with_cache_aware_roles();
+        let workers: Vec<Arc<dyn Worker>> = vec![
+            prefill_test_worker("prefill-a"),
+            prefill_test_worker("prefill-b"),
+        ];
+        for worker in &workers {
+            router.register_and_notify(worker.clone());
+        }
+
+        // register_and_notify used to only refresh the GENERAL per-model
+        // policy. The prefill ROLE policy tree stayed empty, so identical
+        // prompts matched no affinity and every selection fell into the
+        // no-tree random arm. With the role tree initialized, the first
+        // distinct prompt takes the deterministic cold path (least_loaded)
+        // and every following identical selection must pin to the same
+        // worker instead of flipping at random.
+        let policy = router.policy_registry.get_prefill_policy();
+        let text = "shared prompt prefix for role policy affinity";
+        let first = policy
+            .select_worker_with_headers(&workers, Some(text), None)
+            .expect("prefill role policy must select a worker");
+        for _ in 0..9 {
+            let again = policy
+                .select_worker_with_headers(&workers, Some(text), None)
+                .expect("prefill role policy must select a worker again");
+            assert_eq!(
+                again, first,
+                "identical prompts must stick to the same prefill worker"
+            );
+        }
+    }
+
+    /// Which role's policy, worker shape, and remove endpoint the shared
+    /// eviction core drives.
+    #[derive(Clone, Copy)]
+    enum RemoveRole {
+        Prefill,
+        Decode,
+    }
+
+    impl RemoveRole {
+        fn policy(self, router: &PdRouterBase) -> Arc<dyn LoadBalancingPolicy> {
+            match self {
+                Self::Prefill => router.policy_registry.get_prefill_policy(),
+                Self::Decode => router.policy_registry.get_decode_policy(),
+            }
+        }
+
+        fn test_worker(self, name: &str) -> Arc<dyn Worker> {
+            match self {
+                Self::Prefill => prefill_test_worker(name),
+                Self::Decode => decode_test_worker(name),
+            }
+        }
+
+        async fn remove(&self, router: &PdRouterBase, url: &str) -> Result<String, PDRouterError> {
+            match self {
+                Self::Prefill => router.remove_prefill_server(url).await,
+                Self::Decode => router.remove_decode_server(url).await,
+            }
+        }
+    }
+
+    /// Shared discriminative core for the prefill/decode eviction tests:
+    /// pin a prompt on one role worker, sanity-check its full-text credit,
+    /// remove the pinned worker through the role's remove endpoint, and
+    /// verify the role tree already carries no stale tenant before the next
+    /// selection — then that cold routing recovers over the survivors via
+    /// least_loaded.
+    async fn assert_removal_evicts_role_tenants(role: RemoveRole) {
+        let router = create_test_pd_router_with_cache_aware_roles();
+        let workers: Vec<Arc<dyn Worker>> = ["a", "b", "c"]
+            .iter()
+            .map(|name| role.test_worker(name))
+            .collect();
+        for worker in &workers {
+            router.register_and_notify(worker.clone());
+        }
+
+        // The full-text insert pins the shared prompt to some worker (the
+        // cold path is least_loaded over all-zero loads), and a repeated
+        // identical selection must stay pinned.
+        let policy = role.policy(&router);
+        let text = "shared prompt prefix for role policy affinity";
+        let pinned = policy
+            .select_worker_with_headers(&workers, Some(text), None)
+            .expect("pin selection");
+        let pinned_url = workers[pinned].url().to_string();
+        let repeated = policy
+            .select_worker_with_headers(&workers, Some(text), None)
+            .expect("second identical selection");
+        assert_eq!(repeated, pinned, "identical prompt must stay pinned");
+
+        // Sanity-check the credit probe before removing anything: the
+        // pinned URL must hold full-text affinity credit right now.
+        assert_eq!(
+            role_policy_credit(&policy, text, &pinned_url),
+            text.chars().count(),
+            "pinned role worker must hold full-text credit before removal"
+        );
+
+        role.remove(&router, &pinned_url)
+            .await
+            .expect("remove the pinned role server");
+
+        // Inspect the role tree before any reselection: eviction must
+        // already have zeroed the retired URL's credit. This structural
+        // assertion is the real discriminant — a behavioral selection can
+        // no longer tell stale from cold on its own (both fall back to
+        // least_loaded and the stale branch self-heals mid-selection).
+        assert_eq!(
+            role_policy_credit(&policy, text, &pinned_url),
+            0,
+            "retired URL must hold no affinity credit after removal"
+        );
+
+        // Behavioral tail: with the tree cleaned the prompt has no tenant
+        // again and the cold path picks the idle survivor (index 1) via
+        // least_loaded(), after unbalancing the two remaining workers
+        // deterministically so the assertion below does not lean on
+        // least_loaded()'s tie-break placement.
+        let remaining: Vec<Arc<dyn Worker>> = workers
+            .iter()
+            .filter(|w| w.url() != pinned_url.as_str())
+            .cloned()
+            .collect();
+        for _ in 0..5 {
+            remaining[0].increment_load();
+        }
+        remaining[1].increment_load();
+        let selected = policy
+            .select_worker_with_headers(&remaining, Some(text), None)
+            .expect("post-removal selection");
+        assert_eq!(
+            selected, 1,
+            "post-removal routing must serve the prompt from an idle survivor"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_remove_prefill_server_evicts_role_policy_tenants() {
+        assert_removal_evicts_role_tenants(RemoveRole::Prefill).await;
+    }
+
+    #[tokio::test]
+    async fn test_role_eviction_covers_the_request_model_tree() {
+        let router = create_test_pd_router_with_cache_aware_roles();
+        let workers: Vec<Arc<dyn Worker>> = vec![
+            prefill_test_worker("prefill-a"),
+            prefill_test_worker("prefill-b"),
+        ];
+        for worker in &workers {
+            router.register_and_notify(worker.clone());
+        }
+
+        // The request path keys the role tree from the request's model
+        // (prepare_selection), never from the worker's label: unlabelled
+        // P/D workers carry the default label while their requests seed
+        // trees under every model the requests name. Eviction scoped to
+        // the removed worker's model therefore cannot reach the credits
+        // real traffic leaves behind. Drive the pin through the request
+        // entry, with the request naming a model.
+        let policy = router.policy_registry.get_prefill_policy();
+        let cache_aware = policy
+            .as_any()
+            .downcast_ref::<crate::policies::CacheAwarePolicy>()
+            .expect("fixture injects a CacheAwarePolicy role policy");
+        let model = "serving-model";
+        let pinned_prompt = [11, 12, 13, 14, 15, 16];
+        let pinned_text = crate::protocols::spec::cache_routing::token_ids(&pinned_prompt);
+        let pinned = cache_aware
+            .select_worker_with_inputs(
+                &workers,
+                KvRequestTokens::Shared(Some(&pinned_prompt)),
+                Some(model),
+                None,
+                None,
+                "prefill",
+            )
+            .expect("pin selection");
+        let repeated = cache_aware
+            .select_worker_with_inputs(
+                &workers,
+                KvRequestTokens::Shared(Some(&pinned_prompt)),
+                Some(model),
+                None,
+                None,
+                "prefill",
+            )
+            .expect("second identical selection");
+        assert_eq!(repeated, pinned, "identical prompts must stay pinned");
+        let pinned_url = workers[pinned].url().to_string();
+        let survivor = 1 - pinned;
+
+        // Sanity-check the credit probe before removing anything: the
+        // pinned URL must hold full-prompt credit in the request model's
+        // tree right now.
+        assert_eq!(
+            role_policy_credit(&policy, &pinned_text, &pinned_url),
+            pinned_text.chars().count(),
+            "pinned worker must hold request-model credit before removal"
+        );
+
+        // A live sibling's own tenant under the same model catches an
+        // eviction that overreaches: loading the pinned worker steers the
+        // sibling's distinct prompt onto the survivor via least_loaded.
+        let pinned_worker = &workers[pinned];
+        pinned_worker.increment_load();
+        let sibling_prompt = [21, 22, 23, 24, 25, 26];
+        let sibling_text = crate::protocols::spec::cache_routing::token_ids(&sibling_prompt);
+        let sibling = cache_aware
+            .select_worker_with_inputs(
+                &workers,
+                KvRequestTokens::Shared(Some(&sibling_prompt)),
+                Some(model),
+                None,
+                None,
+                "prefill",
+            )
+            .expect("sibling pin selection");
+        assert_eq!(
+            sibling, survivor,
+            "the loaded pinned worker must not take the sibling's cold pin"
+        );
+        let repeated_sibling = cache_aware
+            .select_worker_with_inputs(
+                &workers,
+                KvRequestTokens::Shared(Some(&sibling_prompt)),
+                Some(model),
+                None,
+                None,
+                "prefill",
+            )
+            .expect("second identical sibling selection");
+        assert_eq!(
+            repeated_sibling, sibling,
+            "the sibling's identical prompt must stay pinned to the survivor"
+        );
+        assert_eq!(
+            role_policy_credit(&policy, &sibling_text, workers[survivor].url()),
+            sibling_text.chars().count(),
+            "the survivor must hold its own credit before the removal"
+        );
+
+        router
+            .remove_prefill_server(&pinned_url)
+            .await
+            .expect("remove prefill server");
+
+        // The eviction must sweep every model tree for the retired URL —
+        // the request model's tree included — while the live sibling's
+        // tenant in the same tree keeps its full credit.
+        assert_eq!(
+            role_policy_credit(&policy, &pinned_text, &pinned_url),
+            0,
+            "eviction must reach the request model's tree, not just the retired worker's label tree"
+        );
+        assert_eq!(
+            role_policy_credit(&policy, &sibling_text, workers[survivor].url()),
+            sibling_text.chars().count(),
+            "a live sibling's tenant must keep its credit"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_remove_decode_server_evicts_role_policy_tenants() {
+        assert_removal_evicts_role_tenants(RemoveRole::Decode).await;
+    }
+
+    #[tokio::test]
+    async fn test_kv_unregistration_follows_the_removed_workers_type() {
+        let router = create_test_pd_router_with_kv_aware_roles();
+        let prefill_slot = router.policy_registry.get_prefill_policy();
+        let decode_slot = router.policy_registry.get_decode_policy();
+        let prefill_kv = kv_role_policy(&prefill_slot);
+        let decode_kv = kv_role_policy(&decode_slot);
+
+        // A decode worker removed through the prefill endpoint: the exact
+        // path must unregister the KV target from the DECODE role policy
+        // (the removed worker's type), not from the entry point's role.
+        let decode_worker = decode_test_worker("kv-decode-a");
+        router.register_and_notify(decode_worker.clone());
+        decode_kv.register_worker(decode_worker.as_ref(), None, None);
+        assert!(
+            decode_kv.target_registered(decode_worker.url()),
+            "the decode worker's KV target must register in the decode role policy"
+        );
+        router
+            .remove_prefill_server(decode_worker.url())
+            .await
+            .expect("remove the decode worker through the prefill endpoint");
+        assert!(
+            !decode_kv.target_registered(decode_worker.url()),
+            "the removed decode worker's KV target must leave the decode role policy"
+        );
+
+        // The mirrored mismatch pins the second exact path: a prefill
+        // worker removed through the decode endpoint.
+        let prefill_worker = prefill_test_worker("kv-prefill-a");
+        router.register_and_notify(prefill_worker.clone());
+        prefill_kv.register_worker(prefill_worker.as_ref(), None, None);
+        assert!(
+            prefill_kv.target_registered(prefill_worker.url()),
+            "the prefill worker's KV target must register in the prefill role policy"
+        );
+        router
+            .remove_decode_server(prefill_worker.url())
+            .await
+            .expect("remove the prefill worker through the decode endpoint");
+        assert!(
+            !prefill_kv.target_registered(prefill_worker.url()),
+            "the removed prefill worker's KV target must leave the prefill role policy"
+        );
+
+        // A mixed-role bare-URL family pins the DP sweep: each rank's KV
+        // target must leave its own role's policy, keyed by the returned
+        // worker's type — not by the prefix sweep's entry role.
+        let family_prefill = Arc::new(BasicWorker::new(
+            "http://kv-family:8000@0".to_string(),
+            WorkerType::Prefill {
+                bootstrap_port: None,
+            },
+        ));
+        let family_decode = Arc::new(BasicWorker::new(
+            "http://kv-family:8000@1".to_string(),
+            WorkerType::Decode,
+        ));
+        router.register_and_notify(family_prefill.clone());
+        router.register_and_notify(family_decode.clone());
+        prefill_kv.register_worker(family_prefill.as_ref(), None, None);
+        decode_kv.register_worker(family_decode.as_ref(), None, None);
+        assert!(prefill_kv.target_registered(family_prefill.url()));
+        assert!(decode_kv.target_registered(family_decode.url()));
+        router
+            .remove_prefill_server("http://kv-family:8000")
+            .await
+            .expect("remove the mixed-role DP family through the bare URL");
+        assert!(
+            !prefill_kv.target_registered(family_prefill.url()),
+            "the family's prefill rank must leave the prefill role policy"
+        );
+        assert!(
+            !decode_kv.target_registered(family_decode.url()),
+            "the family's decode rank must leave the decode role policy"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_remove_dp_expanded_decode_evicts_role_policy_tenants() {
+        let router = create_test_pd_router_with_cache_aware_roles();
+        // A DP-expanded family (bare "http://decode-a:8000" registered per
+        // rank as "...@0"/"...@1", the same URL band DPAwareWorker builds)
+        // plus two standalone decode workers for the post-removal
+        // least_loaded check.
+        let workers: Vec<Arc<dyn Worker>> = vec![
+            Arc::new(BasicWorker::new(
+                "http://decode-a:8000@0".to_string(),
+                WorkerType::Decode,
+            )),
+            Arc::new(BasicWorker::new(
+                "http://decode-a:8000@1".to_string(),
+                WorkerType::Decode,
+            )),
+            decode_test_worker("decode-b"),
+            decode_test_worker("decode-c"),
+        ];
+        for worker in &workers {
+            router.register_and_notify(worker.clone());
+        }
+
+        // Steer the cold pin selection into the DP-expanded family:
+        // least_loaded must never reach the standalone workers, otherwise
+        // which worker wins the zero-load tie is random.
+        for standalone in &workers[2..] {
+            for _ in 0..5 {
+                standalone.increment_load();
+            }
+        }
+
+        // Pin the shared prompt to a rank of the expanded family.
+        let policy = router.policy_registry.get_decode_policy();
+        let text = "shared prompt prefix for role policy affinity";
+        let pinned = policy
+            .select_worker_with_headers(&workers, Some(text), None)
+            .expect("pin selection");
+        assert!(
+            workers[pinned].url().starts_with("http://decode-a:8000@"),
+            "fixture expects the pin inside the DP-expanded family"
+        );
+        let pinned_url = workers[pinned].url().to_string();
+        assert_eq!(
+            role_policy_credit(&policy, text, &pinned_url),
+            text.chars().count(),
+            "pinned rank must hold full-text credit before removal"
+        );
+        let repeated = policy
+            .select_worker_with_headers(&workers, Some(text), None)
+            .expect("second identical selection");
+        assert_eq!(repeated, pinned, "identical prompt must stay pinned");
+
+        // The bare family URL is not registered as-is, so removing it
+        // routes to remove_dp_expanded_workers(url, "decode"); every
+        // expanded rank's tenant must leave the decode role tree,
+        // whichever rank the prompt was pinned to.
+        router
+            .remove_decode_server("http://decode-a:8000")
+            .await
+            .expect("remove DP-expanded decode servers");
+
+        // Inspect the decode role tree before any reselection: EVERY
+        // expanded rank of the family must have lost its credit, not just
+        // the one the prompt happened to be pinned to.
+        for rank in &workers[..2] {
+            assert_eq!(
+                role_policy_credit(&policy, text, rank.url()),
+                0,
+                "every expanded rank must be evicted from the decode role tree"
+            );
+        }
+        let remaining: Vec<Arc<dyn Worker>> = workers
+            .iter()
+            .filter(|w| !w.url().starts_with("http://decode-a:8000@"))
+            .cloned()
+            .collect();
+        assert_eq!(
+            remaining.len(),
+            2,
+            "family removal must leave the two standalone workers"
+        );
+    }
+
+    #[test]
+    fn test_affinity_survives_subsequent_registration() {
+        let router = create_test_pd_router_with_cache_aware_roles();
+        let workers: Vec<Arc<dyn Worker>> = vec![
+            prefill_test_worker("prefill-a"),
+            prefill_test_worker("prefill-b"),
+        ];
+        for worker in &workers {
+            router.register_and_notify(worker.clone());
+        }
+
+        // Pin the prompt, then load the pinned worker so a re-init that
+        // dropped existing bindings would visibly change the selection.
+        let policy = router.policy_registry.get_prefill_policy();
+        let text = "shared prompt prefix for role policy affinity";
+        let pinned = policy
+            .select_worker_with_headers(&workers, Some(text), None)
+            .expect("pin selection");
+        let pinned_url = workers[pinned].url().to_string();
+        for _ in 0..5 {
+            workers[pinned].increment_load();
+        }
+
+        // Registering a third, idle worker must ADD tenants without
+        // disturbing existing bindings: init_workers keeps trees via
+        // entry().or_insert_with, so the pinned prompt stays with the
+        // originally pinned worker even though the new one is idle.
+        let late = prefill_test_worker("prefill-c");
+        router.register_and_notify(late.clone());
+        let mut all = workers.clone();
+        all.push(late);
+
+        let selected = policy
+            .select_worker_with_headers(&all, Some(text), None)
+            .expect("post-registration selection");
+        assert_eq!(
+            all[selected].url(),
+            pinned_url,
+            "affinity must survive a later registration: init_workers must not drop existing prefix bindings"
+        );
+    }
+    #[tokio::test]
+    async fn test_remove_bare_url_family_evicts_decode_ranks_from_decode_tree() {
+        let router = create_test_pd_router_with_cache_aware_roles();
+        // A bare-URL family carrying BOTH roles (shared-port rig): rank @0
+        // is prefill, @1 decode, plus two standalone decode workers for
+        // the post-removal least_loaded check. Deletion in
+        // remove_dp_expanded_workers matches purely by URL prefix, so
+        // removing the family through the prefill entry point still
+        // deletes the decode rank — its tenants must be evicted from the
+        // decode role tree too, not only the caller's role.
+        let workers: Vec<Arc<dyn Worker>> = vec![
+            Arc::new(BasicWorker::new(
+                "http://shared:8000@0".to_string(),
+                WorkerType::Prefill {
+                    bootstrap_port: None,
+                },
+            )),
+            Arc::new(BasicWorker::new(
+                "http://shared:8000@1".to_string(),
+                WorkerType::Decode,
+            )),
+            decode_test_worker("decode-b"),
+            decode_test_worker("decode-c"),
+        ];
+        for worker in &workers {
+            router.register_and_notify(worker.clone());
+        }
+
+        // Steer the cold path onto the decode rank @1, then pin there via
+        // the decode role policy: every other worker is loaded so
+        // least_loaded deterministically picks @1 instead of leaving the
+        // pin to a random zero-load tie.
+        for worker in &workers {
+            if worker.url() != "http://shared:8000@1" {
+                for _ in 0..5 {
+                    worker.increment_load();
+                }
+            }
+        }
+        let policy = router.policy_registry.get_decode_policy();
+        let text = "shared prompt prefix for role policy affinity";
+        let pinned = policy
+            .select_worker_with_headers(&workers, Some(text), None)
+            .expect("pin selection");
+        assert!(
+            matches!(workers[pinned].worker_type(), WorkerType::Decode),
+            "fixture expects the pin on the decode rank"
+        );
+        let repeated = policy
+            .select_worker_with_headers(&workers, Some(text), None)
+            .expect("second identical selection");
+        assert_eq!(repeated, pinned, "identical prompt must stay pinned");
+
+        // Sanity-check the credit probe before removing anything. The pin
+        // lives on the decode rank's entry in the decode role tree.
+        assert_eq!(
+            role_policy_credit(&policy, text, workers[pinned].url()),
+            text.chars().count(),
+            "pinned decode rank must hold full-text credit before removal"
+        );
+
+        // Warm the prefill role tree as well by pinning the same prompt on
+        // the prefill rank @0: without credit on the prefill side, the
+        // post-removal zero-credit assertion below would pass vacuously
+        // even if the prefill eviction arm were skipped. @0 is the only
+        // prefill worker, so a single-element slice pins it
+        // deterministically.
+        let prefill_policy = router.policy_registry.get_prefill_policy();
+        let prefill_candidates: Vec<Arc<dyn Worker>> = vec![workers[0].clone()];
+        let prefill_pin = prefill_policy
+            .select_worker_with_headers(&prefill_candidates, Some(text), None)
+            .expect("prefill pin selection");
+        assert_eq!(
+            prefill_pin, 0,
+            "fixture expects the pin on the prefill rank"
+        );
+        assert_eq!(
+            role_policy_credit(&prefill_policy, text, "http://shared:8000@0"),
+            text.chars().count(),
+            "prefill rank must hold full-text credit before removal"
+        );
+
+        // The bare family URL is not registered as-is, so the prefill
+        // entry point routes to remove_dp_expanded_workers(url, "prefill").
+        router
+            .remove_prefill_server("http://shared:8000")
+            .await
+            .expect("remove shared-family servers");
+
+        // Inspect BOTH role trees before any reselection: the worker_type
+        // dispatch must clean each rank from the tree of its own role —
+        // the decode rank from the decode tree and the prefill rank from
+        // the prefill tree.
+        assert_eq!(
+            role_policy_credit(&policy, text, "http://shared:8000@1"),
+            0,
+            "decode rank must be evicted from the decode role tree"
+        );
+        assert_eq!(
+            role_policy_credit(&prefill_policy, text, "http://shared:8000@0"),
+            0,
+            "prefill rank must be evicted from the prefill role tree"
+        );
+        let remaining: Vec<Arc<dyn Worker>> = workers
+            .iter()
+            .filter(|w| !w.url().starts_with("http://shared:8000@"))
+            .cloned()
+            .collect();
+        assert_eq!(
+            remaining.len(),
+            2,
+            "family removal must leave the standalone decode workers"
+        );
+    }
+    #[tokio::test]
+    async fn test_exact_url_removal_evicts_role_tenants_by_worker_type() {
+        let router = create_test_pd_router_with_cache_aware_roles();
+        // Exact-URL removal must evict the role tree that actually owns
+        // the removed worker, not the role named by the entry point: the
+        // registry removes whatever worker the URL points at, so if a
+        // decode worker's exact URL reaches remove_prefill_server, its
+        // tenants must still leave the DECODE role tree.
+        let workers: Vec<Arc<dyn Worker>> = vec![
+            decode_test_worker("decode-a"),
+            decode_test_worker("decode-b"),
+            decode_test_worker("decode-c"),
+        ];
+        for worker in &workers {
+            router.register_and_notify(worker.clone());
+        }
+
+        let policy = router.policy_registry.get_decode_policy();
+        let text = "shared prompt prefix for role policy affinity";
+        let pinned = policy
+            .select_worker_with_headers(&workers, Some(text), None)
+            .expect("pin selection");
+        let pinned_url = workers[pinned].url().to_string();
+        let repeated = policy
+            .select_worker_with_headers(&workers, Some(text), None)
+            .expect("second identical selection");
+        assert_eq!(repeated, pinned, "identical prompt must stay pinned");
+
+        // Sanity-check the credit probe before removing anything.
+        assert_eq!(
+            role_policy_credit(&policy, text, &pinned_url),
+            text.chars().count(),
+            "pinned decode worker must hold full-text credit before removal"
+        );
+
+        // The pinned URL is registered as-is, so this takes the exact-URL
+        // branch of remove_prefill_server; the removed worker is a decode
+        // worker spelled through the prefill entry point.
+        router
+            .remove_prefill_server(&pinned_url)
+            .await
+            .expect("exact-URL removal through the prefill entry point");
+
+        // Inspect the decode role tree before any reselection: only the
+        // tree owning the removed worker (decode here, not the role named
+        // by the entry point) must have had the credit zeroed.
+        assert_eq!(
+            role_policy_credit(&policy, text, &pinned_url),
+            0,
+            "exact-URL removal must evict the credit from the tree owning the worker"
+        );
     }
 
     // ============= Concurrent Operations Tests =============
@@ -2338,8 +3398,8 @@ mod tests {
         assert_eq!(workers.len(), 4);
     }
 
-    #[test]
-    fn test_remove_dp_expanded_workers_by_prefix() {
+    #[tokio::test]
+    async fn test_remove_dp_expanded_workers_by_prefix() {
         let router = create_test_pd_router_with_dp(4);
         let bare_url = "http://10.0.0.1:8000";
 
@@ -2358,15 +3418,17 @@ mod tests {
         assert_eq!(router.worker_registry.get_prefill_workers().len(), 4);
 
         // Remove by bare URL prefix
-        let result = router.remove_dp_expanded_workers(bare_url, "prefill");
+        let result = router.remove_dp_expanded_workers(bare_url, "prefill").await;
         assert!(result.is_ok());
         assert_eq!(router.worker_registry.get_prefill_workers().len(), 0);
     }
 
-    #[test]
-    fn test_remove_dp_expanded_workers_not_found() {
+    #[tokio::test]
+    async fn test_remove_dp_expanded_workers_not_found() {
         let router = create_test_pd_router_with_dp(4);
-        let result = router.remove_dp_expanded_workers("http://nonexistent:8000", "prefill");
+        let result = router
+            .remove_dp_expanded_workers("http://nonexistent:8000", "prefill")
+            .await;
         assert!(result.is_err());
     }
 
@@ -2444,7 +3506,9 @@ mod tests {
         assert_eq!(workers.len(), 8, "2 hosts × 4 ranks = 8 workers");
 
         // Remove one host's workers
-        let result = router.remove_dp_expanded_workers("http://10.0.0.1:8000", "prefill");
+        let result = router
+            .remove_dp_expanded_workers("http://10.0.0.1:8000", "prefill")
+            .await;
         assert!(result.is_ok());
         assert_eq!(
             router.worker_registry.get_prefill_workers().len(),
@@ -2455,92 +3519,87 @@ mod tests {
 }
 
 #[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
 mod admission_tests {
-    use super::super::pd_types::PdLoadSample;
+    use super::super::pd_types::{PdLoadSample, StagePricing};
     use super::*;
     use crate::core::{BasicWorker, DPAwareWorker};
-    use crate::policies::{
-        AffinityKey, CostParams, KvAwarePolicy, RequestHeaders, RoundRobinPolicy,
-    };
+    use crate::policies::{AffinityKey, KvAwarePolicy, RequestHeaders, RoundRobinPolicy};
 
+    #[cfg(all(feature = "cpu", feature = "ready"))]
     fn prefix_policy_with_blocks(
         p: &[Arc<dyn Worker>],
         tokens: &[u32],
         stored_blocks: usize,
-        params: CostParams,
     ) -> KvAwarePolicy {
-        use crate::kv_index::{
-            CacheKey, HashMode, KvBlockIndexer, ResidencyOwner, RoutableTarget, StorageTier,
-        };
-        let policy = KvAwarePolicy::new(params);
-        let index = Arc::new(KvBlockIndexer::new());
-        let hashes = KvAwarePolicy::local_hashes(tokens, 16);
-        let blocks: Vec<_> = hashes
-            .into_iter()
-            .enumerate()
-            .take(stored_blocks)
-            .map(|(i, hash)| (Arc::<str>::from(format!("block-{i}")), hash))
-            .collect();
-        index.store(
-            0,
-            ResidencyOwner::Worker {
-                source: Arc::from(p[1].base_url()),
-                dp_rank: 0,
-                incarnation: 0,
-            },
-            StorageTier::Device,
-            None,
-            &blocks,
-        );
-        for worker in p {
+        use crate::kv_index::source::test_support::{full_binding, warm_full};
+        use crate::kv_index::{CacheKey, RoutableTarget};
+
+        let policy = KvAwarePolicy::default();
+        let stored_tokens = (tokens.len() / 16).min(stored_blocks) * 16;
+        for (i, worker) in p.iter().enumerate() {
+            let target = RoutableTarget {
+                instance_id: Arc::from(worker.base_url()),
+                dp_rank: worker.dp_rank().unwrap_or(0) as u32,
+            };
+            let binding = Arc::new(full_binding(target.clone(), 16));
+            binding.begin_empty(0);
+            if i == 1 {
+                warm_full(&binding, 0, &tokens[..stored_tokens]);
+            }
             policy.register_target_with_cache_identity(
                 worker.url(),
-                RoutableTarget {
-                    instance_id: Arc::from(worker.base_url()),
-                    dp_rank: 0,
-                },
+                target,
                 CacheKey {
                     model: Arc::from("model"),
-                    hash_mode: HashMode::Sha256,
                     block_size: 16,
                 },
-                index.clone(),
+                binding,
             );
         }
         policy
     }
 
+    #[cfg(all(feature = "cpu", feature = "ready"))]
     fn resident_prefix_policy(p: &[Arc<dyn Worker>], tokens: &[u32]) -> KvAwarePolicy {
-        prefix_policy_with_blocks(p, tokens, usize::MAX, CostParams::default())
+        prefix_policy_with_blocks(p, tokens, usize::MAX)
     }
 
     fn token_inputs(
         p: &[Arc<dyn Worker>],
         tokens: &[u32],
         policy: &KvAwarePolicy,
-    ) -> HashMap<String, super::super::pd_types::PdPrefillInput> {
-        p.iter()
+    ) -> (
+        HashMap<String, PdPrefillInput>,
+        crate::policies::PdWorkPrices,
+    ) {
+        let prompts: Arc<[Vec<u32>]> = Arc::from([tokens.to_vec()]);
+        let inputs: Vec<_> = p
+            .iter()
+            .map(|worker| (worker.as_ref(), prompts.as_ref(), true))
+            .collect();
+        let prices = kv_aware_ops(policy)
+            .unwrap()
+            .prepare_prefill_prices(&inputs, &mut crate::policies::PromptHashes::new())
+            .unwrap();
+        let inputs = p
+            .iter()
             .map(|worker| {
                 (
                     worker.base_url().to_owned(),
-                    super::super::pd_types::PdPrefillInput {
-                        prompts: Some(Arc::from(vec![tokens.to_vec()])),
-                        work_by_rank: HashMap::from([(
-                            worker.dp_rank(),
-                            kv_aware_ops(policy).unwrap().estimate_prefill_work(&[(
-                                worker.as_ref(),
-                                &[tokens.to_vec()],
-                                true,
-                            )])[0],
-                        )]),
+                    PdPrefillInput {
+                        prompts: Some(prompts.clone()),
+                        image: None,
                         allow_credit: true,
                         fallback_reason: None,
                     },
                 )
             })
-            .collect()
+            .collect();
+        (inputs, prices)
     }
 
+    #[cfg(all(feature = "cpu", feature = "ready"))]
     #[test]
     fn pd_prefix_credit_changes_placement_and_charges_exact_attempt_work() {
         let manager = Arc::new(PdLoadManager::default());
@@ -2553,18 +3612,25 @@ mod admission_tests {
             .unwrap();
         assert_eq!(colocated.worker_index, 1);
         assert_eq!(colocated.new_prefill_tokens, 1);
-        let inputs = token_inputs(&p, &tokens, &policy);
+        let (inputs, prices) = token_inputs(&p, &tokens, &policy);
+        let validated = prices.validate(&p);
         let mut context = context();
         context.prefill_inputs = Some(&inputs);
+        context.prefill_pricing = Some(StagePricing::Validated(&validated));
         let (first, a) = manager
-            .admit(|loads| select_pd_pair(loads, &p, &d, &policy, &policy, &context))
+            .admit(|loads| select_pd_pair(loads, &p, &d, &policy, &policy, &context, true))
             .unwrap();
         assert_eq!(first.prefill.worker_index, 1); // Warm P wins over the first idle P.
         assert_eq!(first.prefill.new_prefill_tokens, Some(1));
         assert_eq!(first.prefill.credited_prefix_tokens, Some(32));
+        let prediction = context
+            .prefill_prediction(p[first.prefill.worker_index].url())
+            .unwrap();
+        assert_eq!(prediction.target().instance_id.as_ref(), p[1].base_url());
+        assert_eq!(prediction.cached_tokens(), Some(32));
         assert_eq!(first.prefill.fallback_reason, None);
         let (second, b) = manager
-            .admit(|loads| select_pd_pair(loads, &p, &d, &policy, &policy, &context))
+            .admit(|loads| select_pd_pair(loads, &p, &d, &policy, &policy, &context, true))
             .unwrap();
         assert_eq!(second.prefill.worker_index, 1);
         assert_eq!(second.prefill.score, Some(2.0));
@@ -2590,11 +3656,147 @@ mod admission_tests {
                 ..Default::default()
             },
         );
-        let selection = select_pd_pair(&loads, &p, &d, &policy, &policy, &context).unwrap();
+        let selection = select_pd_pair(&loads, &p, &d, &policy, &policy, &context, true).unwrap();
         assert_eq!(selection.prefill.worker_index, 0); // Token backlog outweighs warm residency.
         assert_eq!(selection.prefill.new_prefill_tokens, Some(33));
     }
 
+    #[cfg(all(feature = "cpu", feature = "ready"))]
+    #[test]
+    fn pd_clear_after_pricing_removes_only_the_revoked_candidates_credit() {
+        use crate::kv_index::source::test_support::{event_batch, full_binding, warm_full};
+        use crate::kv_index::{CacheKey, KVEvent, RoutableTarget};
+        use crate::policies::{KvAwareOps, PromptHashes};
+
+        let policy = KvAwarePolicy::default();
+        let prompts = [vec![42; 33]];
+        // Same engine URL, independent rank snapshots and prices.
+        let workers: Vec<Arc<dyn Worker>> = (0..2)
+            .map(|rank| {
+                Arc::new(DPAwareWorker::new(
+                    "http://worker:8000".into(),
+                    rank,
+                    2,
+                    WorkerType::Decode,
+                )) as Arc<dyn Worker>
+            })
+            .collect();
+        let mut sources = Vec::new();
+        for (index, (worker, warm)) in workers.iter().zip([32, 16]).enumerate() {
+            let target = RoutableTarget {
+                instance_id: worker.base_url().into(),
+                dp_rank: index as u32,
+            };
+            let source = Arc::new(full_binding(target.clone(), 16));
+            source.begin_empty(0);
+            warm_full(&source, 0, &prompts[0][..warm]);
+            policy.register_target_with_cache_identity(
+                worker.url(),
+                target,
+                CacheKey {
+                    model: "model".into(),
+                    block_size: 16,
+                },
+                source.clone(),
+            );
+            sources.push(source);
+        }
+        let inputs: Vec<_> = workers
+            .iter()
+            .map(|worker| (worker.as_ref(), prompts.as_slice(), true))
+            .collect();
+        let prices = policy
+            .prepare_decode_prices(&inputs, &mut PromptHashes::new(), false)
+            .unwrap();
+        let (prefill_inputs, prefill_prices) = token_inputs(&workers, &prompts[0], &policy);
+        let other_decode = pool("other-decode", 1);
+        let manager = PdLoadManager::default();
+        let loads = Loads::from([(
+            (Stage::Decode, PdEndpoint::for_worker(workers[0].as_ref())),
+            PdLoadSample {
+                active_decode_tokens: 10,
+                ..Default::default()
+            },
+        )]);
+        let select_decode = |prices: &crate::policies::ValidatedWorkPrices<'_>| {
+            let decode_context = PdRequestContext {
+                decode_pricing: Some(StagePricing::Validated(prices)),
+                ..context()
+            };
+            select_decode_stage(&loads, &workers, &policy, &decode_context).unwrap()
+        };
+
+        // Occupancy alone picks rank 1. Honoring its 17-token price while
+        // leaving rank 0 unpriced would pick rank 0 with 10 occupied tokens.
+        let partial = policy
+            .prepare_decode_prices(&inputs[1..], &mut PromptHashes::new(), false)
+            .unwrap();
+        assert_eq!(select_decode(&partial.validate(&workers)).worker_index, 1);
+
+        let select = |expected_tokens: [u64; 2], expected_worker: usize| {
+            let decode = prices.validate(&workers);
+            let tokens = decode.tokens();
+            assert_eq!(
+                [tokens[workers[0].url()], tokens[workers[1].url()]],
+                expected_tokens
+            );
+            assert_eq!(select_decode(&decode).worker_index, expected_worker);
+
+            let (selection, attempt) = {
+                let mut prefill_validated = None;
+                manager
+                    .admit(|loads| {
+                        let context = PdRequestContext {
+                            prefill_inputs: Some(&prefill_inputs),
+                            prefill_pricing: Some(
+                                StagePricing::Prepared(&prefill_prices)
+                                    .validate(&workers, &mut prefill_validated),
+                            ),
+                            ..context()
+                        };
+                        let work = context.prefill_work(workers[0].url()).unwrap();
+                        assert_eq!(work.new_prefill_tokens, expected_tokens[0]);
+                        assert!(work.placement_verified);
+                        assert_eq!(
+                            context
+                                .prefill_prediction(workers[0].url())
+                                .as_ref()
+                                .and_then(|prediction| prediction.cached_tokens()),
+                            (expected_tokens[0] == 1).then_some(32),
+                        );
+                        select_pd_pair(
+                            loads,
+                            &workers,
+                            &other_decode,
+                            &policy,
+                            &policy,
+                            &context,
+                            true,
+                        )
+                    })
+                    .unwrap()
+            };
+            let expected = expected_tokens[expected_worker];
+            assert_eq!(selection.prefill.worker_index, expected_worker);
+            assert_eq!(selection.prefill.new_prefill_tokens, Some(expected));
+            assert_eq!(
+                sample(&manager, Stage::Prefill, &selection.prefill.endpoint).active_prefill_tokens,
+                expected
+            );
+            drop(attempt);
+            assert!(manager.snapshot().is_empty());
+        };
+        select([1, 17], 0);
+        sources[0]
+            .apply_batch(
+                1,
+                &event_batch(vec![KVEvent::AllBlocksCleared(Default::default())]),
+            )
+            .unwrap();
+        select([33, 17], 1);
+    }
+
+    #[cfg(all(feature = "cpu", feature = "ready"))]
     #[test]
     fn prefill_backlog_shifts_to_idle_worker() {
         let p = pool("p", 2);
@@ -2606,16 +3808,18 @@ mod admission_tests {
         let tokens: Vec<u32> = (0..400).collect();
         let mut context = context();
 
-        let policy = prefix_policy_with_blocks(&p, &tokens, 12, CostParams::default());
-        let inputs = token_inputs(&p, &tokens, &policy);
+        let policy = prefix_policy_with_blocks(&p, &tokens, 12);
+        let (inputs, prices) = token_inputs(&p, &tokens, &policy);
+        let validated = prices.validate(&p);
         context.prefill_inputs = Some(&inputs);
+        context.prefill_pricing = Some(StagePricing::Validated(&validated));
         let manager = Arc::new(PdLoadManager::default());
         let (first, a) = manager
-            .admit(|loads| select_pd_pair(loads, &p, &d, &policy, &policy, &context))
+            .admit(|loads| select_pd_pair(loads, &p, &d, &policy, &policy, &context, true))
             .unwrap();
         assert_eq!(first.prefill.worker_index, 1);
         let (second, b) = manager
-            .admit(|loads| select_pd_pair(loads, &p, &d, &policy, &policy, &context))
+            .admit(|loads| select_pd_pair(loads, &p, &d, &policy, &policy, &context, true))
             .unwrap();
         assert_eq!(
             second.prefill.worker_index, 0,
@@ -2624,6 +3828,7 @@ mod admission_tests {
         drop((a, b));
     }
 
+    #[cfg(all(feature = "cpu", feature = "ready"))]
     #[test]
     fn unknown_inflight_work_forces_one_unit_consistent_pool_fallback() {
         let manager = Arc::new(PdLoadManager::default());
@@ -2632,13 +3837,15 @@ mod admission_tests {
         let tokens: Vec<u32> = (0..33).collect();
         let policy = resident_prefix_policy(&p, &tokens);
         let (_, unknown) = manager
-            .admit(|loads| select_pd_pair(loads, &p, &d, &policy, &policy, &context()))
+            .admit(|loads| select_pd_pair(loads, &p, &d, &policy, &policy, &context(), true))
             .unwrap();
-        let inputs = token_inputs(&p, &tokens, &policy);
+        let (inputs, prices) = token_inputs(&p, &tokens, &policy);
+        let validated = prices.validate(&p);
         let mut context = context();
         context.prefill_inputs = Some(&inputs);
+        context.prefill_pricing = Some(StagePricing::Validated(&validated));
         let (selection, known) = manager
-            .admit(|loads| select_pd_pair(loads, &p, &d, &policy, &policy, &context))
+            .admit(|loads| select_pd_pair(loads, &p, &d, &policy, &policy, &context, true))
             .unwrap();
         assert_eq!(
             selection.prefill.fallback_reason,
@@ -2646,6 +3853,14 @@ mod admission_tests {
         );
         assert_eq!(selection.prefill.new_prefill_tokens, Some(33));
         assert_eq!(selection.prefill.credited_prefix_tokens, Some(0));
+        assert_eq!(
+            context
+                .prefill_prediction(p[selection.prefill.worker_index].url())
+                .as_ref()
+                .and_then(|prediction| prediction.cached_tokens()),
+            Some(32)
+        );
+        assert!(unknown.kv_observation().is_none());
         drop((unknown, known));
         assert!(manager.snapshot().is_empty());
     }
@@ -2663,6 +3878,7 @@ mod admission_tests {
 
     fn context() -> PdRequestContext<'static> {
         PdRequestContext {
+            worker_pairs: None,
             prefill_inputs: None,
             model_id: None,
             legacy_policy_input: Some("original request"),
@@ -2670,9 +3886,34 @@ mod admission_tests {
             decode_cache: None,
             headers: None,
             affinity_key: None,
+            lora_name: None,
             cache_salt: None,
+            prefill_pricing: None,
+            decode_pricing: None,
             route: "/v1/completions",
+            probe: false,
         }
+    }
+
+    #[test]
+    fn hybrid_pair_filter_applies_to_both_stages() {
+        let p = pool("p", 2);
+        let d = pool("d", 2);
+        let allowed = HashSet::from([(
+            PdEndpoint::for_worker(p[1].as_ref()),
+            PdEndpoint::for_worker(d[0].as_ref()),
+        )]);
+        let mut context = context();
+        context.worker_pairs = Some(&allowed);
+        let policy = KvAwarePolicy::default();
+        assert!(!decode_policy_can_defer(&policy, &context));
+        let selected =
+            select_pd_pair(&Loads::new(), &p, &d, &policy, &policy, &context, true).unwrap();
+        assert_eq!(selected.prefill.worker_index, 1);
+        assert_eq!(selected.decode.worker_index, 0);
+        let empty = HashSet::new();
+        context.worker_pairs = Some(&empty);
+        assert!(select_pd_pair(&Loads::new(), &p, &d, &policy, &policy, &context, true).is_none());
     }
 
     fn admit(
@@ -2682,12 +3923,52 @@ mod admission_tests {
     ) -> (PdSelection, PdAttempt) {
         let policy = KvAwarePolicy::default();
         manager
-            .admit(|loads| select_pd_pair(loads, p, d, &policy, &policy, &context()))
+            .admit(|loads| select_pd_pair(loads, p, d, &policy, &policy, &context(), true))
             .unwrap()
+    }
+
+    /// Deferral is a claim about the policy, not a user switch: only a policy
+    /// that can re-decide from live state gets to commit at dispatch.
+    #[test]
+    fn deferral_requires_a_policy_that_can_redecide_at_dispatch() {
+        use crate::policies::{CacheAwarePolicy, KvRequestTokens, WorkerTokenInputs};
+
+        let decode_pool = pool("d", 2);
+        let kv = KvAwarePolicy::default();
+        assert!(decode_policy_can_defer(&kv, &context()));
+
+        let cache = CacheAwarePolicy::new();
+        // Without the prepared prefix selection a dispatch-time cache_aware
+        // decision would silently degrade to load, so admission keeps its pick.
+        assert!(!decode_policy_can_defer(&cache, &context()));
+        let tokens: WorkerTokenInputs = [(
+            decode_pool[0].base_url().to_string(),
+            Arc::from([vec![1u32, 2, 3, 4]]),
+        )]
+        .into_iter()
+        .collect();
+        let prepared = cache
+            .prepare_selection(
+                &decode_pool,
+                KvRequestTokens::PerWorker(&tokens),
+                None,
+                None,
+                None,
+            )
+            .expect("prefix selection");
+        let prepared_context = PdRequestContext {
+            decode_cache: Some(&prepared),
+            ..context()
+        };
+        assert!(decode_policy_can_defer(&cache, &prepared_context));
+
+        let round_robin = RoundRobinPolicy::default();
+        assert!(!decode_policy_can_defer(&round_robin, &context()));
     }
 
     fn context_with_session(session: &str) -> PdRequestContext<'static> {
         PdRequestContext {
+            worker_pairs: None,
             prefill_inputs: None,
             model_id: None,
             legacy_policy_input: Some("original request"),
@@ -2695,8 +3976,12 @@ mod admission_tests {
             decode_cache: None,
             headers: None,
             affinity_key: Some(affinity_key(session)),
+            lora_name: None,
             cache_salt: None,
+            prefill_pricing: None,
+            decode_pricing: None,
             route: "/v1/completions",
+            probe: false,
         }
     }
 
@@ -2719,7 +4004,7 @@ mod admission_tests {
         context: &PdRequestContext<'_>,
     ) -> (PdSelection, PdAttempt) {
         manager
-            .admit(|loads| select_pd_pair(loads, p, d, policy, policy, context))
+            .admit(|loads| select_pd_pair(loads, p, d, policy, policy, context, true))
             .unwrap()
     }
 
@@ -2729,6 +4014,222 @@ mod admission_tests {
             .get(&(stage, endpoint.clone()))
             .copied()
             .unwrap_or_default()
+    }
+
+    #[test]
+    fn deferred_admission_leaves_decode_uncommitted_until_dispatch() {
+        let manager = Arc::new(PdLoadManager::default());
+        let p = pool("p", 1);
+        let d = pool("d", 2);
+        let policy = KvAwarePolicy::default();
+        let (_, attempt) = manager
+            .admit_deferred(|loads| {
+                select_pd_pair(loads, &p, &d, &policy, &policy, &context(), false)
+            })
+            .unwrap();
+
+        // Nothing is charged for the provisional decode pick.
+        assert!(attempt.decode_pending_commit());
+        assert!(attempt.decode_endpoint().is_none());
+        assert!(manager
+            .snapshot()
+            .keys()
+            .all(|(stage, _)| *stage == Stage::Prefill));
+
+        // The commitment sees the live snapshot and charges exactly once.
+        let decision = manager
+            .commit_decode(&attempt, |loads| {
+                select_decode_stage(loads, &d, &policy, &context())
+            })
+            .unwrap();
+        assert!(!attempt.decode_pending_commit());
+        assert_eq!(attempt.decode_endpoint(), Some(decision.endpoint.clone()));
+        let pending = sample(&manager, Stage::Decode, &decision.endpoint);
+        // The placeholder had no known prompt length.
+        assert_eq!(
+            (
+                pending.pending_decode_requests,
+                pending.unknown_decode_requests,
+                pending.pending_decode_tokens
+            ),
+            (1, 1, 0)
+        );
+        // A second commit is a no-op on the books.
+        assert!(manager
+            .commit_decode(&attempt, |loads| {
+                select_decode_stage(loads, &d, &policy, &context())
+            })
+            .is_none());
+        assert_eq!(
+            sample(&manager, Stage::Decode, &decision.endpoint).pending_decode_requests,
+            1
+        );
+        attempt.begin_decode();
+        let active = sample(&manager, Stage::Decode, &decision.endpoint);
+        assert_eq!(
+            (
+                active.active_decode_requests,
+                active.active_decode_tokens,
+                active.unknown_decode_requests
+            ),
+            (1, 0, 1)
+        );
+        attempt.finish_prefill();
+        drop(attempt);
+        assert!(manager.snapshot().is_empty());
+    }
+
+    #[cfg(all(feature = "cpu", feature = "ready"))]
+    #[test]
+    fn deferred_decode_commit_preserves_prefill_observation_and_full_context_charge() {
+        use crate::kv_index::observation::test_helpers::*;
+        let metrics = render(|| {
+            let manager = Arc::new(PdLoadManager::default());
+            let p = pool("p", 2);
+            let d = pool("d", 2);
+            let tokens: Vec<u32> = (0..33).collect();
+            let policy = resident_prefix_policy(&p, &tokens);
+            let (inputs, prices) = token_inputs(&p, &tokens, &policy);
+            let validated = prices.validate(&p);
+            let mut context = context();
+            context.prefill_inputs = Some(&inputs);
+            context.prefill_pricing = Some(StagePricing::Validated(&validated));
+            let (selection, attempt) = manager
+                .admit_with(
+                    |loads| {
+                        let selection =
+                            select_pd_pair(loads, &p, &d, &policy, &policy, &context, false)?;
+                        let prediction =
+                            context.prefill_prediction(p[selection.prefill.worker_index].url());
+                        Some((selection, prediction))
+                    },
+                    false,
+                )
+                .unwrap();
+            assert_eq!(selection.prefill.new_prefill_tokens, Some(1));
+            assert_eq!(selection.prefill.credited_prefix_tokens, Some(32));
+            let observation = attempt.kv_observation().unwrap().clone();
+            assert!(attempt.decode_pending_commit());
+            attempt.finish_prefill();
+            let decision = manager
+                .commit_decode(&attempt, |loads| {
+                    select_decode_stage(loads, &d, &policy, &context)
+                })
+                .unwrap();
+            let pending = sample(&manager, Stage::Decode, &decision.endpoint);
+            assert_eq!(pending.pending_decode_requests, 1);
+            assert_eq!(pending.decode_tokens(), Some(33));
+            assert_eq!(pending.unknown_decode_requests, 0);
+            assert!(manager
+                .commit_decode(&attempt, |loads| {
+                    select_decode_stage(loads, &d, &policy, &context)
+                })
+                .is_none());
+            attempt.begin_decode();
+            let active = sample(&manager, Stage::Decode, &decision.endpoint);
+            assert_eq!(active.pending_decode_tokens, 0);
+            assert_eq!(active.active_decode_tokens, 33);
+            assert!(Arc::ptr_eq(&observation, attempt.kv_observation().unwrap()));
+            observation.record_once(Ok(32));
+            attempt.finish_decode();
+            attempt.release();
+            drop(attempt);
+            drop(observation);
+            assert!(manager.snapshot().is_empty());
+        });
+        assert!(has_outcome(&metrics, "observed", "none"), "{metrics}");
+        assert!(
+            metrics.contains("vllm_router_kv_actual_cached_tokens_count 1"),
+            "{metrics}"
+        );
+        assert!(
+            metrics
+                .contains("vllm_router_kv_cached_token_absolute_error_sum{direction=\"exact\"} 0"),
+            "{metrics}"
+        );
+    }
+
+    #[test]
+    fn abandoned_deferred_attempt_cannot_commit_a_decode() {
+        let manager = Arc::new(PdLoadManager::default());
+        let p = pool("p", 1);
+        let d = pool("d", 1);
+        let policy = KvAwarePolicy::default();
+        let (_, attempt) = manager
+            .admit_deferred(|loads| {
+                select_pd_pair(loads, &p, &d, &policy, &policy, &context(), false)
+            })
+            .unwrap();
+        attempt.finish_prefill();
+        // A cancelled request closes the unbound state before dispatch.
+        attempt.finish_decode();
+        assert!(manager
+            .commit_decode(&attempt, |loads| {
+                select_decode_stage(loads, &d, &policy, &context())
+            })
+            .is_none());
+        assert!(manager.snapshot().is_empty());
+
+        // A refused commit keeps the attempt open, so a retry can still land.
+        let (_, retry) = manager
+            .admit_deferred(|loads| {
+                select_pd_pair(loads, &p, &d, &policy, &policy, &context(), false)
+            })
+            .unwrap();
+        assert!(manager.commit_decode(&retry, |_| None).is_none());
+        assert!(retry.decode_pending_commit());
+        assert!(manager
+            .commit_decode(&retry, |loads| {
+                select_decode_stage(loads, &d, &policy, &context())
+            })
+            .is_some());
+        drop(retry);
+        assert!(manager.snapshot().is_empty());
+    }
+
+    #[test]
+    fn provisional_decode_pick_does_not_consume_the_tie_cursor() {
+        let manager = Arc::new(PdLoadManager::default());
+        let p = pool("p", 1);
+        let d = pool("d", 2);
+        let policy = KvAwarePolicy::default();
+
+        // A pickup that may be discarded must leave the policy untouched, or the
+        // commitment starts one tie step late and the rotation degrades.
+        let provisional: Vec<_> = (0..3)
+            .map(|_| {
+                let (selection, attempt) = manager
+                    .admit_deferred(|loads| {
+                        select_pd_pair(loads, &p, &d, &policy, &policy, &context(), false)
+                    })
+                    .unwrap();
+                drop(attempt);
+                selection.decode.endpoint.http_url
+            })
+            .collect();
+        assert!(
+            provisional.windows(2).all(|pair| pair[0] == pair[1]),
+            "provisional pick moved: {provisional:?}"
+        );
+
+        // The commitment advances the cursor once per request, so idle ties rotate.
+        let committed: Vec<_> = (0..2)
+            .map(|_| {
+                let (_, attempt) = manager
+                    .admit_deferred(|loads| {
+                        select_pd_pair(loads, &p, &d, &policy, &policy, &context(), false)
+                    })
+                    .unwrap();
+                manager
+                    .commit_decode(&attempt, |loads| {
+                        select_decode_stage(loads, &d, &policy, &context())
+                    })
+                    .expect("the commitment should land")
+                    .endpoint
+                    .http_url
+            })
+            .collect();
+        assert_ne!(committed[0], committed[1]);
     }
 
     #[test]
@@ -2806,6 +4307,7 @@ mod admission_tests {
         ))
     }
 
+    #[cfg(all(feature = "cpu", feature = "ready"))]
     #[test]
     fn decode_affinity_does_not_filter_prefill_token_cost_candidates() {
         let manager = Arc::new(PdLoadManager::default());
@@ -2815,9 +4317,11 @@ mod admission_tests {
         let policy = resident_prefix_policy(&p, &tokens).with_shared_affinity(Arc::new(
             crate::policies::KvAffinityTable::with_ttl(Some(Duration::from_secs(1800))),
         ));
-        let inputs = token_inputs(&p, &tokens, &policy);
+        let (inputs, prices) = token_inputs(&p, &tokens, &policy);
+        let validated = prices.validate(&p);
         let mut ctx = context_with_session("session-a");
         ctx.prefill_inputs = Some(&inputs);
+        ctx.prefill_pricing = Some(StagePricing::Validated(&validated));
         let (first, a) = admit_with(&manager, &p, &d, &policy, &ctx);
         assert_eq!(first.prefill.worker_index, 1);
         assert_eq!(first.prefill.new_prefill_tokens, Some(1));
@@ -2845,7 +4349,7 @@ mod admission_tests {
             .unwrap()
             .active_prefill_tokens = 40;
         let unbound_decode = KvAwarePolicy::default();
-        let next = select_pd_pair(&loads, &p, &d, &policy, &unbound_decode, &ctx).unwrap();
+        let next = select_pd_pair(&loads, &p, &d, &policy, &unbound_decode, &ctx, true).unwrap();
         assert_eq!(next.prefill.worker_index, 0);
         assert_eq!(next.prefill.new_prefill_tokens, Some(33));
         assert_eq!(next.prefill.affinity_outcome, None);
@@ -2980,9 +4484,34 @@ mod admission_tests {
         let d = pool("d", 1);
         let policy = KvAwarePolicy::default();
         assert!(manager
-            .admit(|loads| select_pd_pair(loads, &p, &d, &policy, &RejectDecode, &context()))
+            .admit(|loads| select_pd_pair(loads, &p, &d, &policy, &RejectDecode, &context(), true))
             .is_none());
         assert!(manager.snapshot().is_empty());
+    }
+
+    #[test]
+    fn cold_prefill_ties_use_every_worker_in_an_idle_pool() {
+        let manager = Arc::new(PdLoadManager::default());
+        let p = pool("p", 3);
+        let d = pool("d", 1);
+        let policy = KvAwarePolicy::default();
+        let tokens: Vec<u32> = (0..33).collect();
+        let (inputs, prices) = token_inputs(&p, &tokens, &policy);
+        let validated = prices.validate(&p);
+        let mut ctx = context();
+        ctx.prefill_inputs = Some(&inputs);
+        ctx.prefill_pricing = Some(StagePricing::Validated(&validated));
+
+        // Every admission starts from an idle pool again, so the same
+        // equal-cost tie is met on each turn.
+        let mut seen = [false; 3];
+        for _ in 0..32 {
+            let (selection, attempt) = admit_with(&manager, &p, &d, &policy, &ctx);
+            assert_eq!(selection.prefill.new_prefill_tokens, Some(33));
+            seen[selection.prefill.worker_index] = true;
+            drop(attempt);
+        }
+        assert_eq!(seen, [true, true, true], "equal costs must use every P");
     }
 
     #[test]
@@ -3022,7 +4551,15 @@ mod admission_tests {
         assert_eq!(second.decode.endpoint.dp_rank, Some(1));
         let policy = KvAwarePolicy::default();
         assert!(manager
-            .admit(|loads| select_pd_pair(loads, &p, &pool("d", 1), &policy, &policy, &context()))
+            .admit(|loads| select_pd_pair(
+                loads,
+                &p,
+                &pool("d", 1),
+                &policy,
+                &policy,
+                &context(),
+                true,
+            ))
             .is_none());
         drop((a, b));
         let (_, attempt) = admit(&manager, &p, &pool("d", 1));
@@ -3091,7 +4628,7 @@ mod admission_tests {
             manager
                 .admit(|loads| {
                     let mut selection =
-                        select_pd_pair(loads, &p, &d, &policy, &policy, &context())?;
+                        select_pd_pair(loads, &p, &d, &policy, &policy, &context(), true)?;
                     selection.prefill.new_prefill_tokens = Some(tokens);
                     Some(selection)
                 })
@@ -3108,6 +4645,23 @@ mod admission_tests {
         assert_eq!(
             sample(&manager, Stage::Prefill, &selection.prefill.endpoint).active_prefill_tokens,
             31
+        );
+        let decode = sample(&manager, Stage::Decode, &selection.decode.endpoint);
+        assert_eq!(
+            (decode.pending_decode_tokens, decode.active_decode_tokens),
+            (48, 0)
+        );
+        a.begin_decode();
+        let decode = sample(&manager, Stage::Decode, &selection.decode.endpoint);
+        assert_eq!(
+            (decode.pending_decode_tokens, decode.active_decode_tokens),
+            (31, 17)
+        );
+        a.finish_decode();
+        let decode = sample(&manager, Stage::Decode, &selection.decode.endpoint);
+        assert_eq!(
+            (decode.pending_decode_tokens, decode.active_decode_tokens),
+            (31, 0)
         );
         drop((a, b));
         assert!(manager.snapshot().is_empty());
@@ -3152,7 +4706,7 @@ mod admission_tests {
         context.headers = Some(&headers);
         let policy = LegacyPolicy;
         let (second, b) = manager
-            .admit(|loads| select_pd_pair(loads, &p, &d, &policy, &policy, &context))
+            .admit(|loads| select_pd_pair(loads, &p, &d, &policy, &policy, &context, true))
             .unwrap();
         assert_ne!(first.prefill.endpoint, second.prefill.endpoint);
         assert_ne!(first.decode.endpoint, second.decode.endpoint);
@@ -3192,6 +4746,7 @@ mod admission_tests {
                             &prefill_policy,
                             &decode_policy,
                             &context(),
+                            true,
                         )
                     })
                     .unwrap();
@@ -3210,13 +4765,13 @@ mod admission_tests {
         let rr = RoundRobinPolicy::new();
         let kv = KvAwarePolicy::default();
         let (_, a) = manager
-            .admit(|loads| select_pd_pair(loads, &p, &d, &rr, &kv, &context()))
+            .admit(|loads| select_pd_pair(loads, &p, &d, &rr, &kv, &context(), true))
             .unwrap();
         let (second, b) = manager
-            .admit(|loads| select_pd_pair(loads, &p, &d, &rr, &kv, &context()))
+            .admit(|loads| select_pd_pair(loads, &p, &d, &rr, &kv, &context(), true))
             .unwrap();
         assert_eq!(second.prefill.score, None);
-        assert_eq!(second.decode.score, Some(2.0));
+        assert_eq!(second.decode.score, Some(1.0));
         drop((a, b));
     }
 
@@ -3242,6 +4797,7 @@ mod admission_tests {
         };
         fn ctx(model: &str) -> PdRequestContext<'_> {
             PdRequestContext {
+                worker_pairs: None,
                 prefill_inputs: None,
                 model_id: Some(model),
                 legacy_policy_input: Some("original request"),
@@ -3249,8 +4805,12 @@ mod admission_tests {
                 decode_cache: None,
                 headers: None,
                 affinity_key: None,
+                lora_name: None,
                 cache_salt: None,
+                prefill_pricing: None,
+                decode_pricing: None,
                 route: "/v1/completions",
+                probe: false,
             }
         }
 
@@ -3261,14 +4821,14 @@ mod admission_tests {
             unlabeled("http://p2"),
         ];
         let (selection, attempt) = manager
-            .admit(|loads| select_pd_pair(loads, &p, &d, &policy, &policy, &ctx("model-b")))
+            .admit(|loads| select_pd_pair(loads, &p, &d, &policy, &policy, &ctx("model-b"), true))
             .unwrap();
         assert_eq!(selection.prefill.endpoint.http_url, "http://p1");
         drop(attempt);
 
         // Request for model-c: only the unlabeled worker keeps it routable.
         let (selection, attempt) = manager
-            .admit(|loads| select_pd_pair(loads, &p, &d, &policy, &policy, &ctx("model-c")))
+            .admit(|loads| select_pd_pair(loads, &p, &d, &policy, &policy, &ctx("model-c"), true))
             .unwrap();
         assert_eq!(selection.prefill.endpoint.http_url, "http://p2");
         drop(attempt);
@@ -3280,7 +4840,15 @@ mod admission_tests {
         ];
         assert!(manager
             .admit(|loads| {
-                select_pd_pair(loads, &only_labeled, &d, &policy, &policy, &ctx("model-c"))
+                select_pd_pair(
+                    loads,
+                    &only_labeled,
+                    &d,
+                    &policy,
+                    &policy,
+                    &ctx("model-c"),
+                    true,
+                )
             })
             .is_none());
         assert!(manager.snapshot().is_empty());

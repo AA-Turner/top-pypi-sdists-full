@@ -1,0 +1,1 @@
+import"./rolldown-runtime-CWfV2p-C.js";import{t as e}from"./redirect-CtzN33zE.js";var decodeQueryParam=e=>{try{return decodeURIComponent(e)}catch{return null}},getSafePreviousFullPath=t=>{let n=t.previousFullPath,r=Array.isArray(n)?n[0]:n;if(!r)return null;let i=decodeQueryParam(r);return i&&e(i,window.location.origin,``)||null};export{getSafePreviousFullPath as t};

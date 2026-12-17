@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: liger_kernel
-Version: 0.8.6
+Version: 0.8.7
 Summary: Efficient Triton kernels for LLM Training
 License: BSD 2-CLAUSE LICENSE
         Copyright 2024 LinkedIn Corporation 
@@ -42,7 +42,7 @@ Provides-Extra: cutedsl
 Requires-Dist: nvidia-cutlass-dsl>=4.6.0; extra == "cutedsl"
 Requires-Dist: apache-tvm-ffi>=0.1.0; extra == "cutedsl"
 Provides-Extra: lck
-Requires-Dist: liger-cute-kernels==0.8.6; extra == "lck"
+Requires-Dist: liger-cute-kernels==0.8.7; extra == "lck"
 Provides-Extra: dev
 Requires-Dist: transformers>=5.0.0; extra == "dev"
 Requires-Dist: matplotlib>=3.7.2; extra == "dev"
@@ -234,8 +234,9 @@ $ pip install "liger-kernel[lck]" "liger-cute-kernels[cu12]"
 ```
 
 The native LCK release wheel build remains on **CUDA 12.9** (CUDA Toolkit 12.9.1).
-The optional `cu12` extra installs `nvidia-nvshmem-cu12==3.6.5`; `cu13`
-installs `nvidia-nvshmem-cu13==3.6.5` for CUDA 13 source builds. Plain
+The optional `cu12` extra installs `nvidia-nvshmem-cu12==3.4.5`; `cu13`
+installs `nvidia-nvshmem-cu13==3.4.5` for CUDA 13 source builds, matching
+the NVSHMEM version required by PyTorch 2.13/2.14 CUDA 13 packages. Plain
 `liger-cute-kernels` does not install NVSHMEM. Select only one extra, matching
 the native wheel's build toolkit: extras select dependencies, not a different
 compiled wheel. CUDA 13 source builds currently work for Hopper, but the

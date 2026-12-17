@@ -26,4 +26,10 @@ class Shield(ConfigBuilder):
                 default_value=300_000,
                 type_cast=int,
             ),
+            ConfigOption(
+                canonical_name="shield.test_definitions_file",
+                default_value=None,
+                type_cast=str,
+                log_effective_config=False,
+            ),
         ]

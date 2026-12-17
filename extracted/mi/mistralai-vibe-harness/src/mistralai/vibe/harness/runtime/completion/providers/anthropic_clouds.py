@@ -56,6 +56,16 @@ _NAME = r"^[a-z0-9][a-z0-9-]*$"
 # `bedrock_base_url`, `bedrock_region`): a fix goes in both.
 _BEDROCK_REGIONAL_HOST = re.compile(r"^bedrock-runtime(?:-fips)?\.([a-z0-9-]+)\.amazonaws\.com$")
 _BEDROCK_MESSAGES_PATH = "/anthropic"
+# The locations whose host is not `<region>-aiplatform.googleapis.com`: the global endpoint and the
+# `us` and `eu` multi-region endpoints
+# (https://docs.cloud.google.com/vertex-ai/generative-ai/docs/partner-models/use-partner-models).
+# The local runtime's `build_vertex_base_url` (`_vertex.py`) and Mistral's foundry proxy also build
+# Vertex AI hosts: a change to this table goes in all three.
+_VERTEX_LOCATION_HOSTS = {
+    "global": "aiplatform.googleapis.com",
+    "us": "aiplatform.us.rep.googleapis.com",
+    "eu": "aiplatform.eu.rep.googleapis.com",
+}
 
 
 class _CloudAnthropicSettings(RuntimeModel, ModelFactSettings):
@@ -105,7 +115,7 @@ class VertexAnthropicCompletionConfig(_CloudAnthropicSettings):
     model: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
     # Both name the request's host and path, so they take only the characters Google's IDs use.
     project_id: Annotated[str, StringConstraints(pattern=_NAME)]
-    # A Vertex AI location, such as `us-east5`, or `global`.
+    # A Vertex AI location: a region such as `us-east5`, `global`, or the `us` or `eu` multi-region.
     region: Annotated[str, StringConstraints(pattern=_NAME)]
     # The variable that holds an access token; None uses Application Default Credentials.
     access_token_env_var: Annotated[str, StringConstraints(min_length=1)] | None = None
@@ -314,11 +324,7 @@ class VertexAnthropicCompletionProvider(_CloudAnthropicProvider):
         base_url: str | None = None,
         **kwargs: Unpack[_MessagesProviderArgs],
     ) -> None:
-        location_host = (
-            "aiplatform.googleapis.com"
-            if region == "global"
-            else f"{region}-aiplatform.googleapis.com"
-        )
+        location_host = _VERTEX_LOCATION_HOSTS.get(region, f"{region}-aiplatform.googleapis.com")
         super().__init__(base_url=base_url or f"https://{location_host}", **kwargs)
         self._project_id = project_id
         self._region = region

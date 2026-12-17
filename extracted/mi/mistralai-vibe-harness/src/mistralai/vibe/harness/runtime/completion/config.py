@@ -350,6 +350,8 @@ def _build_builtin_completion_provider(
             request_headers["x-affinity"] = config.affinity_id
         if config.bypass_guardrails:
             request_headers[GUARDRAIL_BYPASS_HEADER] = "true"
+        # The compile warns the Session when this drops a configured value.
+        own_sampling = provider_format.picks_own_sampling
         return MistralCompletionProvider(
             api_key=(
                 None
@@ -364,8 +366,8 @@ def _build_builtin_completion_provider(
             reasoning_support=reasoning_support,
             api_timeout=config.api_timeout,
             max_tokens=config.max_tokens,
-            temperature=config.temperature,
-            top_p=config.top_p,
+            temperature=None if own_sampling else config.temperature,
+            top_p=None if own_sampling else config.top_p,
             retry=config.retry,
             authorization=authorization,
             credentials=credentials,

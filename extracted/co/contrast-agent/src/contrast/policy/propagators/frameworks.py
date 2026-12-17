@@ -118,40 +118,6 @@ framework_propagators = [
         "target": "RETURN",
         "action": "SPLAT",
     },
-    CompositeNode(
-        {
-            "module": "falcon.util.uri",
-            "target": "RETURN",
-            "action": "SPLAT",
-        },
-        [
-            {
-                "method_name": ["encode", "encode_value"],
-                "source": "ARG_0,KWARG:uri",
-                "tags": ["URL_ENCODED"],
-            },
-            {
-                "method_name": "decode",
-                "source": "ARG_0,KWARG:encoded_uri",
-                "untags": ["URL_ENCODED"],
-            },
-            {
-                "method_name": "unquote_string",
-                "source": "ARG_0,KWARG:quoted",
-                "untags": ["URL_ENCODED"],
-            },
-        ],
-    ),
-    {
-        "module": "falcon.util.misc",
-        "method_name": "secure_filename",
-        "source": "ARG_0",
-        "target": "RETURN",
-        "action": "SPLAT",
-        # XPATH_ENCODED means that the string is path-traversal safe, but
-        # it is still UNTRUSTED because it may be dangerous for other rules
-        "tags": ["XPATH_ENCODED"],
-    },
     {
         "module": "werkzeug.security",
         "method_name": "safe_join",

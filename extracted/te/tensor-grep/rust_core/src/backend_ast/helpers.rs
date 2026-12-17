@@ -266,12 +266,12 @@ pub(super) fn common_ancestor_dir(files: &[PathBuf]) -> PathBuf {
     }
 }
 
-pub(super) fn search_path_with_prefilter(
+pub(super) fn search_path_with_prefilter_stats(
     pattern: &CompiledAstPattern,
     lang: SupportLang,
     path: &Path,
     prefilter_enabled: bool,
-) -> Result<Vec<AstMatch>> {
+) -> Result<AstSearchStats<AstMatch>> {
     let prefilter_literal = prefilter_enabled
         .then(|| extract_prefilter_literal(&pattern.pattern))
         .flatten();
@@ -279,69 +279,44 @@ pub(super) fn search_path_with_prefilter(
     // probes here: a replacement directory at the original spelling must never turn the
     // single-file operation into an unanchored recursive walk.
     if crate::safe_write::mcp_primary_target_for(path).is_some() {
-        return AstBackend::search_file_static(pattern, lang, prefilter_literal.as_deref(), path);
-    }
-    if !path.exists() {
-        anyhow::bail!("Path not found: {}", path.display());
-    }
-
-    if path.is_file() {
-        return AstBackend::search_file_static(pattern, lang, prefilter_literal.as_deref(), path);
-    }
-
-    let mut files = collect_ast_search_files(path, lang)?;
-    if prefilter_enabled {
-        let query_bits = crate::structural_index::extract_pattern_query_bits(
-            &pattern.pattern,
-            lang,
-            pattern.rust_function_signature_fallback.is_some(),
-        );
-        let (filtered, _stats) =
-            crate::structural_index::filter_candidates_with_stats(path, lang, &files, query_bits);
-        files = filtered;
-    }
-    let per_file_matches: Result<Vec<Vec<AstMatch>>> = files
-        .par_iter()
-        .map(|file| {
-            AstBackend::search_file_static(pattern, lang, prefilter_literal.as_deref(), file)
-        })
-        .collect();
-
-    let mut matches = Vec::new();
-    for file_matches in per_file_matches? {
-        matches.extend(file_matches);
-    }
-    Ok(matches)
-}
-
-pub(super) fn search_path_for_cli(
-    pattern: &CompiledAstPattern,
-    lang: SupportLang,
-    path: &Path,
-    prefilter_enabled: bool,
-) -> Result<Vec<AstCliFileMatches>> {
-    if !path.exists() {
-        anyhow::bail!("Path not found: {}", path.display());
-    }
-
-    let prefilter_literal = prefilter_enabled
-        .then(|| extract_prefilter_literal(&pattern.pattern))
-        .flatten();
-
-    if path.is_file() {
-        let matches = AstBackend::search_file_for_cli_static(
+        let (matches, oversized) = AstBackend::search_file_static_with_status(
             pattern,
             lang,
             prefilter_literal.as_deref(),
             path,
         )?;
-        if matches.is_empty() {
-            return Ok(Vec::new());
-        }
-        return Ok(vec![AstCliFileMatches {
-            file: path.to_path_buf(),
+        let oversized_paths = if oversized {
+            vec![path.to_path_buf()]
+        } else {
+            Vec::new()
+        };
+        return Ok(AstSearchStats {
             matches,
-        }]);
+            oversized_files: oversized_paths.len(),
+            oversized_paths,
+        });
+    }
+    if !path.exists() {
+        anyhow::bail!("Path not found: {}", path.display());
+    }
+
+    if path.is_file() {
+        let (matches, oversized) = AstBackend::search_file_static_with_status(
+            pattern,
+            lang,
+            prefilter_literal.as_deref(),
+            path,
+        )?;
+        let oversized_paths = if oversized {
+            vec![path.to_path_buf()]
+        } else {
+            Vec::new()
+        };
+        return Ok(AstSearchStats {
+            matches,
+            oversized_files: oversized_paths.len(),
+            oversized_paths,
+        });
     }
 
     let mut files = collect_ast_search_files(path, lang)?;
@@ -355,10 +330,10 @@ pub(super) fn search_path_for_cli(
             crate::structural_index::filter_candidates_with_stats(path, lang, &files, query_bits);
         files = filtered;
     }
-    let per_file_matches: Result<Vec<Vec<AstCliMatch>>> = files
+    let per_file_matches: Result<Vec<(Vec<AstMatch>, bool)>> = files
         .par_iter()
         .map(|file| {
-            AstBackend::search_file_for_cli_static(
+            AstBackend::search_file_static_with_status(
                 pattern,
                 lang,
                 prefilter_literal.as_deref(),
@@ -367,13 +342,99 @@ pub(super) fn search_path_for_cli(
         })
         .collect();
 
-    Ok(files
-        .into_iter()
-        .zip(per_file_matches?)
-        .filter_map(|(file, matches)| {
-            (!matches.is_empty()).then_some(AstCliFileMatches { file, matches })
+    let mut matches = Vec::new();
+    let mut oversized_paths = Vec::new();
+    for (file, (file_matches, oversized)) in files.into_iter().zip(per_file_matches?) {
+        if oversized {
+            oversized_paths.push(file);
+        }
+        matches.extend(file_matches);
+    }
+    Ok(AstSearchStats {
+        matches,
+        oversized_files: oversized_paths.len(),
+        oversized_paths,
+    })
+}
+
+pub(super) fn search_path_for_cli_stats(
+    pattern: &CompiledAstPattern,
+    lang: SupportLang,
+    path: &Path,
+    prefilter_enabled: bool,
+) -> Result<AstSearchStats<AstCliFileMatches>> {
+    if !path.exists() {
+        anyhow::bail!("Path not found: {}", path.display());
+    }
+
+    let prefilter_literal = prefilter_enabled
+        .then(|| extract_prefilter_literal(&pattern.pattern))
+        .flatten();
+
+    if path.is_file() {
+        let (matches, oversized) = AstBackend::search_file_for_cli_static_with_status(
+            pattern,
+            lang,
+            prefilter_literal.as_deref(),
+            path,
+        )?;
+        let oversized_paths = if oversized {
+            vec![path.to_path_buf()]
+        } else {
+            Vec::new()
+        };
+        return Ok(AstSearchStats {
+            matches: if matches.is_empty() {
+                Vec::new()
+            } else {
+                vec![AstCliFileMatches {
+                    file: path.to_path_buf(),
+                    matches,
+                }]
+            },
+            oversized_files: oversized_paths.len(),
+            oversized_paths,
+        });
+    }
+
+    let mut files = collect_ast_search_files(path, lang)?;
+    if prefilter_enabled {
+        let query_bits = crate::structural_index::extract_pattern_query_bits(
+            &pattern.pattern,
+            lang,
+            pattern.rust_function_signature_fallback.is_some(),
+        );
+        let (filtered, _stats) =
+            crate::structural_index::filter_candidates_with_stats(path, lang, &files, query_bits);
+        files = filtered;
+    }
+    let per_file_matches: Result<Vec<(Vec<AstCliMatch>, bool)>> = files
+        .par_iter()
+        .map(|file| {
+            AstBackend::search_file_for_cli_static_with_status(
+                pattern,
+                lang,
+                prefilter_literal.as_deref(),
+                file,
+            )
         })
-        .collect())
+        .collect();
+
+    let mut out = Vec::new();
+    let mut oversized_paths = Vec::new();
+    for (file, (matches, oversized)) in files.into_iter().zip(per_file_matches?) {
+        if oversized {
+            oversized_paths.push(file.clone());
+        }
+        if !matches.is_empty() {
+            out.push(AstCliFileMatches { file, matches });
+        }
+    }
+    Ok(AstSearchStats {
+        matches: out,
+        oversized_files: oversized_paths.len(),
+        oversized_paths,
+    })
 }
 
 /// Collects AST candidate files with ignore/type filters before parallel parsing.
@@ -490,22 +551,48 @@ pub(super) fn extract_prefilter_literal(pattern: &Pattern) -> Option<String> {
     Some(candidate.to_string())
 }
 
-pub(super) fn load_search_source(file: &Path) -> Result<Option<String>> {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AstSourceLoad {
+    Loaded(String),
+    SkippedEmptyOrBinary,
+    Oversized,
+}
+
+pub fn load_search_source_status(file: &Path) -> Result<AstSourceLoad> {
+    load_search_source_status_with_limit(file, MAX_REWRITE_FILE_BYTES)
+}
+
+pub fn load_search_source_status_with_limit(file: &Path, max_bytes: u64) -> Result<AstSourceLoad> {
     let target = crate::safe_write::open_target_or_mcp_primary(file)
         .with_context(|| format!("failed to anchor source file {}", file.display()))?;
     target.require_single_link()?;
-    if target.metadata()?.len() > MAX_REWRITE_FILE_BYTES {
-        return Ok(None);
+    if target.metadata()?.len() > max_bytes {
+        return Ok(AstSourceLoad::Oversized);
     }
-    let bytes = target
-        .read_bounded(MAX_REWRITE_FILE_BYTES)
-        .with_context(|| format!("failed to read source file {}", file.display()))?;
+    let bytes = match target.read_bounded(max_bytes) {
+        Ok(bytes) => bytes,
+        Err(err) if err.to_string().contains("-byte read limit:") => {
+            return Ok(AstSourceLoad::Oversized);
+        }
+        Err(err) => {
+            return Err(err)
+                .with_context(|| format!("failed to read source file {}", file.display()));
+        }
+    };
     if bytes.is_empty() || has_binary_bytes(&bytes) {
-        return Ok(None);
+        return Ok(AstSourceLoad::SkippedEmptyOrBinary);
     }
     let source = String::from_utf8(bytes)
         .map_err(|e| anyhow::anyhow!("invalid UTF-8 in {}: {e}", file.display()))?;
-    Ok(Some(source))
+    Ok(AstSourceLoad::Loaded(source))
+}
+
+#[cfg(test)]
+pub(super) fn load_search_source(file: &Path) -> Result<Option<String>> {
+    match load_search_source_status(file)? {
+        AstSourceLoad::Loaded(source) => Ok(Some(source)),
+        AstSourceLoad::SkippedEmptyOrBinary | AstSourceLoad::Oversized => Ok(None),
+    }
 }
 
 pub(super) fn has_binary_bytes(bytes: &[u8]) -> bool {
@@ -696,7 +783,7 @@ mod tests {
     }
 
     #[test]
-    fn rewrite_source_skips_files_over_the_existing_size_limit() {
+    fn rewrite_source_refuses_files_over_the_existing_size_limit() {
         let dir = tempdir().unwrap();
         let file = dir.path().join("large.py");
         fs::File::create(&file)
@@ -705,7 +792,25 @@ mod tests {
             .unwrap();
         let target = crate::safe_write::AnchoredTarget::open(&file).unwrap();
 
-        assert!(load_rewrite_source(&file, &target).unwrap().is_none());
+        let err = match load_rewrite_source(&file, &target) {
+            Ok(_) => panic!("oversized rewrite source must fail closed"),
+            Err(err) => err,
+        };
+        let msg = format!("{err:#}");
+        assert!(
+            msg.contains("exceeds") && msg.contains(&MAX_REWRITE_FILE_BYTES.to_string()),
+            "unexpected error: {msg}"
+        );
+
+        let exact = dir.path().join("exact.py");
+        fs::File::create(&exact)
+            .unwrap()
+            .set_len(MAX_REWRITE_FILE_BYTES)
+            .unwrap();
+        let exact_target = crate::safe_write::AnchoredTarget::open(&exact).unwrap();
+        assert!(load_rewrite_source(&exact, &exact_target)
+            .unwrap()
+            .is_none());
     }
 
     #[test]
@@ -1288,6 +1393,91 @@ mod tests {
         assert_eq!(
             collect_source_files_from_iter(ok_source, SupportLang::Python).unwrap(),
             expected
+        );
+    }
+
+    fn assert_hooked_apply_aborts_without_partial_writes(
+        install: fn(Box<dyn FnOnce()>),
+        mutate: fn(&Path),
+        expected_err: &str,
+    ) {
+        let single_dir = tempdir().unwrap();
+        let early: Vec<PathBuf> = (0..8)
+            .map(|i| {
+                let p = single_dir.path().join(format!("a{i}.py"));
+                fs::write(&p, "foo()\n").unwrap();
+                p
+            })
+            .collect();
+        let last_py = single_dir.path().join("z_last.py");
+        fs::write(&last_py, "foo()\n").unwrap();
+        let last_clone = last_py.clone();
+        install(Box::new(move || mutate(&last_clone)));
+        let backend = AstBackend::new();
+        let err = backend
+            .plan_and_apply(
+                "foo()",
+                "bar()",
+                "python",
+                single_dir.path().to_str().unwrap(),
+            )
+            .expect_err("single apply must fail closed");
+        assert!(format!("{err:#}").contains(expected_err), "err={err:#}");
+        for p in &early {
+            assert_eq!(fs::read_to_string(p).unwrap(), "foo()\n");
+        }
+
+        let batch_dir = tempdir().unwrap();
+        let first_js = batch_dir.path().join("a.js");
+        let second_py = batch_dir.path().join("b.py");
+        fs::write(&first_js, "foo();\n").unwrap();
+        fs::write(&second_py, "foo()\n").unwrap();
+        let second_clone = second_py.clone();
+        install(Box::new(move || mutate(&second_clone)));
+        let rules = vec![
+            BatchRewriteRule {
+                pattern: "foo()".to_string(),
+                replacement: "bar()".to_string(),
+                lang: "javascript".to_string(),
+            },
+            BatchRewriteRule {
+                pattern: "foo()".to_string(),
+                replacement: "baz()".to_string(),
+                lang: "python".to_string(),
+            },
+        ];
+        let batch_err = backend
+            .plan_and_apply_batch(&rules, batch_dir.path().to_str().unwrap())
+            .expect_err("batch apply must fail closed");
+        assert!(
+            format!("{batch_err:#}").contains(expected_err),
+            "err={batch_err:#}"
+        );
+        assert_eq!(fs::read_to_string(&first_js).unwrap(), "foo();\n");
+    }
+
+    #[test]
+    fn plan_and_apply_post_preflight_size_growth_leaves_earlier_files_untouched() {
+        assert_hooked_apply_aborts_without_partial_writes(
+            |hook| set_after_rewrite_preflight_hook(hook),
+            |p| {
+                fs::OpenOptions::new()
+                    .write(true)
+                    .open(p)
+                    .unwrap()
+                    .set_len(MAX_REWRITE_FILE_BYTES + 1)
+                    .unwrap()
+            },
+            "exceeds",
+        );
+    }
+
+    #[test]
+    fn plan_and_apply_post_planning_staleness_leaves_earlier_files_untouched() {
+        assert_hooked_apply_aborts_without_partial_writes(
+            |hook| set_before_rewrite_apply_hook(hook),
+            |p| fs::write(p, "stale_change()\n").unwrap(),
+            "stale",
         );
     }
 }

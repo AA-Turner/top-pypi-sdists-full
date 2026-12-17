@@ -6,7 +6,6 @@ from functools import wraps
 
 import torch
 from compressed_tensors.offload.cache.base import OffloadCache
-from compressed_tensors.offload.cache.disk_utils import disk_load_context
 from compressed_tensors.offload.utils import send_tensors
 
 
@@ -133,64 +132,3 @@ def unwrap_offload_forward(module: torch.nn.Module):
 
     else:
         yield
-
-
-def subgraph_stage_modules(
-    modules: dict[str, torch.nn.Module],
-    pin_memory: bool = False,
-) -> None:
-    """
-    Stage offloaded module tensors in CPU memory for a later onload.
-
-    Reads are grouped under `disk_load_context`, so tensors from the same
-    safetensors shard share one open instead of re-parsing its header per read.
-    """
-    with disk_load_context():
-        for name, module in modules.items():
-            if not isinstance(module._parameters, OffloadCache):
-                # we should consider raising warnings, but observers will
-                # clog the output with warnings, so we will skip for now
-                continue
-
-            stage_module_offload(module, pin_memory=pin_memory)
-
-
-def subgraph_onload_modules(
-    modules: dict[str, torch.nn.Module],
-) -> dict[str, dict]:
-    """Onload modules, consuming tensors staged in CPU memory."""
-    from compressed_tensors.offload import get_cache_init_kwargs
-
-    offload_kwargs = {}
-    # tensors that were not staged are read from disk here, grouped like staging
-    with disk_load_context():
-        for name, module in modules.items():
-            if isinstance(module._parameters, OffloadCache):
-                init_kwargs = get_cache_init_kwargs(module)
-                offload_kwargs[name] = init_kwargs
-
-                remove_module_offload(module, onload_tensors=True)
-            else:
-                pass
-                # we should consider raising warnings, but observers will
-                # clog the output with warnings, so we will skip for now
-    return offload_kwargs
-
-
-def subgraph_offload_modules(
-    modules: dict[str, torch.nn.Module],
-    offload_kwargs: dict[str, dict],
-):
-    """
-    Offload a list of modules, using the provided device map and kwargs.
-    """
-    from compressed_tensors.offload import get_cache_init_kwargs
-
-    for name, module in modules.items():
-        if name in offload_kwargs:
-            offload_module(module, **offload_kwargs[name])
-        else:
-            # we should consider raising warnings, but observers will
-            # clog the output with warnings, so we will skip for now
-            module_offload_kwargs = get_cache_init_kwargs(module)
-            offload_module(module, **module_offload_kwargs)

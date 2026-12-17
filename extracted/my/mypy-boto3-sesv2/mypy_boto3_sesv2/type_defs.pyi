@@ -30,9 +30,18 @@ from .literals import (
     BehaviorOnMxFailureType,
     BounceTypeType,
     BulkEmailStatusType,
+    ContactAttributeBooleanOperatorType,
+    ContactAttributeDateOperatorType,
+    ContactAttributeExistenceOperatorType,
+    ContactAttributeLogicalOperatorType,
+    ContactAttributeNumberOperatorType,
+    ContactAttributesSchemaStatusType,
+    ContactAttributeStringOperatorType,
+    ContactAttributeTypeType,
     ContactLanguageType,
     ContactListImportActionType,
     DataFormatType,
+    DefaultContactSubscriptionStatusType,
     DeliverabilityDashboardAccountStatusType,
     DeliverabilityTestStatusType,
     DeliveryEventTypeType,
@@ -40,11 +49,17 @@ from .literals import (
     DkimSigningAttributesOriginType,
     DkimSigningKeyLengthType,
     DkimStatusType,
+    DnsSetupRecordsOutcomeType,
+    DnsSetupSkipReasonType,
     EmailAddressInsightsConfidenceVerdictType,
+    EmailAddressValidationConfidenceVerdictThresholdType,
     EngagementEventTypeType,
     EventTypeType,
     ExportSourceTypeType,
     FeatureStatusType,
+    HealthStatusReasonType,
+    HealthStatusType,
+    HealthVitalNameType,
     HttpsPolicyType,
     IdentityCertificateStatusType,
     IdentityFilterKeyType,
@@ -60,6 +75,12 @@ from .literals import (
     MetricType,
     PricingPlanType,
     QueryErrorCodeType,
+    RecommendationActionModeType,
+    RecommendationActionReversibilityType,
+    RecommendationActionStatusType,
+    RecommendationActionTypeType,
+    RecommendationDecisionType,
+    RecommendationEventTypeType,
     RecommendationImpactType,
     RecommendationStatusType,
     RecommendationTypeType,
@@ -69,6 +90,7 @@ from .literals import (
     ScalingModeType,
     SendingStatusType,
     SharedPoolDeliveryModeType,
+    SortOrderType,
     StatusType,
     SubscriptionStatusType,
     SuppressionConfidenceVerdictThresholdType,
@@ -108,7 +130,20 @@ __all__ = (
     "CloudWatchDimensionConfigurationTypeDef",
     "ComplaintTypeDef",
     "ConfigurationOverridesTypeDef",
+    "ConfigurationSetListManagementOptionsTypeDef",
+    "ContactAttributeBooleanExpressionTypeDef",
+    "ContactAttributeDateExpressionTypeDef",
+    "ContactAttributeExistenceExpressionTypeDef",
+    "ContactAttributeExpressionTypeDef",
+    "ContactAttributeFilterGroupTypeDef",
+    "ContactAttributeFilterTypeDef",
+    "ContactAttributeNumberExpressionTypeDef",
+    "ContactAttributeStringExpressionTypeDef",
+    "ContactAttributesSchemaDetailTypeDef",
     "ContactListDestinationTypeDef",
+    "ContactListOptionsOutputTypeDef",
+    "ContactListOptionsTypeDef",
+    "ContactListOptionsUnionTypeDef",
     "ContactListTypeDef",
     "ContactTypeDef",
     "ContentTypeDef",
@@ -120,6 +155,8 @@ __all__ = (
     "CreateDedicatedIpPoolRequestTypeDef",
     "CreateDeliverabilityTestReportRequestTypeDef",
     "CreateDeliverabilityTestReportResponseTypeDef",
+    "CreateDnsSetupUrlRequestTypeDef",
+    "CreateDnsSetupUrlResponseTypeDef",
     "CreateEmailIdentityPolicyRequestTypeDef",
     "CreateEmailIdentityRequestTypeDef",
     "CreateEmailIdentityResponseTypeDef",
@@ -161,6 +198,10 @@ __all__ = (
     "DisassociateEmailIdentityCertificateRequestTypeDef",
     "DkimAttributesTypeDef",
     "DkimSigningAttributesTypeDef",
+    "DnsSetupBimiTypeDef",
+    "DnsSetupRecordsResultTypeDef",
+    "DnsSetupRecordsTypeDef",
+    "DnsSetupTrackingTypeDef",
     "DomainDeliverabilityCampaignTypeDef",
     "DomainDeliverabilityTrackingOptionOutputTypeDef",
     "DomainDeliverabilityTrackingOptionTypeDef",
@@ -168,6 +209,7 @@ __all__ = (
     "DomainIspPlacementTypeDef",
     "EmailAddressInsightsMailboxEvaluationsTypeDef",
     "EmailAddressInsightsVerdictTypeDef",
+    "EmailAddressValidationTypeDef",
     "EmailContentTypeDef",
     "EmailInsightsTypeDef",
     "EmailTemplateContentTypeDef",
@@ -220,12 +262,15 @@ __all__ = (
     "GetEmailTemplateResponseTypeDef",
     "GetExportJobRequestTypeDef",
     "GetExportJobResponseTypeDef",
+    "GetHealthResponseTypeDef",
     "GetImportJobRequestTypeDef",
     "GetImportJobResponseTypeDef",
     "GetMessageInsightsRequestTypeDef",
     "GetMessageInsightsResponseTypeDef",
     "GetMultiRegionEndpointRequestTypeDef",
     "GetMultiRegionEndpointResponseTypeDef",
+    "GetRecommendationRequestTypeDef",
+    "GetRecommendationResponseTypeDef",
     "GetReputationEntityRequestTypeDef",
     "GetReputationEntityResponseTypeDef",
     "GetSuppressedDestinationRequestTypeDef",
@@ -234,6 +279,8 @@ __all__ = (
     "GetTenantResponseTypeDef",
     "GuardianAttributesTypeDef",
     "GuardianOptionsTypeDef",
+    "HealthIssueTypeDef",
+    "HealthVitalTypeDef",
     "IdentityCertificateTypeDef",
     "IdentityInfoTypeDef",
     "ImportDataSourceTypeDef",
@@ -275,6 +322,9 @@ __all__ = (
     "ListMultiRegionEndpointsRequestPaginateTypeDef",
     "ListMultiRegionEndpointsRequestTypeDef",
     "ListMultiRegionEndpointsResponseTypeDef",
+    "ListRecommendationEventsRequestPaginateTypeDef",
+    "ListRecommendationEventsRequestTypeDef",
+    "ListRecommendationEventsResponseTypeDef",
     "ListRecommendationsRequestTypeDef",
     "ListRecommendationsResponseTypeDef",
     "ListReputationEntitiesRequestPaginateTypeDef",
@@ -343,6 +393,9 @@ __all__ = (
     "PutSuppressedDestinationRequestTypeDef",
     "PutTenantSuppressionAttributesRequestTypeDef",
     "RawMessageTypeDef",
+    "RecommendationActionTypeDef",
+    "RecommendationDetailsTypeDef",
+    "RecommendationEventTypeDef",
     "RecommendationTypeDef",
     "ReplacementEmailContentTypeDef",
     "ReplacementTemplateTypeDef",
@@ -406,6 +459,7 @@ __all__ = (
     "UpdateCustomVerificationEmailTemplateRequestTypeDef",
     "UpdateEmailIdentityPolicyRequestTypeDef",
     "UpdateEmailTemplateRequestTypeDef",
+    "UpdateRecommendationRequestTypeDef",
     "UpdateReputationEntityCustomerManagedStatusRequestTypeDef",
     "UpdateReputationEntityPolicyRequestTypeDef",
     "VdmAttributesTypeDef",
@@ -494,9 +548,40 @@ class TrackingConfigurationOverridesTypeDef(TypedDict):
     OpenTrackingEnabled: NotRequired[FeatureStatusType]
     ClickTrackingEnabled: NotRequired[FeatureStatusType]
 
-class ContactListDestinationTypeDef(TypedDict):
+class ConfigurationSetListManagementOptionsTypeDef(TypedDict):
     ContactListName: str
-    ContactListImportAction: ContactListImportActionType
+    TopicName: NotRequired[str]
+
+class ContactAttributeBooleanExpressionTypeDef(TypedDict):
+    AttributeName: str
+    Operator: ContactAttributeBooleanOperatorType
+
+class ContactAttributeExistenceExpressionTypeDef(TypedDict):
+    AttributeName: str
+    Operator: ContactAttributeExistenceOperatorType
+
+class ContactAttributeNumberExpressionTypeDef(TypedDict):
+    AttributeName: str
+    Operator: ContactAttributeNumberOperatorType
+    Values: NotRequired[Sequence[float]]
+    Value: NotRequired[float]
+
+class ContactAttributeStringExpressionTypeDef(TypedDict):
+    AttributeName: str
+    Operator: ContactAttributeStringOperatorType
+    Values: Sequence[str]
+
+ContactAttributesSchemaDetailTypeDef = TypedDict(
+    "ContactAttributesSchemaDetailTypeDef",
+    {
+        "Type": ContactAttributeTypeType,
+        "Status": ContactAttributesSchemaStatusType,
+    },
+)
+
+class EmailAddressValidationTypeDef(TypedDict):
+    Status: FeatureStatusType
+    ConfidenceVerdictThreshold: NotRequired[EmailAddressValidationConfidenceVerdictThresholdType]
 
 class ContactListTypeDef(TypedDict):
     ContactListName: NotRequired[str]
@@ -524,6 +609,14 @@ class TopicTypeDef(TypedDict):
     DisplayName: str
     DefaultSubscriptionStatus: SubscriptionStatusType
     Description: NotRequired[str]
+    SubscriptionManagement: NotRequired[FeatureStatusType]
+
+class DnsSetupBimiTypeDef(TypedDict):
+    LogoUrl: str
+    CertificateUrl: NotRequired[str]
+
+class DnsSetupTrackingTypeDef(TypedDict):
+    SubdomainPrefix: str
 
 class CreateEmailIdentityPolicyRequestTypeDef(TypedDict):
     EmailIdentity: str
@@ -668,6 +761,10 @@ class RouteDetailsTypeDef(TypedDict):
 class DisassociateEmailIdentityCertificateRequestTypeDef(TypedDict):
     EmailIdentity: str
     FromAddress: NotRequired[str]
+
+class DnsSetupRecordsResultTypeDef(TypedDict):
+    Outcome: DnsSetupRecordsOutcomeType
+    Reason: NotRequired[DnsSetupSkipReasonType]
 
 class DomainDeliverabilityCampaignTypeDef(TypedDict):
     CampaignId: NotRequired[str]
@@ -816,6 +913,9 @@ class GetMultiRegionEndpointRequestTypeDef(TypedDict):
 class RouteTypeDef(TypedDict):
     Region: str
 
+class GetRecommendationRequestTypeDef(TypedDict):
+    RecommendationId: str
+
 class GetReputationEntityRequestTypeDef(TypedDict):
     ReputationEntityReference: str
     ReputationEntityType: Literal["RESOURCE"]
@@ -829,9 +929,15 @@ class GetTenantRequestTypeDef(TypedDict):
 
 class GuardianAttributesTypeDef(TypedDict):
     OptimizedSharedDelivery: NotRequired[FeatureStatusType]
+    ActionMode: NotRequired[RecommendationActionModeType]
 
 class GuardianOptionsTypeDef(TypedDict):
     OptimizedSharedDelivery: NotRequired[FeatureStatusType]
+
+class HealthIssueTypeDef(TypedDict):
+    Title: str
+    Points: int
+    RecommendationIds: list[str]
 
 class IdentityCertificateTypeDef(TypedDict):
     FromAddress: NotRequired[str]
@@ -923,6 +1029,27 @@ class MultiRegionEndpointTypeDef(TypedDict):
     CreatedTimestamp: NotRequired[datetime]
     LastUpdatedTimestamp: NotRequired[datetime]
 
+ListRecommendationEventsRequestTypeDef = TypedDict(
+    "ListRecommendationEventsRequestTypeDef",
+    {
+        "RecommendationId": str,
+        "Type": NotRequired[RecommendationEventTypeType],
+        "SortOrder": NotRequired[SortOrderType],
+        "NextToken": NotRequired[str],
+        "PageSize": NotRequired[int],
+    },
+)
+RecommendationEventTypeDef = TypedDict(
+    "RecommendationEventTypeDef",
+    {
+        "EventId": str,
+        "Type": RecommendationEventTypeType,
+        "Timestamp": datetime,
+        "Description": str,
+        "Metadata": NotRequired[dict[str, list[str]]],
+    },
+)
+
 class ListRecommendationsRequestTypeDef(TypedDict):
     Filter: NotRequired[Mapping[ListRecommendationsFilterKeyType, str]]
     NextToken: NotRequired[str]
@@ -938,6 +1065,9 @@ RecommendationTypeDef = TypedDict(
         "CreatedTimestamp": NotRequired[datetime],
         "LastUpdatedTimestamp": NotRequired[datetime],
         "Impact": NotRequired[RecommendationImpactType],
+        "RecommendationId": NotRequired[str],
+        "Title": NotRequired[str],
+        "Vital": NotRequired[HealthVitalNameType],
     },
 )
 
@@ -1094,6 +1224,12 @@ class PutTenantSuppressionAttributesRequestTypeDef(TypedDict):
     SuppressedReasons: NotRequired[Sequence[SuppressionListReasonType]]
     SuppressionScope: NotRequired[SuppressionListScopeType]
 
+class RecommendationActionTypeDef(TypedDict):
+    Description: str
+    ActionType: RecommendationActionTypeType
+    Status: RecommendationActionStatusType
+    Reversibility: NotRequired[RecommendationActionReversibilityType]
+
 class ReplacementTemplateTypeDef(TypedDict):
     ReplacementTemplateData: NotRequired[str]
 
@@ -1147,6 +1283,10 @@ class UpdateEmailIdentityPolicyRequestTypeDef(TypedDict):
     PolicyName: str
     Policy: str
 
+class UpdateRecommendationRequestTypeDef(TypedDict):
+    RecommendationId: str
+    Status: NotRequired[RecommendationDecisionType]
+
 class UpdateReputationEntityCustomerManagedStatusRequestTypeDef(TypedDict):
     ReputationEntityType: Literal["RESOURCE"]
     ReputationEntityReference: str
@@ -1184,6 +1324,11 @@ class BatchGetMetricDataQueryTypeDef(TypedDict):
     StartDate: TimestampTypeDef
     EndDate: TimestampTypeDef
     Dimensions: NotRequired[Mapping[MetricDimensionNameType, str]]
+
+class ContactAttributeDateExpressionTypeDef(TypedDict):
+    AttributeName: str
+    Operator: ContactAttributeDateOperatorType
+    Value: TimestampTypeDef
 
 class GetDomainStatisticsReportRequestTypeDef(TypedDict):
     Domain: str
@@ -1297,6 +1442,19 @@ class EventDetailsTypeDef(TypedDict):
 class ConfigurationOverridesTypeDef(TypedDict):
     Tracking: NotRequired[TrackingConfigurationOverridesTypeDef]
 
+class ContactListOptionsOutputTypeDef(TypedDict):
+    NoContactListOptions: NotRequired[dict[str, Any]]
+    ListManagementOptions: NotRequired[ConfigurationSetListManagementOptionsTypeDef]
+
+class ContactListOptionsTypeDef(TypedDict):
+    NoContactListOptions: NotRequired[Mapping[str, Any]]
+    ListManagementOptions: NotRequired[ConfigurationSetListManagementOptionsTypeDef]
+
+class ContactListDestinationTypeDef(TypedDict):
+    ContactListName: str
+    ContactListImportAction: ContactListImportActionType
+    EmailAddressValidation: NotRequired[EmailAddressValidationTypeDef]
+
 class ListContactListsResponseTypeDef(TypedDict):
     ContactLists: list[ContactListTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
@@ -1307,7 +1465,10 @@ class ContactTypeDef(TypedDict):
     TopicPreferences: NotRequired[list[TopicPreferenceTypeDef]]
     TopicDefaultPreferences: NotRequired[list[TopicPreferenceTypeDef]]
     UnsubscribeAll: NotRequired[bool]
+    AttributesData: NotRequired[str]
     LastUpdatedTimestamp: NotRequired[datetime]
+    ContactExpiryTime: NotRequired[datetime]
+    DefaultSubscriptionStatus: NotRequired[DefaultContactSubscriptionStatusType]
 
 class CreateContactRequestTypeDef(TypedDict):
     ContactListName: str
@@ -1315,6 +1476,7 @@ class CreateContactRequestTypeDef(TypedDict):
     TopicPreferences: NotRequired[Sequence[TopicPreferenceTypeDef]]
     UnsubscribeAll: NotRequired[bool]
     AttributesData: NotRequired[str]
+    DefaultSubscriptionStatus: NotRequired[DefaultContactSubscriptionStatusType]
 
 class GetContactResponseTypeDef(TypedDict):
     ContactListName: str
@@ -1325,6 +1487,8 @@ class GetContactResponseTypeDef(TypedDict):
     AttributesData: str
     CreatedTimestamp: datetime
     LastUpdatedTimestamp: datetime
+    ContactExpiryTime: datetime
+    DefaultSubscriptionStatus: DefaultContactSubscriptionStatusType
     ResponseMetadata: ResponseMetadataTypeDef
 
 class UpdateContactRequestTypeDef(TypedDict):
@@ -1333,6 +1497,7 @@ class UpdateContactRequestTypeDef(TypedDict):
     TopicPreferences: NotRequired[Sequence[TopicPreferenceTypeDef]]
     UnsubscribeAll: NotRequired[bool]
     AttributesData: NotRequired[str]
+    DefaultSubscriptionStatus: NotRequired[DefaultContactSubscriptionStatusType]
 
 class CreateCustomVerificationEmailTemplateRequestTypeDef(TypedDict):
     TemplateName: str
@@ -1371,6 +1536,7 @@ class CreateContactListRequestTypeDef(TypedDict):
     Topics: NotRequired[Sequence[TopicTypeDef]]
     Description: NotRequired[str]
     Tags: NotRequired[Sequence[TagTypeDef]]
+    AttributesSchema: NotRequired[Mapping[str, ContactAttributeTypeType]]
 
 class GetContactListResponseTypeDef(TypedDict):
     ContactListName: str
@@ -1379,12 +1545,22 @@ class GetContactListResponseTypeDef(TypedDict):
     CreatedTimestamp: datetime
     LastUpdatedTimestamp: datetime
     Tags: list[TagTypeDef]
+    AttributesSchemaDetails: dict[str, ContactAttributesSchemaDetailTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
 
 class UpdateContactListRequestTypeDef(TypedDict):
     ContactListName: str
     Topics: NotRequired[Sequence[TopicTypeDef]]
     Description: NotRequired[str]
+    AttributesSchema: NotRequired[Mapping[str, ContactAttributeTypeType]]
+
+class CreateDnsSetupUrlRequestTypeDef(TypedDict):
+    EmailIdentity: str
+    Dkim: NotRequired[Mapping[str, Any]]
+    MailFrom: NotRequired[Mapping[str, Any]]
+    Dmarc: NotRequired[Mapping[str, Any]]
+    Tracking: NotRequired[DnsSetupTrackingTypeDef]
+    Bimi: NotRequired[DnsSetupBimiTypeDef]
 
 class CreateEmailIdentityRequestTypeDef(TypedDict):
     EmailIdentity: str
@@ -1473,6 +1649,13 @@ class ListDeliverabilityTestReportsResponseTypeDef(TypedDict):
 class DetailsTypeDef(TypedDict):
     RoutesDetails: Sequence[RouteDetailsTypeDef]
 
+class DnsSetupRecordsTypeDef(TypedDict):
+    Dkim: NotRequired[DnsSetupRecordsResultTypeDef]
+    MailFrom: NotRequired[DnsSetupRecordsResultTypeDef]
+    Dmarc: NotRequired[DnsSetupRecordsResultTypeDef]
+    Tracking: NotRequired[DnsSetupRecordsResultTypeDef]
+    Bimi: NotRequired[DnsSetupRecordsResultTypeDef]
+
 class GetDomainDeliverabilityCampaignResponseTypeDef(TypedDict):
     DomainDeliverabilityCampaign: DomainDeliverabilityCampaignTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
@@ -1541,6 +1724,14 @@ class VdmOptionsTypeDef(TypedDict):
     DashboardOptions: NotRequired[DashboardOptionsTypeDef]
     GuardianOptions: NotRequired[GuardianOptionsTypeDef]
 
+class HealthVitalTypeDef(TypedDict):
+    VitalName: HealthVitalNameType
+    Status: HealthStatusType
+    Issues: list[HealthIssueTypeDef]
+    Reason: NotRequired[HealthStatusReasonType]
+    Score: NotRequired[int]
+    MaxScore: NotRequired[int]
+
 class ListEmailIdentityCertificatesResponseTypeDef(TypedDict):
     Certificates: list[IdentityCertificateTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
@@ -1551,17 +1742,9 @@ class ListEmailIdentitiesResponseTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
     NextToken: NotRequired[str]
 
-class ImportDestinationTypeDef(TypedDict):
-    SuppressionListDestination: NotRequired[SuppressionListDestinationTypeDef]
-    ContactListDestination: NotRequired[ContactListDestinationTypeDef]
-
 InboxPlacementTrackingOptionUnionTypeDef = Union[
     InboxPlacementTrackingOptionTypeDef, InboxPlacementTrackingOptionOutputTypeDef
 ]
-
-class ListContactsFilterTypeDef(TypedDict):
-    FilteredStatus: NotRequired[SubscriptionStatusType]
-    TopicFilter: NotRequired[TopicFilterTypeDef]
 
 class ListEmailIdentityCertificatesRequestPaginateTypeDef(TypedDict):
     EmailIdentity: str
@@ -1569,6 +1752,16 @@ class ListEmailIdentityCertificatesRequestPaginateTypeDef(TypedDict):
 
 class ListMultiRegionEndpointsRequestPaginateTypeDef(TypedDict):
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+ListRecommendationEventsRequestPaginateTypeDef = TypedDict(
+    "ListRecommendationEventsRequestPaginateTypeDef",
+    {
+        "RecommendationId": str,
+        "Type": NotRequired[RecommendationEventTypeType],
+        "SortOrder": NotRequired[SortOrderType],
+        "PaginationConfig": NotRequired[PaginatorConfigTypeDef],
+    },
+)
 
 class ListReputationEntitiesRequestPaginateTypeDef(TypedDict):
     Filter: NotRequired[Mapping[ReputationEntityFilterKeyType, str]]
@@ -1589,6 +1782,11 @@ class ListTenantsRequestPaginateTypeDef(TypedDict):
 
 class ListMultiRegionEndpointsResponseTypeDef(TypedDict):
     MultiRegionEndpoints: list[MultiRegionEndpointTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+class ListRecommendationEventsResponseTypeDef(TypedDict):
+    Events: list[RecommendationEventTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
     NextToken: NotRequired[str]
 
@@ -1635,6 +1833,24 @@ class TrackingOptionsTypeDef(TypedDict):
     CustomRedirectDomain: NotRequired[str]
     HttpsPolicy: NotRequired[HttpsPolicyType]
     MessageThreading: NotRequired[MessageThreadingTypeDef]
+
+RecommendationDetailsTypeDef = TypedDict(
+    "RecommendationDetailsTypeDef",
+    {
+        "RecommendationId": str,
+        "Status": RecommendationStatusType,
+        "Title": NotRequired[str],
+        "ResourceArn": NotRequired[str],
+        "Type": NotRequired[RecommendationTypeType],
+        "Description": NotRequired[str],
+        "Impact": NotRequired[RecommendationImpactType],
+        "Vital": NotRequired[HealthVitalNameType],
+        "SuccessCondition": NotRequired[str],
+        "CreatedTimestamp": NotRequired[datetime],
+        "LastUpdatedTimestamp": NotRequired[datetime],
+        "Action": NotRequired[RecommendationActionTypeDef],
+    },
+)
 
 class ReplacementEmailContentTypeDef(TypedDict):
     ReplacementTemplate: NotRequired[ReplacementTemplateTypeDef]
@@ -1688,6 +1904,13 @@ class TemplateTypeDef(TypedDict):
 class BatchGetMetricDataRequestTypeDef(TypedDict):
     Queries: Sequence[BatchGetMetricDataQueryTypeDef]
 
+class ContactAttributeExpressionTypeDef(TypedDict):
+    StringExpression: NotRequired[ContactAttributeStringExpressionTypeDef]
+    NumberExpression: NotRequired[ContactAttributeNumberExpressionTypeDef]
+    BooleanExpression: NotRequired[ContactAttributeBooleanExpressionTypeDef]
+    DateExpression: NotRequired[ContactAttributeDateExpressionTypeDef]
+    ExistenceExpression: NotRequired[ContactAttributeExistenceExpressionTypeDef]
+
 ReputationOptionsUnionTypeDef = Union[ReputationOptionsTypeDef, ReputationOptionsOutputTypeDef]
 
 class MessageTypeDef(TypedDict):
@@ -1717,6 +1940,11 @@ InsightsEventTypeDef = TypedDict(
         "Details": NotRequired[EventDetailsTypeDef],
     },
 )
+ContactListOptionsUnionTypeDef = Union[ContactListOptionsTypeDef, ContactListOptionsOutputTypeDef]
+
+class ImportDestinationTypeDef(TypedDict):
+    SuppressionListDestination: NotRequired[SuppressionListDestinationTypeDef]
+    ContactListDestination: NotRequired[ContactListDestinationTypeDef]
 
 class ListContactsResponseTypeDef(TypedDict):
     Contacts: list[ContactTypeDef]
@@ -1736,6 +1964,12 @@ class CreateMultiRegionEndpointRequestTypeDef(TypedDict):
     EndpointName: str
     Details: DetailsTypeDef
     Tags: NotRequired[Sequence[TagTypeDef]]
+
+class CreateDnsSetupUrlResponseTypeDef(TypedDict):
+    SetupUrl: str
+    SetupRecords: DnsSetupRecordsTypeDef
+    DnsProvider: str
+    ResponseMetadata: ResponseMetadataTypeDef
 
 class GetDeliverabilityDashboardOptionsResponseTypeDef(TypedDict):
     DashboardEnabled: bool
@@ -1764,40 +1998,17 @@ class PutConfigurationSetVdmOptionsRequestTypeDef(TypedDict):
     ConfigurationSetName: str
     VdmOptions: NotRequired[VdmOptionsTypeDef]
 
-class CreateImportJobRequestTypeDef(TypedDict):
-    ImportDestination: ImportDestinationTypeDef
-    ImportDataSource: ImportDataSourceTypeDef
-
-class GetImportJobResponseTypeDef(TypedDict):
-    JobId: str
-    ImportDestination: ImportDestinationTypeDef
-    ImportDataSource: ImportDataSourceTypeDef
-    FailureInfo: FailureInfoTypeDef
-    JobStatus: JobStatusType
-    CreatedTimestamp: datetime
-    CompletedTimestamp: datetime
-    ProcessedRecordsCount: int
-    FailedRecordsCount: int
+class GetHealthResponseTypeDef(TypedDict):
+    Score: int
+    Status: HealthStatusType
+    LastUpdatedTimestamp: datetime
+    Vitals: list[HealthVitalTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
-
-class ImportJobSummaryTypeDef(TypedDict):
-    JobId: NotRequired[str]
-    ImportDestination: NotRequired[ImportDestinationTypeDef]
-    JobStatus: NotRequired[JobStatusType]
-    CreatedTimestamp: NotRequired[datetime]
-    ProcessedRecordsCount: NotRequired[int]
-    FailedRecordsCount: NotRequired[int]
 
 class DomainDeliverabilityTrackingOptionTypeDef(TypedDict):
     Domain: NotRequired[str]
     SubscriptionStartDate: NotRequired[TimestampTypeDef]
     InboxPlacementTrackingOption: NotRequired[InboxPlacementTrackingOptionUnionTypeDef]
-
-class ListContactsRequestTypeDef(TypedDict):
-    ContactListName: str
-    Filter: NotRequired[ListContactsFilterTypeDef]
-    PageSize: NotRequired[int]
-    NextToken: NotRequired[str]
 
 class ExportDataSourceOutputTypeDef(TypedDict):
     MetricsDataSource: NotRequired[MetricsDataSourceOutputTypeDef]
@@ -1806,6 +2017,10 @@ class ExportDataSourceOutputTypeDef(TypedDict):
 class ExportDataSourceTypeDef(TypedDict):
     MetricsDataSource: NotRequired[MetricsDataSourceTypeDef]
     MessageInsightsDataSource: NotRequired[MessageInsightsDataSourceTypeDef]
+
+class GetRecommendationResponseTypeDef(TypedDict):
+    Recommendation: RecommendationDetailsTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
 
 class BulkEmailEntryTypeDef(TypedDict):
     Destination: DestinationTypeDef
@@ -1859,6 +2074,10 @@ class CreateTenantRequestTypeDef(TypedDict):
 class BulkEmailContentTypeDef(TypedDict):
     Template: NotRequired[TemplateTypeDef]
 
+class ContactAttributeFilterGroupTypeDef(TypedDict):
+    LogicalOperator: ContactAttributeLogicalOperatorType
+    Expressions: Sequence[ContactAttributeExpressionTypeDef]
+
 class EmailContentTypeDef(TypedDict):
     Simple: NotRequired[MessageTypeDef]
     Raw: NotRequired[RawMessageTypeDef]
@@ -1882,14 +2101,33 @@ class EmailInsightsTypeDef(TypedDict):
     Isp: NotRequired[str]
     Events: NotRequired[list[InsightsEventTypeDef]]
 
+class CreateImportJobRequestTypeDef(TypedDict):
+    ImportDestination: ImportDestinationTypeDef
+    ImportDataSource: ImportDataSourceTypeDef
+
+class GetImportJobResponseTypeDef(TypedDict):
+    JobId: str
+    ImportDestination: ImportDestinationTypeDef
+    ImportDataSource: ImportDataSourceTypeDef
+    FailureInfo: FailureInfoTypeDef
+    JobStatus: JobStatusType
+    CreatedTimestamp: datetime
+    CompletedTimestamp: datetime
+    ProcessedRecordsCount: int
+    FailedRecordsCount: int
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class ImportJobSummaryTypeDef(TypedDict):
+    JobId: NotRequired[str]
+    ImportDestination: NotRequired[ImportDestinationTypeDef]
+    JobStatus: NotRequired[JobStatusType]
+    CreatedTimestamp: NotRequired[datetime]
+    ProcessedRecordsCount: NotRequired[int]
+    FailedRecordsCount: NotRequired[int]
+
 class GetEmailAddressInsightsResponseTypeDef(TypedDict):
     MailboxValidation: MailboxValidationTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
-
-class ListImportJobsResponseTypeDef(TypedDict):
-    ImportJobs: list[ImportJobSummaryTypeDef]
-    ResponseMetadata: ResponseMetadataTypeDef
-    NextToken: NotRequired[str]
 
 DomainDeliverabilityTrackingOptionUnionTypeDef = Union[
     DomainDeliverabilityTrackingOptionTypeDef, DomainDeliverabilityTrackingOptionOutputTypeDef
@@ -1950,6 +2188,10 @@ class SendBulkEmailRequestTypeDef(TypedDict):
     TenantName: NotRequired[str]
     ConfigurationOverrides: NotRequired[ConfigurationOverridesTypeDef]
 
+class ContactAttributeFilterTypeDef(TypedDict):
+    LogicalOperator: ContactAttributeLogicalOperatorType
+    FilterGroups: Sequence[ContactAttributeFilterGroupTypeDef]
+
 class CreateDeliverabilityTestReportRequestTypeDef(TypedDict):
     FromEmailAddress: str
     Content: EmailContentTypeDef
@@ -1989,6 +2231,11 @@ class GetMessageInsightsResponseTypeDef(TypedDict):
     Insights: list[EmailInsightsTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
 
+class ListImportJobsResponseTypeDef(TypedDict):
+    ImportJobs: list[ImportJobSummaryTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
 class PutDeliverabilityDashboardOptionRequestTypeDef(TypedDict):
     DashboardEnabled: bool
     SubscribedDomains: NotRequired[Sequence[DomainDeliverabilityTrackingOptionUnionTypeDef]]
@@ -2001,6 +2248,7 @@ class UpdateConfigurationSetRequestTypeDef(TypedDict):
     ConfigurationSetName: str
     MessageSecurityOptions: NotRequired[MessageSecurityOptionsUnionTypeDef]
     TrackingOptions: NotRequired[TrackingOptionsTypeDef]
+    ContactListOptions: NotRequired[ContactListOptionsUnionTypeDef]
 
 class GetAccountResponseTypeDef(TypedDict):
     DedicatedIpAutoWarmupEnabled: bool
@@ -2026,9 +2274,15 @@ class GetConfigurationSetResponseTypeDef(TypedDict):
     VdmOptions: VdmOptionsTypeDef
     ArchivingOptions: ArchivingOptionsTypeDef
     MessageSecurityOptions: MessageSecurityOptionsOutputTypeDef
+    ContactListOptions: ContactListOptionsOutputTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
 
 SuppressionOptionsUnionTypeDef = Union[SuppressionOptionsTypeDef, SuppressionOptionsOutputTypeDef]
+
+class ListContactsFilterTypeDef(TypedDict):
+    FilteredStatus: NotRequired[SubscriptionStatusType]
+    TopicFilter: NotRequired[TopicFilterTypeDef]
+    AttributeFilter: NotRequired[ContactAttributeFilterTypeDef]
 
 class CreateConfigurationSetRequestTypeDef(TypedDict):
     ConfigurationSetName: str
@@ -2041,3 +2295,11 @@ class CreateConfigurationSetRequestTypeDef(TypedDict):
     VdmOptions: NotRequired[VdmOptionsTypeDef]
     ArchivingOptions: NotRequired[ArchivingOptionsTypeDef]
     MessageSecurityOptions: NotRequired[MessageSecurityOptionsUnionTypeDef]
+    ContactListOptions: NotRequired[ContactListOptionsUnionTypeDef]
+
+class ListContactsRequestTypeDef(TypedDict):
+    ContactListName: str
+    Filter: NotRequired[ListContactsFilterTypeDef]
+    PageSize: NotRequired[int]
+    NextToken: NotRequired[str]
+    AttributesToGet: NotRequired[Sequence[str]]

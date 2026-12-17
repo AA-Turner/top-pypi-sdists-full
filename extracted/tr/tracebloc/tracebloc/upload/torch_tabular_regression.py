@@ -9,6 +9,7 @@ from tracebloc.upload.torch_smoke_loop import (
     probe_flat_input,
 )
 from tracebloc.utils.tabular_regression_utils import get_regression_dataloader
+from tracebloc.validation.pytorch_checks import smoke_batch_size
 from tracebloc.utils.tabular_custom_loss_utils import (
     assert_tabular_regression_loss_robust,
 )
@@ -43,7 +44,7 @@ class TorchTabularRegression(TorchUploadHandler):
         )
         dataloader = get_regression_dataloader(
             num_feature_points=self.num_feature_points,
-            batch_size=self.batch_size,
+            batch_size=smoke_batch_size(self.batch_size),
             output_dim=self.classes,
         )
         return dataloader, criterion

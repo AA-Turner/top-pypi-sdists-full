@@ -18,7 +18,7 @@ from bitfab.payload_budget import MAX_COMPRESSIBLE_SPAN_CARRIER_BYTES
 from bitfab.serialize import exceeds_jsonpickle_budget
 
 _MAX_COPY_BYTES = MAX_COMPRESSIBLE_SPAN_CARRIER_BYTES
-_MAX_NODES = 1_000_000
+MAX_META_NODES = 1_000_000
 
 Path = tuple[str, ...]
 Walk = Callable[[Any, Any, Any], None]
@@ -229,6 +229,18 @@ class InputMeta:
         names = list(kwargs)
         return cls(_with_kwarg_names(names, value_meta), len(args), names, recorder)
 
+    @classmethod
+    def of_plain_json(
+        cls, arg_count: int, kwarg_names: list[str], nodes: int
+    ) -> InputMeta | None:
+        recorder = _Recorder()
+        recorder.nodes = 1 + bool(kwarg_names) + nodes
+        if recorder.nodes > MAX_META_NODES or not all(
+            type(name) is str for name in kwarg_names
+        ):
+            return None
+        return cls(_with_kwarg_names(kwarg_names, {}), arg_count, kwarg_names, recorder)
+
     def arranged_as(self, arg_count: int, kwarg_names: list[str]) -> InputMeta | None:
         if arg_count == self.arg_count and kwarg_names == self.kwarg_names:
             return self
@@ -360,7 +372,7 @@ class _Recorder:
         return meta
 
     def moved(self, places: dict[Path, Path], *, extra_nodes: int) -> _Recorder | None:
-        if self.nodes + extra_nodes > _MAX_NODES:
+        if self.nodes + extra_nodes > MAX_META_NODES:
             return None
         longest = max((len(place) for place in places), default=0)
 
@@ -383,7 +395,7 @@ class _Recorder:
 
     def walk(self, value: Any, readable: Any, path: Path) -> None:
         self.nodes += 1
-        if self.nodes > _MAX_NODES:
+        if self.nodes > MAX_META_NODES:
             raise _GiveUp
         marks = (len(self.values), len(self.same), len(self.copies), len(self.lossy))
         if _tracks_identity(value):

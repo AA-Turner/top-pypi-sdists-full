@@ -40,6 +40,8 @@ __all__ = [
     "CROSSWALK_LEGS",
     "DEFAULT_MAX_MATCHES",
     "DEFAULT_SEGMENT_MAX_M",
+    "EGO_STOP_REACH_M",
+    "EgoStopSpec",
     "JunctionPathSpec",
     "JunctionSegmentSpec",
     "LaneSegmentSpec",
@@ -241,6 +243,9 @@ class LaneSegmentSpec:
             along it than the segment ends.
         traffic_light_stop_line: Whether its last lanelet's stop line belongs
             to a traffic light (one the segment reaches, likewise).
+        private: Whether its lanelets lie in a private area (a car park, a
+            site) off the public road: every one (``yes``), none (``no``),
+            or either.
     """
 
     length: Range = field(default_factory=Range)
@@ -250,6 +255,7 @@ class LaneSegmentSpec:
     shape: str = "any"
     stop_line: str = "any"
     traffic_light_stop_line: str = "any"
+    private: str = "any"
     kind: str = "lane"
 
     @property
@@ -287,6 +293,10 @@ class JunctionPathSpec:
             and of the lanelets it enters from and leaves onto -- so a
             crossing pose with ``origin=cross`` or a ``cross:`` anchor on it
             resolves (``yes``), or does not (``no``).
+        private: One of :data:`TRISTATE`: whether the path enters the
+            junction from a private area (its first junction lanelet lies in
+            one, :meth:`~.geometry.MapFeatures.is_private`): a car park's or
+            a site's exit onto the road.  Only such paths count as the path.
     """
 
     approach: str = "left"
@@ -295,6 +305,7 @@ class JunctionPathSpec:
     after: Range = field(default_factory=Range)
     path: Optional[int] = None
     crosses: str = "any"
+    private: str = "any"
 
 
 @dataclass(frozen=True)
@@ -307,6 +318,12 @@ class JunctionSegmentSpec:
         traffic_light: Whether the junction is signalised for the ego: a
             traffic light on one of its junction lanelets or on the lanelet
             entering it.
+        traffic_light_arrow: Whether such a traffic light has an arrow bulb
+            for the ego's turn (``left``, ``right``, or ``up`` going
+            straight).  Both ``yes`` and ``no`` ask for a signalised
+            junction (as ``traffic_light: yes``); only ``any`` matches an
+            unsignalised one, so with ``traffic_light: no``, ``yes`` and
+            ``no`` match nothing.
         crossing_from_left / crossing_from_right / crossing_from_opposite:
             Whether a lanelet entering the same junction from that approach
             conflicts with the ego's way through it.
@@ -322,10 +339,13 @@ class JunctionSegmentSpec:
             turns.
         length: The length of the ego's way through it (m): its junction
             lanelets' centrelines.
+        private: Whether its junction lanelets lie in a private area, as a
+            lane segment's ``private``.
     """
 
     turn: str = "any"
     traffic_light: str = "any"
+    traffic_light_arrow: str = "any"
     crossing_from_left: str = "any"
     crossing_from_right: str = "any"
     crossing_from_opposite: str = "any"
@@ -337,6 +357,7 @@ class JunctionSegmentSpec:
     crosswalk_exit: str = "any"
     paths: tuple[JunctionPathSpec, ...] = ()
     length: Range = field(default_factory=Range)
+    private: str = "any"
     kind: str = "junction"
 
     def crossing(self, approach: str) -> str:
@@ -371,11 +392,13 @@ _LANE_KEYS = {
     "shape",
     "stop_line",
     "traffic_light_stop_line",
+    "private",
 }
 _JUNCTION_KEYS = {
     "kind",
     "turn",
     "traffic_light",
+    "traffic_light_arrow",
     "crossing_from_left",
     "crossing_from_right",
     "crossing_from_opposite",
@@ -387,12 +410,13 @@ _JUNCTION_KEYS = {
     "crosswalk_exit",
     "paths",
     "length",
+    "private",
 }
 
 
 def _parse_paths(where: str, raw: Any) -> tuple[JunctionPathSpec, ...]:
     """A junction segment's ``paths``: a list of ``{approach, turn[, before,
-    after, path, crosses]}``."""
+    after, path, crosses, private]}``."""
     if raw is None:
         return ()
     if not isinstance(raw, Sequence) or isinstance(raw, str):
@@ -403,7 +427,8 @@ def _parse_paths(where: str, raw: Any) -> tuple[JunctionPathSpec, ...]:
         if not isinstance(item, Mapping):
             raise ValueError(f"{at} must be a mapping, got {item!r}")
         unknown = sorted(
-            set(item) - {"approach", "turn", "before", "after", "path", "crosses"}
+            set(item)
+            - {"approach", "turn", "before", "after", "path", "crosses", "private"}
         )
         if unknown:
             raise ValueError(f"{at}: a path does not take {unknown}")
@@ -431,6 +456,7 @@ def _parse_paths(where: str, raw: Any) -> tuple[JunctionPathSpec, ...]:
                 after=after,
                 path=which,
                 crosses=_tristate(f"{at}.crosses", item.get("crosses")),
+                private=_tristate(f"{at}.private", item.get("private")),
             )
         )
     return tuple(out)
@@ -478,6 +504,7 @@ def _parse_segment(index: int, raw: Any) -> "LaneSegmentSpec | JunctionSegmentSp
             traffic_light_stop_line=_tristate(
                 f"{where}.traffic_light_stop_line", raw.get("traffic_light_stop_line")
             ),
+            private=_tristate(f"{where}.private", raw.get("private")),
         )
     if kind == "junction":
         unknown = sorted(set(raw) - _JUNCTION_KEYS)
@@ -504,6 +531,86 @@ def _parse_segment(index: int, raw: Any) -> "LaneSegmentSpec | JunctionSegmentSp
     raise ValueError(f"{where}.kind must be 'lane' or 'junction', got {kind_value!r}")
 
 
+#: How far (m) from a stop the ego may stand and still be at it.
+EGO_STOP_REACH_M = 5.0
+
+
+@dataclass(frozen=True)
+class EgoStopSpec:
+    """A place along the route where the ego stops, and for how long.
+
+    The ego is routed to it first; once it has stood still within
+    :data:`EGO_STOP_REACH_M` of it (along the route) for ``dwell_s``, it is
+    routed on, to the next stop or its goal: a route bus at a bus stop.
+
+    Attributes:
+        anchor: The named point ``ds`` counts from (see
+            :func:`parse_anchor`); ``None`` the route's start.
+        ds: Metres along the route from the anchor.
+        offset: Metres off the lane's centreline, positive to the left: a
+            stop towards the kerb.
+        dwell_s: Seconds the ego stands there.
+    """
+
+    anchor: Optional[str] = None
+    ds: float = 0.0
+    offset: float = 0.0
+    dwell_s: float = 10.0
+
+
+_STOP_KEYS = {"anchor", "ds", "offset", "dwell_s"}
+
+
+def _finite(name: str, value: Any, default: float) -> float:
+    """A finite number under *name*; null is *default*."""
+    if value is None:
+        return default
+    if isinstance(value, bool) or (isinstance(value, str) and not value.strip()):
+        raise ValueError(f"{name} must be a number, got {value!r}")
+    try:
+        number = float(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{name} must be a number, got {value!r}") from exc
+    except OverflowError:
+        raise ValueError(f"{name} must be finite, got {shown(value)}") from None
+    if not math.isfinite(number):
+        raise ValueError(f"{name} must be finite, got {shown(value)}")
+    return number
+
+
+def _parse_ego_stops(raw: Any) -> tuple[EgoStopSpec, ...]:
+    """The ``ego_stops`` of a route search, in the order the ego makes them."""
+    if raw is None:
+        return ()
+    if not isinstance(raw, Sequence) or isinstance(raw, str):
+        raise ValueError(f"ego_stops must be a list, got {raw!r}")
+    stops = []
+    for index, item in enumerate(raw):
+        where = f"ego_stops[{index}]"
+        if not isinstance(item, Mapping):
+            raise ValueError(f"{where} must be a mapping, got {item!r}")
+        unknown = sorted(set(item) - _STOP_KEYS)
+        if unknown:
+            raise ValueError(f"{where} does not take {unknown}")
+        anchor = item.get("anchor")
+        if anchor is not None:
+            anchor = str(anchor).strip() or None
+        if anchor is not None:
+            parse_anchor(anchor)
+        dwell = _finite(f"{where}.dwell_s", item.get("dwell_s"), 10.0)
+        if dwell <= 0.0:
+            raise ValueError(f"{where}.dwell_s must be positive, got {shown(dwell)}")
+        stops.append(
+            EgoStopSpec(
+                anchor=anchor,
+                ds=_finite(f"{where}.ds", item.get("ds"), 0.0),
+                offset=_finite(f"{where}.offset", item.get("offset"), 0.0),
+                dwell_s=dwell,
+            )
+        )
+    return tuple(stops)
+
+
 @dataclass(frozen=True)
 class RouteSearchSpec:
     """A route search: the segment pattern, and how the ego is put on a match.
@@ -512,6 +619,10 @@ class RouteSearchSpec:
         segments: The pattern, in driving order.
         ego_spawn_s: Where the ego spawns, in metres along the route from its
             start.
+        ego_spawn_d_lane: How many same-direction lanes across from the route
+            the ego spawns (``+1`` left, ``-1`` right; ``0`` on the route), as
+            a ``lane`` route vertex's ``d_lane``: an ego that must change
+            lanes to follow the route to its goal.
         ego_goal: Whether the ego's goal is the route's end.
         ego_goal_margin: How far before the route's end the goal is (m).
         match_index: Which match a run that was not expanded takes.
@@ -519,15 +630,19 @@ class RouteSearchSpec:
         seed: ``None`` keeps the matches in their sorted order; a number
             shuffles them with it (deterministically) before ``max_matches``
             cuts the list, for a sample spread over the map.
+        ego_stops: Where along the route the ego stops on its way to its
+            goal, in order, ahead of its spawn (:class:`EgoStopSpec`).
     """
 
     segments: tuple["LaneSegmentSpec | JunctionSegmentSpec", ...]
     ego_spawn_s: float = 0.0
+    ego_spawn_d_lane: int = 0
     ego_goal: bool = True
     ego_goal_margin: float = 0.0
     match_index: int = 0
     max_matches: int = DEFAULT_MAX_MATCHES
     seed: Optional[int] = None
+    ego_stops: tuple[EgoStopSpec, ...] = ()
 
     @property
     def junction_count(self) -> int:
@@ -538,11 +653,13 @@ class RouteSearchSpec:
 _SEARCH_KEYS = {
     "segments",
     "ego_spawn_s",
+    "ego_spawn_d_lane",
     "ego_goal",
     "ego_goal_margin",
     "match_index",
     "max_matches",
     "seed",
+    "ego_stops",
 }
 
 
@@ -583,12 +700,15 @@ def parse_route_search(raw: Mapping[str, Any]) -> RouteSearchSpec:
     return RouteSearchSpec(
         segments=segments,
         ego_spawn_s=spawn_s,
+        ego_spawn_d_lane=_search_number("ego_spawn_d_lane", raw.get("ego_spawn_d_lane"))
+        or 0,
         # Strictly: "false" hands over no goal, "ture" is refused (#1756).
         ego_goal=True if goal is None else check_flag("ego_goal", goal),
         ego_goal_margin=margin,
         match_index=match_index,
         max_matches=max_matches,
         seed=_search_number("seed", raw.get("seed")),
+        ego_stops=_parse_ego_stops(raw.get("ego_stops")),
     )
 
 

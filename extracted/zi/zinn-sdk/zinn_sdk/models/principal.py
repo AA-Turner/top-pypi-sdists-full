@@ -9,6 +9,7 @@ from attrs import field as _attrs_field
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.email_bounce import EmailBounce
     from ..models.email_warning import EmailWarning
     from ..models.membership import Membership
     from ..models.principal_account_restrictions_item import PrincipalAccountRestrictionsItem
@@ -42,6 +43,10 @@ class Principal:
         email_warning (EmailWarning | None | Unset): MAILQUOTA (owner ruling 2026-11-11): this person's own address is a
             real mailbox whose inbox was FULL when they signed up, so our e-mails may bounce; the dashboard shows a banner
             asking them to clear it. `null` when there is nothing to say, and once the day-long check expires.
+        email_bounce (EmailBounce | None | Unset): EMAILBOUNCE (owner plan 2026-12-15): our mail to this person's own
+            address hard-bounced, so the dashboard shows a bar asking them to update it (the change sends its code to the
+            NEW address only). `null` when the address is not flagged; the flag clears when they change it or a later re-
+            check finds the mailbox deliverable.
         is_staff (bool | None | Unset): HOSTILE1116 (2026-11-16): whether this person is a member of a staff
             organisation, the same test the engine applies to every staff-only route. A membership `role` cannot answer it,
             because customer organisations have a `manager` role too. The admin console shows a "not a staff account" screen
@@ -54,10 +59,12 @@ class Principal:
     memberships: list[Membership]
     account_restrictions: list[PrincipalAccountRestrictionsItem] | Unset = UNSET
     email_warning: EmailWarning | None | Unset = UNSET
+    email_bounce: EmailBounce | None | Unset = UNSET
     is_staff: bool | None | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.email_bounce import EmailBounce  # noqa: PLC0415
         from ..models.email_warning import EmailWarning  # noqa: PLC0415
 
         user = self.user.to_dict()
@@ -84,6 +91,14 @@ class Principal:
         else:
             email_warning = self.email_warning
 
+        email_bounce: dict[str, Any] | None | Unset
+        if isinstance(self.email_bounce, Unset):
+            email_bounce = UNSET
+        elif isinstance(self.email_bounce, EmailBounce):
+            email_bounce = self.email_bounce.to_dict()
+        else:
+            email_bounce = self.email_bounce
+
         is_staff: bool | None | Unset
         if isinstance(self.is_staff, Unset):
             is_staff = UNSET
@@ -103,6 +118,8 @@ class Principal:
             field_dict["account_restrictions"] = account_restrictions
         if email_warning is not UNSET:
             field_dict["email_warning"] = email_warning
+        if email_bounce is not UNSET:
+            field_dict["email_bounce"] = email_bounce
         if is_staff is not UNSET:
             field_dict["is_staff"] = is_staff
 
@@ -110,6 +127,7 @@ class Principal:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.email_bounce import EmailBounce  # noqa: PLC0415
         from ..models.email_warning import EmailWarning  # noqa: PLC0415
         from ..models.membership import Membership  # noqa: PLC0415
         from ..models.principal_account_restrictions_item import PrincipalAccountRestrictionsItem  # noqa: PLC0415
@@ -154,6 +172,23 @@ class Principal:
 
         email_warning = _parse_email_warning(d.pop("email_warning", UNSET))
 
+        def _parse_email_bounce(data: object) -> EmailBounce | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                email_bounce_type_0 = EmailBounce.from_dict(data)
+
+                return email_bounce_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(EmailBounce | None | Unset, data)
+
+        email_bounce = _parse_email_bounce(d.pop("email_bounce", UNSET))
+
         def _parse_is_staff(data: object) -> bool | None | Unset:
             if data is None:
                 return data
@@ -169,6 +204,7 @@ class Principal:
             memberships=memberships,
             account_restrictions=account_restrictions,
             email_warning=email_warning,
+            email_bounce=email_bounce,
             is_staff=is_staff,
         )
 

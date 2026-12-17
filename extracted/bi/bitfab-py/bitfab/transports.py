@@ -32,10 +32,24 @@ HTTPX_SEND = PatchPoint(HTTPX_MODULE, "Client", "send")
 HTTPX_ASYNC_SEND = PatchPoint(HTTPX_MODULE, "AsyncClient", "send")
 HTTPX2_SEND = PatchPoint(HTTPX2_MODULE, "Client", "send")
 HTTPX2_ASYNC_SEND = PatchPoint(HTTPX2_MODULE, "AsyncClient", "send")
-HTTPX_SENDS = (HTTPX_SEND, HTTPX_ASYNC_SEND, HTTPX2_SEND, HTTPX2_ASYNC_SEND)
+HOP_SEND = "_send_single_request"
+HTTPX_HOPS = tuple(
+    PatchPoint(module, owner, HOP_SEND)
+    for module in (HTTPX_MODULE, HTTPX2_MODULE)
+    for owner in ("Client", "AsyncClient")
+)
+HTTPX_SENDS = (
+    HTTPX_SEND,
+    HTTPX_ASYNC_SEND,
+    HTTPX2_SEND,
+    HTTPX2_ASYNC_SEND,
+    *HTTPX_HOPS,
+)
 AIOHTTP_REQUEST = PatchPoint(AIOHTTP_MODULE, "ClientSession", "_request")
+AIOHTTP_CONNECT = PatchPoint(AIOHTTP_MODULE, "BaseConnector", "connect")
+AIOHTTP_POINTS = (AIOHTTP_REQUEST, AIOHTTP_CONNECT)
 PUTREQUEST = PatchPoint(HTTP_CLIENT_MODULE, "HTTPConnection", "putrequest")
-WATCHED_ELSEWHERE = (*HTTPX_SENDS, AIOHTTP_REQUEST)
+WATCHED_ELSEWHERE = (*HTTPX_SENDS, *AIOHTTP_POINTS)
 
 RequestsSend = Callable[[Any, Any, Any, dict[str, Any]], Any]
 HttpxSend = Callable[[Any, Any, Any, Any, tuple[Any, ...], dict[str, Any]], Any]
@@ -171,7 +185,8 @@ def wrap_requests_send(original: Any, only: Route | None = None) -> Any:
 
 
 def wrap_httpx_send(original: Any, module: Any, only: Route | None = None) -> Any:
-    def deliver(self: Any, request: Any, *args: Any, **kwargs: Any) -> Any:
+    @functools.wraps(original)
+    def send(self: Any, request: Any, *args: Any, **kwargs: Any) -> Any:
         host = _host(request.url.host)
         route = _owner(host, "httpx_send", original, only)
         if route is None:
@@ -181,17 +196,74 @@ def wrap_httpx_send(original: Any, module: Any, only: Route | None = None) -> An
             return original(self, request, *args, **kwargs)
         return route.httpx_send(module, original, self, request, args, kwargs)
 
-    @functools.wraps(original)
-    def send(self: Any, request: Any, *args: Any, **kwargs: Any) -> Any:
-        with service_calls.sending_own_call():
-            return deliver(self, request, *args, **kwargs)
-
     _mark_wrapper(send, only)
     return send
 
 
+def _hop_route(request: Any, handler: str, original: Any) -> Route | None:
+    if not service_calls.sandboxing():
+        return None
+    route = _owner(_host(request.url.host), handler, original, None)
+    if route is None or not service_calls.sandbox_on(route.service):
+        return None
+    return route
+
+
+def _load_hop_body(module: Any, request: Any) -> None:
+    byte_stream = getattr(module, "ByteStream", None)
+    if byte_stream is not None and isinstance(request.stream, byte_stream):
+        request.read()
+
+
+def wrap_httpx_hop(original: Any, module: Any) -> Any:
+    def send_real(self: Any, request: Any, *args: Any, **kwargs: Any) -> Any:
+        with service_calls.sending_own_call():
+            return original(self, request, *args, **kwargs)
+
+    @functools.wraps(original)
+    def send_hop(self: Any, request: Any, *args: Any, **kwargs: Any) -> Any:
+        route = _hop_route(request, "httpx_send", original)
+        if route is None:
+            return send_real(self, request, *args, **kwargs)
+        if route.httpx_send is None:
+            _refuse_if_watched(
+                route, _host(request.url.host), request.url.path, request.method
+            )
+            return send_real(self, request, *args, **kwargs)
+        _load_hop_body(module, request)
+        return route.httpx_send(module, send_real, self, request, args, kwargs)
+
+    _mark_wrapper(send_hop, None)
+    return send_hop
+
+
+def wrap_httpx_async_hop(original: Any, module: Any) -> Any:
+    async def send_real(self: Any, request: Any, *args: Any, **kwargs: Any) -> Any:
+        with service_calls.sending_own_call():
+            return await original(self, request, *args, **kwargs)
+
+    @functools.wraps(original)
+    async def send_hop(self: Any, request: Any, *args: Any, **kwargs: Any) -> Any:
+        route = _hop_route(request, "httpx_async_send", original)
+        if route is None:
+            return await send_real(self, request, *args, **kwargs)
+        if route.httpx_async_send is None:
+            _refuse_if_watched(
+                route, _host(request.url.host), request.url.path, request.method
+            )
+            return await send_real(self, request, *args, **kwargs)
+        _load_hop_body(module, request)
+        return await route.httpx_async_send(
+            module, send_real, self, request, args, kwargs
+        )
+
+    _mark_wrapper(send_hop, None)
+    return send_hop
+
+
 def wrap_httpx_async_send(original: Any, module: Any, only: Route | None = None) -> Any:
-    async def deliver(self: Any, request: Any, *args: Any, **kwargs: Any) -> Any:
+    @functools.wraps(original)
+    async def send(self: Any, request: Any, *args: Any, **kwargs: Any) -> Any:
         host = _host(request.url.host)
         route = _owner(host, "httpx_async_send", original, only)
         if route is None:
@@ -202,11 +274,6 @@ def wrap_httpx_async_send(original: Any, module: Any, only: Route | None = None)
         return await route.httpx_async_send(
             module, original, self, request, args, kwargs
         )
-
-    @functools.wraps(original)
-    async def send(self: Any, request: Any, *args: Any, **kwargs: Any) -> Any:
-        with service_calls.sending_own_call():
-            return await deliver(self, request, *args, **kwargs)
 
     _mark_wrapper(send, only)
     return send
@@ -248,11 +315,25 @@ def wrap_aiohttp_request(original: Any, only: Route | None = None) -> Any:
         if route is None:
             return await original(self, method, str_or_url, *args, **kwargs)
         _refuse_if_watched(route, host, path, str(method))
-        with service_calls.connecting_to(host):
-            return await original(self, method, str_or_url, *args, **kwargs)
+        return await original(self, method, str_or_url, *args, **kwargs)
 
     _mark_wrapper(request, only)
     return request
+
+
+def wrap_aiohttp_connect(original: Any) -> Any:
+    @functools.wraps(original)
+    async def connect(self: Any, req: Any, *args: Any, **kwargs: Any) -> Any:
+        host = _host(req.url.host)
+        route = _owner(host, "aiohttp_request", original, None)
+        if route is None:
+            return await original(self, req, *args, **kwargs)
+        _refuse_if_watched(route, host, req.url.path, str(req.method))
+        with service_calls.connecting_to(host):
+            return await original(self, req, *args, **kwargs)
+
+    _mark_wrapper(connect, None)
+    return connect
 
 
 def request_path(url: str) -> str:
@@ -305,6 +386,16 @@ def _patch_httpx(name: str, module: Any) -> None:
         PATCHED_MARKER,
         lambda original: wrap_httpx_async_send(original, module),
     )
+    for owner, wrap in (
+        ("Client", wrap_httpx_hop),
+        ("AsyncClient", wrap_httpx_async_hop),
+    ):
+        patch_points.patch_attribute(
+            PatchPoint(name, owner, HOP_SEND),
+            getattr(module, owner, None),
+            PATCHED_MARKER,
+            lambda original, wrap=wrap: wrap(original, module),
+        )
 
 
 def patch_transport(name: str, module: Any) -> None:
@@ -324,6 +415,12 @@ def patch_transport(name: str, module: Any) -> None:
                 getattr(module, "ClientSession", None),
                 PATCHED_MARKER,
                 wrap_aiohttp_request,
+            )
+            patch_points.patch_attribute(
+                AIOHTTP_CONNECT,
+                getattr(module, "BaseConnector", None),
+                PATCHED_MARKER,
+                wrap_aiohttp_connect,
             )
 
 

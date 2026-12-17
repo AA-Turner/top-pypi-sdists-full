@@ -91,7 +91,7 @@ def _extract_path(signal_kwargs):
 @scope.contrast_scope()
 def django_every_request(sender, **kwargs):
     """
-    Django signal handler that performs route observation
+    Django signal handler that performs route observation.
 
     We expect the `environ` kwarg (for wsgi) or the `scope` kwarg (for asgi) to
     be present and not None. If these conditions do not hold, they will be
@@ -104,6 +104,10 @@ def django_every_request(sender, **kwargs):
     )
 
     del sender
+
+    context = contrast.CONTEXT.get()
+    if context is None or not context.assess_enabled:
+        return
 
     logger = logging.getLogger("contrast")
     logger.debug("performing django route observation")
